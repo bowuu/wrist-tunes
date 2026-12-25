@@ -112,6 +112,7 @@ class AppContainer(context: Context) {
     val playbackController = PlaybackController(
         context = appContext,
         offlineRepository = offlineRepository,
-        settingsRepository = settingsRepository
+        settingsRepository = settingsRepository,
+        ensureInitialized = ::ensureInitialized
     )
 }

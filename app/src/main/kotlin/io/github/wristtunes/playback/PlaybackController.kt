@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -59,37 +61,52 @@ data class PlaybackUiState(
 class PlaybackController(
     private val context: Context,
     private val offlineRepository: OfflineRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val ensureInitialized: suspend () -> Unit = { settingsRepository.ensureInitialized() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val controllerMutex = Mutex()
     private var controller: MediaController? = null
-    private var connectJob: Job? = null
     private var tickerJob: Job? = null
+
+    private var cachedArtworkKey: Triple<String, String?, String?>? = null
+    private var cachedArtworkModel: Any? = null
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
     fun connect() {
-        if (controller != null || connectJob?.isActive == true) return
-        connectJob = scope.launch {
+        if (controller != null) return
+        scope.launch {
             runCatching {
-                val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-                val built = MediaController.Builder(context, token).buildAsync().await()
-                controller = built
-                built.addListener(playerListener)
+                val built = requireController()
                 syncStateFromPlayer(built)
                 ensureTickerIfNeeded(built)
             }
         }
     }
 
-    private suspend fun requireController(): MediaController {
+    private suspend fun requireController(): MediaController = controllerMutex.withLock {
         controller?.let { return it }
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val built = MediaController.Builder(context, token).buildAsync().await()
+        val built = MediaController.Builder(context, token)
+            .setListener(controllerListener)
+            .buildAsync()
+            .await()
         controller = built
         built.addListener(playerListener)
-        return built
+        built
+    }
+
+    private val controllerListener = object : MediaController.Listener {
+        override fun onDisconnected(disconnectedController: MediaController) {
+            if (controller === disconnectedController) {
+                controller = null
+            }
+            tickerJob?.cancel()
+            tickerJob = null
+            _uiState.value = _uiState.value.copy(isPlaying = false, isBuffering = false)
+        }
     }
 
     suspend fun playTracks(
@@ -98,18 +115,29 @@ class PlaybackController(
         offlineOnly: Boolean = false
     ): Result<Unit> = runCatching {
         require(tracks.isNotEmpty()) { "Queue is empty." }
+        ensureInitialized()
         val settings = settingsRepository.settingsFlow.first()
 
-        val resolvedItems = withContext(Dispatchers.IO) {
-            tracks.mapNotNull { track ->
+        val (resolvedItems, mappedStartIndex) = withContext(Dispatchers.IO) {
+            val targetIdx = startIndex.coerceIn(0, tracks.lastIndex)
+            val items = mutableListOf<MediaItem>()
+            var resolvedStart: Int? = null
+            tracks.forEachIndexed { idx, track ->
                 val resolved = offlineRepository.resolver.resolve(
                     track = track,
                     offlineOnly = offlineOnly,
                     baseUrl = settings.activeBaseUrl,
                     streamQuality = settings.streamQuality
                 )
-                buildMediaItem(track, resolved, settings.activeBaseUrl)
+                val item = buildMediaItem(track, resolved, settings.activeBaseUrl)
+                if (item != null) {
+                    if (resolvedStart == null && idx >= targetIdx) {
+                        resolvedStart = items.size
+                    }
+                    items.add(item)
+                }
             }
+            items to (resolvedStart ?: 0)
         }
 
         if (resolvedItems.isEmpty()) {
@@ -122,7 +150,7 @@ class PlaybackController(
             error(msg)
         }
 
-        val safeStart = startIndex.coerceIn(0, resolvedItems.lastIndex)
+        val safeStart = mappedStartIndex.coerceIn(0, resolvedItems.lastIndex)
         withContext(Dispatchers.Main.immediate) {
             val player = requireController()
             player.setMediaItems(resolvedItems, safeStart, 0L)
@@ -199,7 +227,10 @@ class PlaybackController(
     }
 
     fun togglePlayPause() {
-        val player = controller ?: return
+        val player = controller ?: run {
+            connect()
+            return
+        }
         if (player.isPlaying) {
             player.pause()
         } else {
@@ -258,22 +289,39 @@ class PlaybackController(
         }
     }
 
+    private fun resolveArtworkModel(
+        ratingKey: String,
+        localThumb: String?,
+        remoteArt: String?,
+        artworkUri: Uri?
+    ): Any? {
+        val cacheKey = Triple(ratingKey, localThumb, remoteArt)
+        if (cachedArtworkKey == cacheKey) {
+            return cachedArtworkModel
+        }
+        val resolved: Any? = when {
+            !localThumb.isNullOrBlank() && File(localThumb).exists() -> File(localThumb)
+            !remoteArt.isNullOrBlank() -> remoteArt
+            artworkUri != null -> artworkUri
+            else -> null
+        }
+        cachedArtworkKey = cacheKey
+        cachedArtworkModel = resolved
+        return resolved
+    }
+
     private fun syncStateFromPlayer(player: Player) {
         val item = player.currentMediaItem
         val meta = item?.mediaMetadata
         val extras = meta?.extras
         val localThumb = extras?.getString(PlaybackService.EXTRA_LOCAL_THUMB_PATH)
         val remoteArt = extras?.getString(PlaybackService.EXTRA_ARTWORK_URL)
-        val artworkModel: Any? = when {
-            !localThumb.isNullOrBlank() && File(localThumb).exists() -> File(localThumb)
-            !remoteArt.isNullOrBlank() -> remoteArt
-            meta?.artworkUri != null -> meta.artworkUri
-            else -> null
-        }
+        val ratingKey = item?.mediaId.orEmpty()
+        val artworkModel = resolveArtworkModel(ratingKey, localThumb, remoteArt, meta?.artworkUri)
 
         _uiState.value = _uiState.value.copy(
             hasActiveItem = item != null,
-            ratingKey = item?.mediaId.orEmpty(),
+            ratingKey = ratingKey,
             title = meta?.title?.toString().orEmpty().ifBlank { "Nothing playing" },
             artist = meta?.artist?.toString().orEmpty(),
             album = meta?.albumTitle?.toString().orEmpty(),
@@ -291,6 +339,15 @@ class PlaybackController(
         )
     }
 
+    private fun syncPositionOnly(player: Player) {
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        _uiState.value = _uiState.value.copy(
+            positionMs = pos,
+            durationMs = player.duration.takeIf { it > 0L } ?: 0L,
+            hasPrevious = player.hasPreviousMediaItem() || pos > 3_000L
+        )
+    }
+
     private fun ensureTickerIfNeeded(player: Player) {
         if (player.isPlaying) {
             if (tickerJob?.isActive != true) {
@@ -298,7 +355,7 @@ class PlaybackController(
                     while (true) {
                         val active = controller ?: break
                         if (!active.isPlaying) break
-                        syncStateFromPlayer(active)
+                        syncPositionOnly(active)
                         delay(250L)
                     }
                 }

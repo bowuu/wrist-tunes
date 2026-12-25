@@ -44,7 +44,8 @@ class QuickResumeTileService : SuspendingTileService() {
             settings.lastPlayedArtist.isNotBlank() && settings.lastPlayedOfflineOnly ->
                 "${settings.lastPlayedArtist} · Offline"
             settings.lastPlayedArtist.isNotBlank() -> settings.lastPlayedArtist
-            offlineCount > 0 -> "$offlineCount tracks offline"
+            offlineCount == 1 -> "1 track offline"
+            offlineCount > 1 -> "$offlineCount tracks offline"
             else -> "Ready to listen"
         }
 
