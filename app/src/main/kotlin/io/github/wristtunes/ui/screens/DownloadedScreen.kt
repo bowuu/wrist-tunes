@@ -114,7 +114,9 @@ fun DownloadedScreen(
                         "playlist" -> Icons.AutoMirrored.Rounded.QueueMusic
                         else -> Icons.Rounded.MusicNote
                     }
-                    val localThumb = item.localThumbPath?.takeIf { File(it).exists() }?.let(::File)
+                    val localThumb = remember(item.localThumbPath) {
+                        item.localThumbPath?.takeIf { File(it).exists() }?.let(::File)
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

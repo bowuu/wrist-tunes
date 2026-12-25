@@ -1,5 +1,6 @@
 package io.github.wristtunes.ui.screens
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Dns
@@ -18,17 +20,21 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,16 +60,26 @@ import io.github.wristtunes.ui.theme.WristTunesPalette
 fun PinAuthScreen(
     authState: AuthUiState,
     onRequestPin: () -> Unit,
+    onCancelPin: () -> Unit,
     onOpenManual: () -> Unit,
     onOpenDownloaded: () -> Unit,
     onLinked: () -> Unit,
     onNeedsServerPick: () -> Unit
 ) {
     val columnState = rememberResponsiveColumnState()
+    val context = LocalContext.current
 
     LaunchedEffect(Unit) {
         if (authState is AuthUiState.Idle) {
             onRequestPin()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if ((context as? Activity)?.isChangingConfigurations != true) {
+                onCancelPin()
+            }
         }
     }
 
@@ -201,8 +217,8 @@ fun ManualServerScreen(
     onSave: (url: String, token: String) -> Unit
 ) {
     val columnState = rememberResponsiveColumnState()
-    var urlText by remember { mutableStateOf(initialUrl.ifBlank { "http://192.168.1." }) }
-    var tokenText by remember { mutableStateOf("") }
+    var urlText by rememberSaveable { mutableStateOf(initialUrl.ifBlank { "http://192.168.1." }) }
+    var tokenText by rememberSaveable { mutableStateOf("") }
 
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
@@ -223,7 +239,12 @@ fun ManualServerScreen(
                     WatchInputBox(
                         value = urlText,
                         onValueChange = { urlText = it },
-                        placeholder = "http://host:32400"
+                        placeholder = "http://host:32400",
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Next
+                        )
                     )
                 }
             }
@@ -239,7 +260,12 @@ fun ManualServerScreen(
                     WatchInputBox(
                         value = tokenText,
                         onValueChange = { tokenText = it },
-                        placeholder = "Paste server token"
+                        placeholder = "Paste server token",
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done
+                        )
                     )
                 }
             }
@@ -278,34 +304,43 @@ fun ManualServerScreen(
 private fun WatchInputBox(
     value: String,
     onValueChange: (String) -> Unit,
-    placeholder: String
+    placeholder: String,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(12.dp))
-            .border(1.dp, WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-    ) {
-        if (value.isEmpty()) {
-            Text(
-                text = placeholder,
-                style = MaterialTheme.typography.caption2,
-                color = WristTunesPalette.OnSurfaceMuted
-            )
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        keyboardOptions = keyboardOptions,
+        cursorBrush = SolidColor(WristTunesPalette.Primary),
+        textStyle = TextStyle(
+            color = WristTunesPalette.OnSurface,
+            fontSize = 12.sp
+        ),
+        modifier = Modifier.fillMaxWidth(),
+        decorationBox = { innerTextField ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(12.dp))
+                    .border(
+                        1.dp,
+                        WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f),
+                        RoundedCornerShape(12.dp)
+                    )
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.caption2,
+                        color = WristTunesPalette.OnSurfaceMuted
+                    )
+                }
+                innerTextField()
+            }
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            cursorBrush = SolidColor(WristTunesPalette.Primary),
-            textStyle = TextStyle(
-                color = WristTunesPalette.OnSurface,
-                fontSize = 12.sp
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
+    )
 }
 
 @Composable
@@ -334,15 +369,20 @@ fun ServerPickerScreen(
                 item { EmptyStateItem("No discovered servers yet.") }
             } else {
                 settings.savedServers.forEach { server ->
-                    item {
+                    item(key = "hdr_${server.clientIdentifier}") {
                         Text(
                             text = server.name + if (server.owned) "" else " (Shared)",
                             style = MaterialTheme.typography.caption1,
                             color = WristTunesPalette.Primary,
-                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp, bottom = 2.dp, start = 8.dp, end = 8.dp)
                         )
                     }
-                    server.connections.forEach { conn ->
+                    server.connections.forEachIndexed { idx, conn ->
                         val isActive = settings.activeServerId == server.clientIdentifier &&
                             settings.activeBaseUrl.equals(conn.uri, ignoreCase = true)
                         val kind = when {
@@ -356,7 +396,7 @@ fun ServerPickerScreen(
                         } else {
                             "$kind · Unreachable"
                         }
-                        item {
+                        item(key = "conn_${server.clientIdentifier}_${idx}_${conn.uri}") {
                             Chip(
                                 onClick = { onSelectConnection(server, conn) },
                                 modifier = Modifier.fillMaxWidth(),

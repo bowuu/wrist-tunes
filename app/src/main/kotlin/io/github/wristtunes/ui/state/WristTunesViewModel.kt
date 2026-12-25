@@ -126,11 +126,16 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     private var pinPollingJob: Job? = null
+    private var playlistsJob: Job? = null
+    private var recentAlbumsJob: Job? = null
+    private var artistsJob: Job? = null
+    private var artistAlbumsJob: Job? = null
+    private var tracksJob: Job? = null
     private var pendingSpeakerGuardedAction: (() -> Unit)? = null
 
     init {
         viewModelScope.launch {
-            settingsRepository.ensureInitialized()
+            container.ensureInitialized()
             playbackController.connect()
         }
     }
@@ -262,10 +267,18 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun logout(onComplete: () -> Unit) {
         viewModelScope.launch {
             cancelPinAuth()
+            downloadController.cancelAll()
+            playlistsJob?.cancel()
+            recentAlbumsJob?.cancel()
+            artistsJob?.cancel()
+            artistAlbumsJob?.cancel()
+            tracksJob?.cancel()
             authRepository.logout()
             _playlistsState.value = UiLoadState.Idle
             _recentAlbumsState.value = UiLoadState.Idle
             _artistsState.value = UiLoadState.Idle
+            _artistAlbumsState.value = UiLoadState.Idle
+            _tracksState.value = UiLoadState.Idle
             onComplete()
         }
     }
@@ -286,11 +299,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _playlistsState.value = UiLoadState.Error("Connect a media server first.")
             return
         }
-        viewModelScope.launch {
+        playlistsJob?.cancel()
+        playlistsJob = viewModelScope.launch {
             _playlistsState.value = UiLoadState.Loading
             runCatching { api.getPlaylists(current.activeBaseUrl, current.activeToken) }
                 .onSuccess { _playlistsState.value = UiLoadState.Loaded(it) }
-                .onFailure { _playlistsState.value = UiLoadState.Error(it.message ?: "Failed to load") }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    _playlistsState.value = UiLoadState.Error(it.message ?: "Failed to load")
+                }
         }
     }
 
@@ -300,7 +317,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _recentAlbumsState.value = UiLoadState.Error("Connect a media server first.")
             return
         }
-        viewModelScope.launch {
+        recentAlbumsJob?.cancel()
+        recentAlbumsJob = viewModelScope.launch {
             _recentAlbumsState.value = UiLoadState.Loading
             runCatching {
                 val sectionId = ensureMusicSectionId(current)
@@ -308,6 +326,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             }.onSuccess {
                 _recentAlbumsState.value = UiLoadState.Loaded(it)
             }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 _recentAlbumsState.value = UiLoadState.Error(it.message ?: "Failed to load")
             }
         }
@@ -319,7 +338,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _artistsState.value = UiLoadState.Error("Connect a media server first.")
             return
         }
-        viewModelScope.launch {
+        artistsJob?.cancel()
+        artistsJob = viewModelScope.launch {
             _artistsState.value = UiLoadState.Loading
             runCatching {
                 val sectionId = ensureMusicSectionId(current)
@@ -327,6 +347,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             }.onSuccess {
                 _artistsState.value = UiLoadState.Loaded(it)
             }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 _artistsState.value = UiLoadState.Error(it.message ?: "Failed to load")
             }
         }
@@ -338,13 +359,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _artistAlbumsState.value = UiLoadState.Error("Connect a media server first.")
             return
         }
-        viewModelScope.launch {
+        artistAlbumsJob?.cancel()
+        artistAlbumsJob = viewModelScope.launch {
             _artistAlbumsState.value = UiLoadState.Loading
             runCatching {
                 api.getArtistAlbums(current.activeBaseUrl, current.activeToken, artistKey)
             }.onSuccess {
                 _artistAlbumsState.value = UiLoadState.Loaded(it)
             }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 _artistAlbumsState.value = UiLoadState.Error(it.message ?: "Failed to load")
             }
         }
@@ -356,13 +379,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _tracksState.value = UiLoadState.Error("Connect a media server first.")
             return
         }
-        viewModelScope.launch {
+        tracksJob?.cancel()
+        tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
             runCatching {
                 api.getAlbumTracks(current.activeBaseUrl, current.activeToken, albumKey)
             }.onSuccess {
                 _tracksState.value = UiLoadState.Loaded(it)
             }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 _tracksState.value = UiLoadState.Error(it.message ?: "Failed to load")
             }
         }
@@ -374,23 +399,27 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _tracksState.value = UiLoadState.Error("Connect a media server first.")
             return
         }
-        viewModelScope.launch {
+        tracksJob?.cancel()
+        tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
             runCatching {
                 api.getPlaylistTracks(current.activeBaseUrl, current.activeToken, playlistKey)
             }.onSuccess {
                 _tracksState.value = UiLoadState.Loaded(it)
             }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 _tracksState.value = UiLoadState.Error(it.message ?: "Failed to load")
             }
         }
     }
 
     fun loadOfflineCollectionTracks(collectionKey: String) {
-        viewModelScope.launch {
+        tracksJob?.cancel()
+        tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
-            val tracks = offlineRepository.getTracksForCollection(collectionKey)
-            _tracksState.value = UiLoadState.Loaded(tracks)
+            offlineRepository.observeTracksForCollection(collectionKey).collect { tracks ->
+                _tracksState.value = UiLoadState.Loaded(tracks)
+            }
         }
     }
 
@@ -475,6 +504,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     // --- Offline Download Management ---
 
     fun downloadTrack(track: MediaTrack) {
+        if (!settings.value.hasServerCredentials) {
+            _toastMessage.value = "Connect a server first"
+            return
+        }
         downloadController.enqueueTrack(track)
         _toastMessage.value = "Queued ${track.title}"
     }
@@ -498,6 +531,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun downloadAlbum(albumKey: String, title: String, subtitle: String, tracks: List<MediaTrack>) {
+        if (!settings.value.hasServerCredentials) {
+            _toastMessage.value = "Connect a server first"
+            return
+        }
         downloadController.enqueueCollection(
             collectionKey = OfflineCollectionEntity.albumKey(albumKey),
             collectionType = "album",
@@ -509,6 +546,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun downloadPlaylist(playlistKey: String, title: String, tracks: List<MediaTrack>) {
+        if (!settings.value.hasServerCredentials) {
+            _toastMessage.value = "Connect a server first"
+            return
+        }
         downloadController.enqueueCollection(
             collectionKey = OfflineCollectionEntity.playlistKey(playlistKey),
             collectionType = "playlist",
@@ -535,6 +576,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteAllOffline() {
         viewModelScope.launch {
+            downloadController.cancelAll()
             offlineRepository.deleteAllDownloads()
             _toastMessage.value = "Cleared downloads"
         }

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -234,7 +235,7 @@ fun TrackListScreen(
                                 Button(
                                     onClick = { onPlayTrack(tracks, 0) },
                                     colors = ButtonDefaults.primaryButtonColors(),
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = "Play All")
                                 }
@@ -243,7 +244,7 @@ fun TrackListScreen(
                                     Button(
                                         onClick = { onDownloadAll(tracks) },
                                         colors = ButtonDefaults.secondaryButtonColors(),
-                                        modifier = Modifier.size(44.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(Icons.Rounded.Download, contentDescription = "Download All")
                                     }
@@ -253,9 +254,11 @@ fun TrackListScreen(
 
                         itemsIndexed(tracks, key = { idx, t -> "${t.ratingKey}_$idx" }) { index, track ->
                             val isSaved = track.ratingKey in downloadedKeys || track.isOfflineAvailable
+                            val localThumbFile = remember(track.localThumbPath) {
+                                track.localThumbPath?.takeIf { File(it).exists() }?.let(::File)
+                            }
                             val thumbModel: Any? = when {
-                                !track.localThumbPath.isNullOrBlank() && File(track.localThumbPath).exists() ->
-                                    File(track.localThumbPath)
+                                localThumbFile != null -> localThumbFile
                                 isOfflineMode -> null
                                 else -> artworkUrlProvider(track.thumbPath)
                             }

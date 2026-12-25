@@ -193,8 +193,7 @@ fun SpeakerGuardDialog(
             item {
                 Button(
                     onClick = onDismiss,
-                    colors = ButtonDefaults.secondaryButtonColors(),
-                    modifier = Modifier.height(38.dp)
+                    colors = ButtonDefaults.secondaryButtonColors()
                 ) {
                     Text("Cancel", style = MaterialTheme.typography.caption2)
                 }

@@ -96,13 +96,15 @@ fun HomeScreen(
 
             if (downloadState.isDownloading) {
                 item {
+                    val total = downloadState.totalCount.coerceAtLeast(1)
+                    val currentIdx = (downloadState.completedCount + 1).coerceAtMost(total)
                     val pct = (downloadState.activeProgress * 100).toInt()
                     Chip(
                         onClick = onCancelDownloads,
                         modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
-                                text = "Syncing ${downloadState.completedCount + 1}/${downloadState.totalCount}",
+                                text = "Syncing $currentIdx/$total",
                                 maxLines = 1
                             )
                         },

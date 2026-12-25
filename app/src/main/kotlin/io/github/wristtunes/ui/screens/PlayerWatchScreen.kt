@@ -152,7 +152,7 @@ fun PlayerWatchScreen(
                         .padding(horizontal = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (playbackState.isOfflineTrack || isCurrentDownloaded) {
+                    if (playbackState.isOfflineTrack) {
                         Text(
                             text = "OFFLINE",
                             fontSize = 9.sp,
@@ -288,7 +288,7 @@ fun PlayerWatchScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = "Shuffle",
+                            contentDescription = if (playbackState.shuffleEnabled) "Shuffle on" else "Shuffle off",
                             tint = if (playbackState.shuffleEnabled) {
                                 WristTunesPalette.Primary
                             } else {
@@ -298,40 +298,40 @@ fun PlayerWatchScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(2.dp))
-
                     CompactButton(
                         onClick = onCycleRepeat,
                         colors = ButtonDefaults.iconButtonColors()
                     ) {
-                        val (icon, tint) = when (playbackState.repeatMode) {
-                            Player.REPEAT_MODE_ONE -> Icons.Rounded.RepeatOne to WristTunesPalette.Primary
-                            Player.REPEAT_MODE_ALL -> Icons.Rounded.Repeat to WristTunesPalette.Primary
-                            else -> Icons.Rounded.Repeat to WristTunesPalette.OnSurfaceMuted
+                        val (icon, tint, repeatDesc) = when (playbackState.repeatMode) {
+                            Player.REPEAT_MODE_ONE ->
+                                Triple(Icons.Rounded.RepeatOne, WristTunesPalette.Primary, "Repeat one")
+                            Player.REPEAT_MODE_ALL ->
+                                Triple(Icons.Rounded.Repeat, WristTunesPalette.Primary, "Repeat all")
+                            else ->
+                                Triple(Icons.Rounded.Repeat, WristTunesPalette.OnSurfaceMuted, "Repeat off")
                         }
                         Icon(
                             imageVector = icon,
-                            contentDescription = "Repeat",
+                            contentDescription = repeatDesc,
                             tint = tint,
                             modifier = Modifier.size(20.dp)
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(2.dp))
-
                     CompactButton(
-                        onClick = { if (!isCurrentDownloaded) onDownloadCurrent() },
+                        onClick = { if (!isCurrentDownloaded && !playbackState.isOfflineTrack) onDownloadCurrent() },
                         enabled = playbackState.hasActiveItem,
                         colors = ButtonDefaults.iconButtonColors()
                     ) {
+                        val downloaded = isCurrentDownloaded || playbackState.isOfflineTrack
                         Icon(
-                            imageVector = if (isCurrentDownloaded || playbackState.isOfflineTrack) {
+                            imageVector = if (downloaded) {
                                 Icons.Rounded.CheckCircle
                             } else {
                                 Icons.Rounded.Download
                             },
-                            contentDescription = "Download track",
-                            tint = if (isCurrentDownloaded || playbackState.isOfflineTrack) {
+                            contentDescription = if (downloaded) "Downloaded" else "Download track",
+                            tint = if (downloaded) {
                                 WristTunesPalette.Primary
                             } else {
                                 WristTunesPalette.OnSurfaceMuted
@@ -339,8 +339,6 @@ fun PlayerWatchScreen(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-
-                    Spacer(modifier = Modifier.width(2.dp))
 
                     CompactButton(
                         onClick = onOpenOutputPicker,

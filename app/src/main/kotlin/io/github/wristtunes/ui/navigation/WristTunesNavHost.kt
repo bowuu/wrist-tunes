@@ -46,16 +46,16 @@ private object Routes {
     const val ABOUT = "about"
 
     fun artistAlbums(key: String, title: String) =
-        "artist_albums/${Uri.encode(key)}/${Uri.encode(title)}"
+        "artist_albums/${Uri.encode(key)}/${Uri.encode(title.ifBlank { "Albums" })}"
 
     fun albumTracks(key: String, title: String) =
-        "album_tracks/${Uri.encode(key)}/${Uri.encode(title)}"
+        "album_tracks/${Uri.encode(key)}/${Uri.encode(title.ifBlank { "Album" })}"
 
     fun playlistTracks(key: String, title: String) =
-        "playlist_tracks/${Uri.encode(key)}/${Uri.encode(title)}"
+        "playlist_tracks/${Uri.encode(key)}/${Uri.encode(title.ifBlank { "Playlist" })}"
 
     fun offlineCollection(key: String, title: String) =
-        "offline_collection/${Uri.encode(key)}/${Uri.encode(title)}"
+        "offline_collection/${Uri.encode(key)}/${Uri.encode(title.ifBlank { "Offline" })}"
 }
 
 @Composable
@@ -89,6 +89,18 @@ fun WristTunesNavHost(
         val msg = toastMessage ?: return@LaunchedEffect
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         viewModel.consumeToast()
+    }
+
+    LaunchedEffect(playbackState.errorMessage) {
+        val err = playbackState.errorMessage ?: return@LaunchedEffect
+        Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+        viewModel.playbackController.clearError()
+    }
+
+    LaunchedEffect(downloadState.lastError) {
+        val err = downloadState.lastError ?: return@LaunchedEffect
+        Toast.makeText(context, "Download failed: $err", Toast.LENGTH_SHORT).show()
+        viewModel.downloadController.clearLastError()
     }
 
     LaunchedEffect(openPlayerOnStart) {
@@ -129,6 +141,7 @@ fun WristTunesNavHost(
                 PinAuthScreen(
                     authState = authState,
                     onRequestPin = { viewModel.startPinAuth() },
+                    onCancelPin = { viewModel.cancelPinAuth() },
                     onOpenManual = {
                         viewModel.clearManualAuthMessage()
                         navController.navigate(Routes.MANUAL_AUTH)
@@ -142,7 +155,9 @@ fun WristTunesNavHost(
                     },
                     onNeedsServerPick = {
                         viewModel.resetAuthState()
-                        navController.navigate(Routes.SERVERS)
+                        navController.navigate(Routes.SERVERS) {
+                            popUpTo(Routes.AUTH) { inclusive = true }
+                        }
                     }
                 )
             }
@@ -347,7 +362,6 @@ fun WristTunesNavHost(
                     },
                     onDeleteTrack = { track ->
                         viewModel.deleteOfflineTrack(track.ratingKey)
-                        viewModel.loadOfflineCollectionTracks(collectionKey)
                     }
                 )
             }
