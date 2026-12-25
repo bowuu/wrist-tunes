@@ -1,0 +1,11 @@
+{
+  "id": 987654321,
+  "code": "K7QM",
+  "product": "WristTunes",
+  "trusted": false,
+  "clientIdentifier": "11111111-2222-3333-4444-555555555555",
+  "expiresIn": 840,
+  "createdAt": "2026-12-24T20:00:00Z",
+  "expiresAt": "2026-12-24T20:15:00Z",
+  "authToken": "sample-account-token-abc"
+}

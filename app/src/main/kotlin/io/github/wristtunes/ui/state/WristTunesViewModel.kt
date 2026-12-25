@@ -1,0 +1,572 @@
+package io.github.wristtunes.ui.state
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.wristtunes.WristTunesApp
+import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.model.AppSettings
+import io.github.wristtunes.data.model.DownloadQuality
+import io.github.wristtunes.data.model.MediaAlbum
+import io.github.wristtunes.data.model.MediaArtist
+import io.github.wristtunes.data.model.MediaPlaylist
+import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.PinChallenge
+import io.github.wristtunes.data.model.SavedServer
+import io.github.wristtunes.data.model.SavedServerConnection
+import io.github.wristtunes.data.model.StreamQuality
+import io.github.wristtunes.data.offline.DownloadQueueState
+import io.github.wristtunes.data.offline.OfflineCollectionEntity
+import io.github.wristtunes.data.repository.PinPollState
+import io.github.wristtunes.data.repository.ServerSelectionResult
+import io.github.wristtunes.playback.PlaybackUiState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+sealed interface UiLoadState<out T> {
+    data object Idle : UiLoadState<Nothing>
+    data object Loading : UiLoadState<Nothing>
+    data class Loaded<T>(val data: T) : UiLoadState<T>
+    data class Error(val message: String) : UiLoadState<Nothing>
+}
+
+sealed interface AuthUiState {
+    data object Idle : AuthUiState
+    data object RequestingPin : AuthUiState
+    data class WaitingForLink(val challenge: PinChallenge) : AuthUiState
+    data object DiscoveringServers : AuthUiState
+    data object Linked : AuthUiState
+    data object NeedsServerSelection : AuthUiState
+    data class Error(val message: String) : AuthUiState
+}
+
+data class OfflineStorageUiState(
+    val usedBytes: Long = 0L,
+    val availableBytes: Long = 0L,
+    val trackCount: Int = 0
+)
+
+class WristTunesViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val container = (application as WristTunesApp).container
+    private val api = container.mediaServerApi
+    private val authRepository = container.authRepository
+    private val settingsRepository = container.settingsRepository
+    private val offlineRepository = container.offlineRepository
+    val downloadController = container.downloadController
+    val playbackController = container.playbackController
+    val audioRoutingGuard = container.audioRoutingGuard
+
+    val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
+
+    val downloadState: StateFlow<DownloadQueueState> = downloadController.state
+
+    val offlineCollections: StateFlow<List<OfflineCollectionEntity>> =
+        offlineRepository.collectionsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val downloadedKeys: StateFlow<Set<String>> = offlineRepository.downloadedKeysFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val offlineStorage: StateFlow<OfflineStorageUiState> = combine(
+        offlineRepository.usedBytesFlow,
+        offlineRepository.downloadedKeysFlow
+    ) { used, keys ->
+        OfflineStorageUiState(
+            usedBytes = used,
+            availableBytes = offlineRepository.readAvailableBytes(),
+            trackCount = keys.size
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        OfflineStorageUiState()
+    )
+
+    private val _authState = MutableStateFlow<AuthUiState>(AuthUiState.Idle)
+    val authState: StateFlow<AuthUiState> = _authState.asStateFlow()
+
+    private val _playlistsState = MutableStateFlow<UiLoadState<List<MediaPlaylist>>>(UiLoadState.Idle)
+    val playlistsState: StateFlow<UiLoadState<List<MediaPlaylist>>> = _playlistsState.asStateFlow()
+
+    private val _recentAlbumsState = MutableStateFlow<UiLoadState<List<MediaAlbum>>>(UiLoadState.Idle)
+    val recentAlbumsState: StateFlow<UiLoadState<List<MediaAlbum>>> = _recentAlbumsState.asStateFlow()
+
+    private val _artistsState = MutableStateFlow<UiLoadState<List<MediaArtist>>>(UiLoadState.Idle)
+    val artistsState: StateFlow<UiLoadState<List<MediaArtist>>> = _artistsState.asStateFlow()
+
+    private val _artistAlbumsState = MutableStateFlow<UiLoadState<List<MediaAlbum>>>(UiLoadState.Idle)
+    val artistAlbumsState: StateFlow<UiLoadState<List<MediaAlbum>>> = _artistAlbumsState.asStateFlow()
+
+    private val _tracksState = MutableStateFlow<UiLoadState<List<MediaTrack>>>(UiLoadState.Idle)
+    val tracksState: StateFlow<UiLoadState<List<MediaTrack>>> = _tracksState.asStateFlow()
+
+    private val _manualAuthMessage = MutableStateFlow<String?>(null)
+    val manualAuthMessage: StateFlow<String?> = _manualAuthMessage.asStateFlow()
+
+    private val _manualAuthBusy = MutableStateFlow(false)
+    val manualAuthBusy: StateFlow<Boolean> = _manualAuthBusy.asStateFlow()
+
+    private val _serverScanBusy = MutableStateFlow(false)
+    val serverScanBusy: StateFlow<Boolean> = _serverScanBusy.asStateFlow()
+
+    private val _showSpeakerGuardDialog = MutableStateFlow(false)
+    val showSpeakerGuardDialog: StateFlow<Boolean> = _showSpeakerGuardDialog.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private var pinPollingJob: Job? = null
+    private var pendingSpeakerGuardedAction: (() -> Unit)? = null
+
+    init {
+        viewModelScope.launch {
+            settingsRepository.ensureInitialized()
+            playbackController.connect()
+        }
+    }
+
+    fun consumeToast() {
+        _toastMessage.value = null
+    }
+
+    fun artworkUrl(thumbPath: String?, sizePx: Int = 240): String? =
+        MediaUrlBuilder.buildArtworkUrl(settings.value.activeBaseUrl, thumbPath, sizePx)
+
+    // --- Authentication & Server Discovery ---
+
+    fun startPinAuth() {
+        pinPollingJob?.cancel()
+        pinPollingJob = viewModelScope.launch {
+            _authState.value = AuthUiState.RequestingPin
+            val pinResult = authRepository.requestPin()
+            val challenge = pinResult.getOrElse { err ->
+                _authState.value = AuthUiState.Error(err.message ?: "Unable to request code.")
+                return@launch
+            }
+            authRepository.pollForToken(challenge).collect { pollState ->
+                when (pollState) {
+                    is PinPollState.Waiting -> {
+                        _authState.value = AuthUiState.WaitingForLink(pollState.challenge)
+                    }
+                    is PinPollState.Linked -> {
+                        _authState.value = AuthUiState.DiscoveringServers
+                        when (val result = authRepository.discoverAndConnectBestServer(pollState.accountToken)) {
+                            is ServerSelectionResult.Connected -> {
+                                _authState.value = AuthUiState.Linked
+                            }
+                            is ServerSelectionResult.NeedsManualPick -> {
+                                _authState.value = AuthUiState.NeedsServerSelection
+                            }
+                            is ServerSelectionResult.NoServersFound -> {
+                                _authState.value = AuthUiState.Error(result.message)
+                            }
+                        }
+                    }
+                    is PinPollState.Error -> {
+                        _authState.value = AuthUiState.Error(pollState.message)
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelPinAuth() {
+        pinPollingJob?.cancel()
+        pinPollingJob = null
+        _authState.value = AuthUiState.Idle
+    }
+
+    fun resetAuthState() {
+        _authState.value = AuthUiState.Idle
+    }
+
+    fun submitManualServer(rawUrl: String, rawToken: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _manualAuthBusy.value = true
+            _manualAuthMessage.value = null
+            val result = authRepository.configureManualServer(rawUrl, rawToken)
+            _manualAuthBusy.value = false
+            result.onSuccess {
+                _toastMessage.value = "Connected"
+                onSuccess()
+            }.onFailure { err ->
+                _manualAuthMessage.value = err.message ?: "Connection failed"
+            }
+        }
+    }
+
+    fun clearManualAuthMessage() {
+        _manualAuthMessage.value = null
+    }
+
+    fun rescanServers() {
+        val accountToken = settings.value.accountToken
+        if (accountToken.isBlank()) {
+            _toastMessage.value = "Link account first"
+            return
+        }
+        viewModelScope.launch {
+            _serverScanBusy.value = true
+            when (authRepository.discoverAndConnectBestServer(accountToken)) {
+                is ServerSelectionResult.Connected -> _toastMessage.value = "Updated servers"
+                is ServerSelectionResult.NeedsManualPick -> _toastMessage.value = "No auto-match"
+                is ServerSelectionResult.NoServersFound -> _toastMessage.value = "No servers found"
+            }
+            _serverScanBusy.value = false
+        }
+    }
+
+    fun selectConnection(
+        server: SavedServer,
+        connection: SavedServerConnection,
+        onConnected: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _serverScanBusy.value = true
+            val result = authRepository.selectServerConnection(server, connection)
+            _serverScanBusy.value = false
+            result.onSuccess {
+                _toastMessage.value = "Connected to ${server.name}"
+                onConnected()
+            }.onFailure { err ->
+                _toastMessage.value = err.message ?: "Unreachable"
+            }
+        }
+    }
+
+    fun refreshMusicSection() {
+        val current = settings.value
+        if (!current.hasServerCredentials) return
+        viewModelScope.launch {
+            authRepository.refreshMusicSections(current.activeBaseUrl, current.activeToken)
+                .onSuccess { sections ->
+                    val name = sections.firstOrNull()?.title ?: "None"
+                    _toastMessage.value = "Library: $name"
+                }
+                .onFailure { err ->
+                    _toastMessage.value = err.message ?: "Refresh failed"
+                }
+        }
+    }
+
+    fun logout(onComplete: () -> Unit) {
+        viewModelScope.launch {
+            cancelPinAuth()
+            authRepository.logout()
+            _playlistsState.value = UiLoadState.Idle
+            _recentAlbumsState.value = UiLoadState.Idle
+            _artistsState.value = UiLoadState.Idle
+            onComplete()
+        }
+    }
+
+    // --- Library Loading ---
+
+    private suspend fun ensureMusicSectionId(current: AppSettings): String {
+        if (current.activeSectionId.isNotBlank()) return current.activeSectionId
+        val sections = api.getMusicSections(current.activeBaseUrl, current.activeToken)
+        val music = sections.firstOrNull() ?: error("No music library found")
+        settingsRepository.setActiveSection(music.id, music.title)
+        return music.id
+    }
+
+    fun loadPlaylists() {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _playlistsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        viewModelScope.launch {
+            _playlistsState.value = UiLoadState.Loading
+            runCatching { api.getPlaylists(current.activeBaseUrl, current.activeToken) }
+                .onSuccess { _playlistsState.value = UiLoadState.Loaded(it) }
+                .onFailure { _playlistsState.value = UiLoadState.Error(it.message ?: "Failed to load") }
+        }
+    }
+
+    fun loadRecentlyAddedAlbums() {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _recentAlbumsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        viewModelScope.launch {
+            _recentAlbumsState.value = UiLoadState.Loading
+            runCatching {
+                val sectionId = ensureMusicSectionId(current)
+                api.getRecentlyAddedAlbums(current.activeBaseUrl, current.activeToken, sectionId)
+            }.onSuccess {
+                _recentAlbumsState.value = UiLoadState.Loaded(it)
+            }.onFailure {
+                _recentAlbumsState.value = UiLoadState.Error(it.message ?: "Failed to load")
+            }
+        }
+    }
+
+    fun loadArtists() {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _artistsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        viewModelScope.launch {
+            _artistsState.value = UiLoadState.Loading
+            runCatching {
+                val sectionId = ensureMusicSectionId(current)
+                api.getArtists(current.activeBaseUrl, current.activeToken, sectionId)
+            }.onSuccess {
+                _artistsState.value = UiLoadState.Loaded(it)
+            }.onFailure {
+                _artistsState.value = UiLoadState.Error(it.message ?: "Failed to load")
+            }
+        }
+    }
+
+    fun loadArtistAlbums(artistKey: String) {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _artistAlbumsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        viewModelScope.launch {
+            _artistAlbumsState.value = UiLoadState.Loading
+            runCatching {
+                api.getArtistAlbums(current.activeBaseUrl, current.activeToken, artistKey)
+            }.onSuccess {
+                _artistAlbumsState.value = UiLoadState.Loaded(it)
+            }.onFailure {
+                _artistAlbumsState.value = UiLoadState.Error(it.message ?: "Failed to load")
+            }
+        }
+    }
+
+    fun loadAlbumTracks(albumKey: String) {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _tracksState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        viewModelScope.launch {
+            _tracksState.value = UiLoadState.Loading
+            runCatching {
+                api.getAlbumTracks(current.activeBaseUrl, current.activeToken, albumKey)
+            }.onSuccess {
+                _tracksState.value = UiLoadState.Loaded(it)
+            }.onFailure {
+                _tracksState.value = UiLoadState.Error(it.message ?: "Failed to load")
+            }
+        }
+    }
+
+    fun loadPlaylistTracks(playlistKey: String) {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _tracksState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        viewModelScope.launch {
+            _tracksState.value = UiLoadState.Loading
+            runCatching {
+                api.getPlaylistTracks(current.activeBaseUrl, current.activeToken, playlistKey)
+            }.onSuccess {
+                _tracksState.value = UiLoadState.Loaded(it)
+            }.onFailure {
+                _tracksState.value = UiLoadState.Error(it.message ?: "Failed to load")
+            }
+        }
+    }
+
+    fun loadOfflineCollectionTracks(collectionKey: String) {
+        viewModelScope.launch {
+            _tracksState.value = UiLoadState.Loading
+            val tracks = offlineRepository.getTracksForCollection(collectionKey)
+            _tracksState.value = UiLoadState.Loaded(tracks)
+        }
+    }
+
+    // --- Playback with Speaker Blast Protection ---
+
+    private fun runWithSpeakerGuard(action: () -> Unit) {
+        if (audioRoutingGuard.shouldPromptForBluetooth(settings.value.requireBluetoothForPlayback)) {
+            pendingSpeakerGuardedAction = action
+            _showSpeakerGuardDialog.value = true
+        } else {
+            action()
+        }
+    }
+
+    fun dismissSpeakerGuard() {
+        pendingSpeakerGuardedAction = null
+        _showSpeakerGuardDialog.value = false
+    }
+
+    fun confirmPlayOnSpeaker() {
+        val pending = pendingSpeakerGuardedAction
+        pendingSpeakerGuardedAction = null
+        _showSpeakerGuardDialog.value = false
+        pending?.invoke()
+    }
+
+    fun openBluetoothOutputPicker() {
+        audioRoutingGuard.openBluetoothSettings()
+    }
+
+    fun requestPlayTracks(
+        tracks: List<MediaTrack>,
+        startIndex: Int,
+        offlineOnly: Boolean,
+        onStarted: () -> Unit = {}
+    ) {
+        runWithSpeakerGuard {
+            viewModelScope.launch {
+                playbackController.playTracks(
+                    tracks = tracks,
+                    startIndex = startIndex,
+                    offlineOnly = offlineOnly
+                ).onSuccess {
+                    onStarted()
+                }.onFailure { err ->
+                    _toastMessage.value = err.message ?: "Playback failed"
+                }
+            }
+        }
+    }
+
+    fun requestPlayOfflineCollection(collectionKey: String, onStarted: () -> Unit) {
+        viewModelScope.launch {
+            val tracks = offlineRepository.getTracksForCollection(collectionKey)
+            if (tracks.isEmpty()) {
+                _toastMessage.value = "No tracks saved"
+                return@launch
+            }
+            requestPlayTracks(tracks, startIndex = 0, offlineOnly = true, onStarted = onStarted)
+        }
+    }
+
+    fun requestPlayAllOffline(onStarted: () -> Unit) {
+        viewModelScope.launch {
+            val tracks = offlineRepository.getAllOfflineTracks()
+            if (tracks.isEmpty()) {
+                _toastMessage.value = "No offline tracks"
+                return@launch
+            }
+            requestPlayTracks(tracks, startIndex = 0, offlineOnly = true, onStarted = onStarted)
+        }
+    }
+
+    fun togglePlayPauseGuarded() {
+        if (playbackState.value.isPlaying) {
+            playbackController.togglePlayPause()
+        } else {
+            runWithSpeakerGuard { playbackController.togglePlayPause() }
+        }
+    }
+
+    // --- Offline Download Management ---
+
+    fun downloadTrack(track: MediaTrack) {
+        downloadController.enqueueTrack(track)
+        _toastMessage.value = "Queued ${track.title}"
+    }
+
+    fun downloadCurrentTrack() {
+        val current = playbackState.value
+        if (current.ratingKey.isBlank() || current.isOfflineTrack) return
+        val s = settings.value
+        if (!s.hasServerCredentials) return
+        viewModelScope.launch {
+            val track = runCatching {
+                api.getTrackMetadata(s.activeBaseUrl, s.activeToken, current.ratingKey)
+            }.getOrNull()
+            if (track != null) {
+                downloadController.enqueueTrack(track)
+                _toastMessage.value = "Queued ${track.title}"
+            } else {
+                _toastMessage.value = "Could not fetch track"
+            }
+        }
+    }
+
+    fun downloadAlbum(albumKey: String, title: String, subtitle: String, tracks: List<MediaTrack>) {
+        downloadController.enqueueCollection(
+            collectionKey = OfflineCollectionEntity.albumKey(albumKey),
+            collectionType = "album",
+            collectionTitle = title,
+            collectionSubtitle = subtitle,
+            tracks = tracks
+        )
+        _toastMessage.value = "Downloading album"
+    }
+
+    fun downloadPlaylist(playlistKey: String, title: String, tracks: List<MediaTrack>) {
+        downloadController.enqueueCollection(
+            collectionKey = OfflineCollectionEntity.playlistKey(playlistKey),
+            collectionType = "playlist",
+            collectionTitle = title,
+            collectionSubtitle = "${tracks.size} tracks",
+            tracks = tracks
+        )
+        _toastMessage.value = "Downloading playlist"
+    }
+
+    fun deleteOfflineCollection(collectionKey: String) {
+        viewModelScope.launch {
+            offlineRepository.deleteCollectionAndOrphans(collectionKey)
+            _toastMessage.value = "Removed download"
+        }
+    }
+
+    fun deleteOfflineTrack(ratingKey: String) {
+        viewModelScope.launch {
+            offlineRepository.deleteSingleTrack(ratingKey)
+            _toastMessage.value = "Removed track"
+        }
+    }
+
+    fun deleteAllOffline() {
+        viewModelScope.launch {
+            offlineRepository.deleteAllDownloads()
+            _toastMessage.value = "Cleared downloads"
+        }
+    }
+
+    // --- Settings Toggles ---
+
+    fun toggleStreamQuality() {
+        viewModelScope.launch {
+            val next = if (settings.value.streamQuality == StreamQuality.LTE_128) {
+                StreamQuality.ORIGINAL
+            } else {
+                StreamQuality.LTE_128
+            }
+            settingsRepository.setStreamQuality(next)
+        }
+    }
+
+    fun toggleDownloadQuality() {
+        viewModelScope.launch {
+            val next = if (settings.value.downloadQuality == DownloadQuality.DATA_SAVER_128) {
+                DownloadQuality.ORIGINAL
+            } else {
+                DownloadQuality.DATA_SAVER_128
+            }
+            settingsRepository.setDownloadQuality(next)
+        }
+    }
+
+    fun toggleRequireBluetooth() {
+        viewModelScope.launch {
+            settingsRepository.setRequireBluetooth(!settings.value.requireBluetoothForPlayback)
+        }
+    }
+}

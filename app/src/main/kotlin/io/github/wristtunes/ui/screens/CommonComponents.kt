@@ -1,0 +1,204 @@
+package io.github.wristtunes.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.material.Button
+import androidx.wear.compose.material.ButtonDefaults
+import androidx.wear.compose.material.Chip
+import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.CircularProgressIndicator
+import androidx.wear.compose.material.Icon
+import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.Text
+import androidx.wear.compose.material.dialog.Alert
+import androidx.wear.compose.material.dialog.Dialog
+import coil3.compose.AsyncImage
+import io.github.wristtunes.ui.theme.WristTunesPalette
+
+@Composable
+fun ArtworkThumb(
+    model: Any?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    size: Dp = 32.dp,
+    fallbackIcon: ImageVector = Icons.Rounded.MusicNote
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(8.dp))
+            .background(WristTunesPalette.SurfaceElevated),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = fallbackIcon,
+            contentDescription = contentDescription,
+            tint = WristTunesPalette.OnSurfaceMuted,
+            modifier = Modifier.size(size * 0.55f)
+        )
+        if (model != null) {
+            AsyncImage(
+                model = model,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(8.dp))
+            )
+        }
+    }
+}
+
+@Composable
+fun LoadingStateItem(label: String = "Loading...") {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        CircularProgressIndicator(
+            indicatorColor = WristTunesPalette.Primary,
+            trackColor = WristTunesPalette.SurfaceElevated,
+            modifier = Modifier.size(28.dp)
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.caption2,
+            color = WristTunesPalette.OnSurfaceMuted
+        )
+    }
+}
+
+@Composable
+fun ErrorStateItem(
+    message: String,
+    actionLabel: String = "Retry",
+    onAction: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.caption1,
+            color = WristTunesPalette.Error,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Chip(
+            onClick = onAction,
+            label = { Text(actionLabel) },
+            icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+            colors = ChipDefaults.secondaryChipColors()
+        )
+    }
+}
+
+@Composable
+fun EmptyStateItem(message: String) {
+    Text(
+        text = message,
+        style = MaterialTheme.typography.caption1,
+        color = WristTunesPalette.OnSurfaceMuted,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 16.dp)
+    )
+}
+
+@Composable
+fun SpeakerGuardDialog(
+    show: Boolean,
+    onConnectBluetooth: () -> Unit,
+    onPlayOnSpeaker: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(showDialog = show, onDismissRequest = onDismiss) {
+        Alert(
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Bluetooth,
+                    contentDescription = null,
+                    tint = WristTunesPalette.Primary
+                )
+            },
+            title = {
+                Text(
+                    text = "No Bluetooth Audio",
+                    textAlign = TextAlign.Center
+                )
+            },
+            message = {
+                Text(
+                    text = "Connect headphones to avoid playing through the watch speaker.",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.caption2,
+                    color = WristTunesPalette.OnSurfaceMuted
+                )
+            }
+        ) {
+            item {
+                Chip(
+                    onClick = {
+                        onDismiss()
+                        onConnectBluetooth()
+                    },
+                    label = { Text("Connect BT", maxLines = 1) },
+                    icon = { Icon(Icons.Rounded.Bluetooth, contentDescription = null) },
+                    colors = ChipDefaults.primaryChipColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item {
+                Chip(
+                    onClick = onPlayOnSpeaker,
+                    label = { Text("Play on speaker", maxLines = 1) },
+                    icon = { Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.secondaryButtonColors(),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Text("Cancel", style = MaterialTheme.typography.caption2)
+                }
+            }
+        }
+    }
+}

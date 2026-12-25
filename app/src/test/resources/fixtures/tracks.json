@@ -1,0 +1,74 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "title1": "Music",
+    "title2": "Night Drive",
+    "Metadata": [
+      {
+        "ratingKey": "101",
+        "key": "/library/metadata/101",
+        "parentRatingKey": "50",
+        "grandparentRatingKey": "10",
+        "type": "track",
+        "title": "Signal Dawn",
+        "parentTitle": "Night Drive",
+        "grandparentTitle": "Echo Harbor",
+        "thumb": "/library/metadata/50/thumb/1700000001",
+        "index": 1,
+        "duration": 214000,
+        "Media": [
+          {
+            "id": 9001,
+            "duration": 214000,
+            "bitrate": 980,
+            "audioChannels": 2,
+            "audioCodec": "flac",
+            "container": "flac",
+            "Part": [
+              {
+                "id": 8001,
+                "key": "/library/parts/8001/1700000001/file.flac",
+                "duration": 214000,
+                "size": 26214400,
+                "container": "flac"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "ratingKey": "102",
+        "key": "/library/metadata/102",
+        "parentRatingKey": "50",
+        "grandparentRatingKey": "10",
+        "type": "track",
+        "title": "Coastal Pulse",
+        "parentTitle": "Night Drive",
+        "grandparentTitle": "Echo Harbor",
+        "originalTitle": "Echo Harbor (Live)",
+        "parentThumb": "/library/metadata/50/thumb/1700000001",
+        "index": 2,
+        "duration": 189000,
+        "Media": [
+          {
+            "id": 9002,
+            "duration": 189000,
+            "bitrate": 320,
+            "audioChannels": 2,
+            "audioCodec": "mp3",
+            "container": "mp3",
+            "Part": [
+              {
+                "id": 8002,
+                "key": "/library/parts/8002/1700000002/file.mp3",
+                "duration": 189000,
+                "size": 7560000,
+                "container": "mp3"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

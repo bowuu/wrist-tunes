@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">WristTunes</string>
+    <string name="disclaimer_text">WristTunes is an independent, unofficial open-source third-party client compatible with Plex Media Server. It is not affiliated with, endorsed by, or sponsored by Plex, Inc., Google LLC, or Samsung Electronics.</string>
+    <string name="download_channel_name">Offline Downloads</string>
+    <string name="download_channel_description">Progress notifications for offline music downloads</string>
+    <string name="tile_quick_resume_label">Quick Resume</string>
+    <string name="tile_quick_resume_description">Jump back into WristTunes offline or streaming playback</string>
+</resources>

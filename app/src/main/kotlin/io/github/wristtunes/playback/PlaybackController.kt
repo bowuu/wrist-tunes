@@ -1,0 +1,311 @@
+package io.github.wristtunes.playback
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import androidx.core.net.toUri
+import androidx.core.os.bundleOf
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.offline.OfflineRepository
+import io.github.wristtunes.data.offline.ResolvedPlaybackSource
+import io.github.wristtunes.data.settings.SettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class PlaybackUiState(
+    val hasActiveItem: Boolean = false,
+    val ratingKey: String = "",
+    val title: String = "Nothing playing",
+    val artist: String = "",
+    val album: String = "",
+    val artworkModel: Any? = null,
+    val isOfflineTrack: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val hasNext: Boolean = false,
+    val hasPrevious: Boolean = false,
+    val errorMessage: String? = null
+) {
+    val progress: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+/**
+ * UI-facing controller talking to [PlaybackService] through Media3 [MediaController].
+ * Strictly enforces offline-first URI resolution so local tracks play with zero network calls.
+ */
+class PlaybackController(
+    private val context: Context,
+    private val offlineRepository: OfflineRepository,
+    private val settingsRepository: SettingsRepository
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var controller: MediaController? = null
+    private var connectJob: Job? = null
+    private var tickerJob: Job? = null
+
+    private val _uiState = MutableStateFlow(PlaybackUiState())
+    val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    fun connect() {
+        if (controller != null || connectJob?.isActive == true) return
+        connectJob = scope.launch {
+            runCatching {
+                val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+                val built = MediaController.Builder(context, token).buildAsync().await()
+                controller = built
+                built.addListener(playerListener)
+                syncStateFromPlayer(built)
+                ensureTickerIfNeeded(built)
+            }
+        }
+    }
+
+    private suspend fun requireController(): MediaController {
+        controller?.let { return it }
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val built = MediaController.Builder(context, token).buildAsync().await()
+        controller = built
+        built.addListener(playerListener)
+        return built
+    }
+
+    suspend fun playTracks(
+        tracks: List<MediaTrack>,
+        startIndex: Int = 0,
+        offlineOnly: Boolean = false
+    ): Result<Unit> = runCatching {
+        require(tracks.isNotEmpty()) { "Queue is empty." }
+        val settings = settingsRepository.settingsFlow.first()
+
+        val resolvedItems = withContext(Dispatchers.IO) {
+            tracks.mapNotNull { track ->
+                val resolved = offlineRepository.resolver.resolve(
+                    track = track,
+                    offlineOnly = offlineOnly,
+                    baseUrl = settings.activeBaseUrl,
+                    streamQuality = settings.streamQuality
+                )
+                buildMediaItem(track, resolved, settings.activeBaseUrl)
+            }
+        }
+
+        if (resolvedItems.isEmpty()) {
+            val msg = if (offlineOnly) {
+                "Track files are missing on watch storage."
+            } else {
+                "No playable tracks found."
+            }
+            _uiState.value = _uiState.value.copy(errorMessage = msg)
+            error(msg)
+        }
+
+        val safeStart = startIndex.coerceIn(0, resolvedItems.lastIndex)
+        withContext(Dispatchers.Main.immediate) {
+            val player = requireController()
+            player.setMediaItems(resolvedItems, safeStart, 0L)
+            player.prepare()
+            player.play()
+            syncStateFromPlayer(player)
+            ensureTickerIfNeeded(player)
+        }
+    }
+
+    private fun buildMediaItem(
+        track: MediaTrack,
+        resolved: ResolvedPlaybackSource,
+        baseUrl: String
+    ): MediaItem? {
+        return when (resolved) {
+            is ResolvedPlaybackSource.LocalFile -> {
+                val file = File(resolved.path)
+                val artUri = resolved.localThumbPath?.let { Uri.fromFile(File(it)) }
+                MediaItem.Builder()
+                    .setMediaId(track.ratingKey)
+                    .setUri(Uri.fromFile(file))
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(track.title)
+                            .setArtist(track.artist)
+                            .setAlbumTitle(track.album)
+                            .setTrackNumber(track.trackNumber)
+                            .setArtworkUri(artUri)
+                            .setIsPlayable(true)
+                            .setIsBrowsable(false)
+                            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                            .setExtras(
+                                bundleOf(
+                                    PlaybackService.EXTRA_IS_OFFLINE to true,
+                                    PlaybackService.EXTRA_LOCAL_THUMB_PATH to resolved.localThumbPath
+                                )
+                            )
+                            .build()
+                    )
+                    .build()
+            }
+
+            is ResolvedPlaybackSource.RemoteStream -> {
+                val artworkUrl = MediaUrlBuilder.buildArtworkUrl(baseUrl, track.thumbPath, sizePx = 320)
+                val artUri = artworkUrl?.toUri()
+                MediaItem.Builder()
+                    .setMediaId(track.ratingKey)
+                    .setUri(resolved.url.toUri())
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(track.title)
+                            .setArtist(track.artist)
+                            .setAlbumTitle(track.album)
+                            .setTrackNumber(track.trackNumber)
+                            .setArtworkUri(artUri)
+                            .setIsPlayable(true)
+                            .setIsBrowsable(false)
+                            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                            .setExtras(
+                                bundleOf(
+                                    PlaybackService.EXTRA_IS_OFFLINE to false,
+                                    PlaybackService.EXTRA_DIRECT_FALLBACK_URL to resolved.directFallbackUrl,
+                                    PlaybackService.EXTRA_ARTWORK_URL to artworkUrl
+                                )
+                            )
+                            .build()
+                    )
+                    .build()
+            }
+
+            is ResolvedPlaybackSource.UnavailableOffline -> null
+        }
+    }
+
+    fun togglePlayPause() {
+        val player = controller ?: return
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            player.play()
+        }
+    }
+
+    fun seekToNext() {
+        val player = controller ?: return
+        if (player.hasNextMediaItem()) {
+            player.seekToNextMediaItem()
+        }
+    }
+
+    fun seekToPrevious() {
+        val player = controller ?: return
+        player.seekToPrevious()
+    }
+
+    fun seekTo(positionMs: Long) {
+        val player = controller ?: return
+        player.seekTo(positionMs.coerceAtLeast(0L))
+        syncStateFromPlayer(player)
+    }
+
+    fun toggleShuffle() {
+        val player = controller ?: return
+        player.shuffleModeEnabled = !player.shuffleModeEnabled
+        syncStateFromPlayer(player)
+    }
+
+    fun cycleRepeatMode() {
+        val player = controller ?: return
+        player.repeatMode = when (player.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        syncStateFromPlayer(player)
+    }
+
+    fun clearError() {
+        _uiState.value = _uiState.value.copy(errorMessage = null)
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            syncStateFromPlayer(player)
+            ensureTickerIfNeeded(player)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _uiState.value = _uiState.value.copy(
+                errorMessage = error.localizedMessage ?: "Playback failed"
+            )
+        }
+    }
+
+    private fun syncStateFromPlayer(player: Player) {
+        val item = player.currentMediaItem
+        val meta = item?.mediaMetadata
+        val extras = meta?.extras
+        val localThumb = extras?.getString(PlaybackService.EXTRA_LOCAL_THUMB_PATH)
+        val remoteArt = extras?.getString(PlaybackService.EXTRA_ARTWORK_URL)
+        val artworkModel: Any? = when {
+            !localThumb.isNullOrBlank() && File(localThumb).exists() -> File(localThumb)
+            !remoteArt.isNullOrBlank() -> remoteArt
+            meta?.artworkUri != null -> meta.artworkUri
+            else -> null
+        }
+
+        _uiState.value = _uiState.value.copy(
+            hasActiveItem = item != null,
+            ratingKey = item?.mediaId.orEmpty(),
+            title = meta?.title?.toString().orEmpty().ifBlank { "Nothing playing" },
+            artist = meta?.artist?.toString().orEmpty(),
+            album = meta?.albumTitle?.toString().orEmpty(),
+            artworkModel = artworkModel,
+            isOfflineTrack = extras?.getBoolean(PlaybackService.EXTRA_IS_OFFLINE, false) ?: false,
+            isPlaying = player.isPlaying,
+            isBuffering = player.playbackState == Player.STATE_BUFFERING,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            durationMs = player.duration.takeIf { it > 0L } ?: 0L,
+            shuffleEnabled = player.shuffleModeEnabled,
+            repeatMode = player.repeatMode,
+            hasNext = player.hasNextMediaItem(),
+            hasPrevious = player.hasPreviousMediaItem() || player.currentPosition > 3_000L,
+            errorMessage = if (player.isPlaying) null else _uiState.value.errorMessage
+        )
+    }
+
+    private fun ensureTickerIfNeeded(player: Player) {
+        if (player.isPlaying) {
+            if (tickerJob?.isActive != true) {
+                tickerJob = scope.launch {
+                    while (true) {
+                        val active = controller ?: break
+                        if (!active.isPlaying) break
+                        syncStateFromPlayer(active)
+                        delay(250L)
+                    }
+                }
+            }
+        } else {
+            tickerJob?.cancel()
+            tickerJob = null
+        }
+    }
+}

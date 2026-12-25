@@ -1,0 +1,18 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "Directory": [
+      {
+        "key": "1",
+        "type": "movie",
+        "title": "Movies"
+      },
+      {
+        "key": "4",
+        "type": "artist",
+        "title": "Music",
+        "uuid": "music-uuid-4"
+      }
+    ]
+  }
+}

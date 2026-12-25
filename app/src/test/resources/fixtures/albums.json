@@ -1,0 +1,19 @@
+{
+  "MediaContainer": {
+    "size": 1,
+    "Metadata": [
+      {
+        "ratingKey": "50",
+        "key": "/library/metadata/50/children",
+        "parentRatingKey": "10",
+        "type": "album",
+        "title": "Night Drive",
+        "parentTitle": "Echo Harbor",
+        "thumb": "/library/metadata/50/thumb/1700000001",
+        "year": 2025,
+        "leafCount": 9,
+        "addedAt": 1735000000
+      }
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+[
+  {
+    "name": "Living Room Media",
+    "product": "Personal Media Server",
+    "provides": "server",
+    "clientIdentifier": "srv-owned-001",
+    "accessToken": "srv-token-001",
+    "owned": true,
+    "presence": true,
+    "connections": [
+      {
+        "protocol": "http",
+        "address": "192.168.1.50",
+        "port": 32400,
+        "uri": "http://192.168.1.50:32400",
+        "local": true,
+        "relay": false,
+        "IPv6": false
+      },
+      {
+        "protocol": "https",
+        "address": "203.0.113.10",
+        "port": 32400,
+        "uri": "https://203-0-113-10.example.test:32400",
+        "local": false,
+        "relay": false,
+        "IPv6": false
+      }
+    ]
+  },
+  {
+    "name": "Web Client",
+    "product": "Browser",
+    "provides": "client,controller",
+    "clientIdentifier": "client-002",
+    "owned": true,
+    "connections": []
+  },
+  {
+    "name": "Friend Archive",
+    "product": "Personal Media Server",
+    "provides": "server",
+    "clientIdentifier": "srv-shared-003",
+    "accessToken": "srv-token-003",
+    "owned": false,
+    "presence": true,
+    "connections": [
+      {
+        "protocol": "https",
+        "address": "relay.example.test",
+        "port": 443,
+        "uri": "https://relay.example.test:443",
+        "local": false,
+        "relay": true,
+        "IPv6": false
+      }
+    ]
+  }
+]

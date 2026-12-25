@@ -1,0 +1,193 @@
+package io.github.wristtunes.data.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import io.github.wristtunes.BuildConfig
+import io.github.wristtunes.data.api.MediaServerApi
+import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.model.AppSettings
+import io.github.wristtunes.data.model.DownloadQuality
+import io.github.wristtunes.data.model.SavedServer
+import io.github.wristtunes.data.model.StreamQuality
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import java.util.UUID
+
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "wristtunes_settings"
+)
+
+class SettingsRepository(private val context: Context) {
+
+    private val json = MediaServerApi.DefaultJson
+
+    val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
+        val serversJson = prefs[KEY_SAVED_SERVERS]
+        val savedServers = if (!serversJson.isNullOrBlank()) {
+            runCatching { json.decodeFromString<List<SavedServer>>(serversJson) }
+                .getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        AppSettings(
+            activeBaseUrl = prefs[KEY_ACTIVE_BASE_URL].orEmpty(),
+            activeToken = prefs[KEY_ACTIVE_TOKEN].orEmpty(),
+            accountToken = prefs[KEY_ACCOUNT_TOKEN].orEmpty(),
+            activeServerId = prefs[KEY_ACTIVE_SERVER_ID].orEmpty(),
+            activeServerName = prefs[KEY_ACTIVE_SERVER_NAME].orEmpty(),
+            activeSectionId = prefs[KEY_ACTIVE_SECTION_ID].orEmpty(),
+            activeSectionTitle = prefs[KEY_ACTIVE_SECTION_TITLE].orEmpty(),
+            streamQuality = StreamQuality.fromStored(prefs[KEY_STREAM_QUALITY]),
+            downloadQuality = DownloadQuality.fromStored(prefs[KEY_DOWNLOAD_QUALITY]),
+            requireBluetoothForPlayback = prefs[KEY_REQUIRE_BLUETOOTH] ?: true,
+            clientIdentifier = prefs[KEY_CLIENT_ID].orEmpty(),
+            savedServers = savedServers,
+            lastPlayedTrackKey = prefs[KEY_LAST_TRACK_KEY].orEmpty(),
+            lastPlayedTitle = prefs[KEY_LAST_TITLE].orEmpty(),
+            lastPlayedArtist = prefs[KEY_LAST_ARTIST].orEmpty(),
+            lastPlayedAlbum = prefs[KEY_LAST_ALBUM].orEmpty(),
+            lastPlayedOfflineOnly = prefs[KEY_LAST_OFFLINE_ONLY] ?: false
+        )
+    }
+
+    /**
+     * Ensures a persistent random client identifier exists and optionally seeds
+     * `BuildConfig.MEDIA_SERVER_URL` / `MEDIA_SERVER_TOKEN` for the dev fast path.
+     */
+    suspend fun ensureInitialized(): AppSettings {
+        context.settingsDataStore.edit { prefs ->
+            if (prefs[KEY_CLIENT_ID].isNullOrBlank()) {
+                prefs[KEY_CLIENT_ID] = UUID.randomUUID().toString()
+            }
+
+            val signedOut = prefs[KEY_MANUAL_SIGN_OUT] ?: false
+            val hasCreds = !prefs[KEY_ACTIVE_BASE_URL].isNullOrBlank() &&
+                !prefs[KEY_ACTIVE_TOKEN].isNullOrBlank()
+            val devUrl = BuildConfig.MEDIA_SERVER_URL
+            val devToken = BuildConfig.MEDIA_SERVER_TOKEN
+
+            if (!signedOut && !hasCreds && devUrl.isNotBlank() && devToken.isNotBlank()) {
+                prefs[KEY_ACTIVE_BASE_URL] = MediaUrlBuilder.normalizeBaseUrl(devUrl)
+                prefs[KEY_ACTIVE_TOKEN] = devToken.trim()
+                prefs[KEY_ACTIVE_SERVER_NAME] = "Dev Server"
+            }
+        }
+        return settingsFlow.first()
+    }
+
+    suspend fun saveServerCredentials(
+        baseUrl: String,
+        token: String,
+        serverId: String = "",
+        serverName: String = "Media Server",
+        accountToken: String? = null,
+        sectionId: String = "",
+        sectionTitle: String = ""
+    ) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_BASE_URL] = MediaUrlBuilder.normalizeBaseUrl(baseUrl)
+            prefs[KEY_ACTIVE_TOKEN] = token.trim()
+            prefs[KEY_ACTIVE_SERVER_ID] = serverId
+            prefs[KEY_ACTIVE_SERVER_NAME] = serverName
+            prefs[KEY_MANUAL_SIGN_OUT] = false
+            if (accountToken != null) {
+                prefs[KEY_ACCOUNT_TOKEN] = accountToken
+            }
+            if (sectionId.isNotBlank()) {
+                prefs[KEY_ACTIVE_SECTION_ID] = sectionId
+                prefs[KEY_ACTIVE_SECTION_TITLE] = sectionTitle
+            }
+        }
+    }
+
+    suspend fun saveDiscoveredServers(accountToken: String, servers: List<SavedServer>) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_ACCOUNT_TOKEN] = accountToken
+            prefs[KEY_SAVED_SERVERS] = json.encodeToString(servers)
+        }
+    }
+
+    suspend fun setActiveSection(sectionId: String, sectionTitle: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_SECTION_ID] = sectionId
+            prefs[KEY_ACTIVE_SECTION_TITLE] = sectionTitle
+        }
+    }
+
+    suspend fun setStreamQuality(quality: StreamQuality) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_STREAM_QUALITY] = quality.name
+        }
+    }
+
+    suspend fun setDownloadQuality(quality: DownloadQuality) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_DOWNLOAD_QUALITY] = quality.name
+        }
+    }
+
+    suspend fun setRequireBluetooth(required: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_REQUIRE_BLUETOOTH] = required
+        }
+    }
+
+    suspend fun updateLastPlayed(
+        trackKey: String,
+        title: String,
+        artist: String,
+        album: String,
+        offlineOnly: Boolean
+    ) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_LAST_TRACK_KEY] = trackKey
+            prefs[KEY_LAST_TITLE] = title
+            prefs[KEY_LAST_ARTIST] = artist
+            prefs[KEY_LAST_ALBUM] = album
+            prefs[KEY_LAST_OFFLINE_ONLY] = offlineOnly
+        }
+    }
+
+    suspend fun clearCredentials() {
+        context.settingsDataStore.edit { prefs ->
+            prefs.remove(KEY_ACTIVE_BASE_URL)
+            prefs.remove(KEY_ACTIVE_TOKEN)
+            prefs.remove(KEY_ACCOUNT_TOKEN)
+            prefs.remove(KEY_ACTIVE_SERVER_ID)
+            prefs.remove(KEY_ACTIVE_SERVER_NAME)
+            prefs.remove(KEY_ACTIVE_SECTION_ID)
+            prefs.remove(KEY_ACTIVE_SECTION_TITLE)
+            prefs.remove(KEY_SAVED_SERVERS)
+            prefs[KEY_MANUAL_SIGN_OUT] = true
+        }
+    }
+
+    companion object {
+        private val KEY_ACTIVE_BASE_URL = stringPreferencesKey("active_base_url")
+        private val KEY_ACTIVE_TOKEN = stringPreferencesKey("active_token")
+        private val KEY_ACCOUNT_TOKEN = stringPreferencesKey("account_token")
+        private val KEY_ACTIVE_SERVER_ID = stringPreferencesKey("active_server_id")
+        private val KEY_ACTIVE_SERVER_NAME = stringPreferencesKey("active_server_name")
+        private val KEY_ACTIVE_SECTION_ID = stringPreferencesKey("active_section_id")
+        private val KEY_ACTIVE_SECTION_TITLE = stringPreferencesKey("active_section_title")
+        private val KEY_STREAM_QUALITY = stringPreferencesKey("stream_quality")
+        private val KEY_DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
+        private val KEY_REQUIRE_BLUETOOTH = booleanPreferencesKey("require_bluetooth")
+        private val KEY_CLIENT_ID = stringPreferencesKey("client_identifier")
+        private val KEY_SAVED_SERVERS = stringPreferencesKey("saved_servers_json")
+        private val KEY_MANUAL_SIGN_OUT = booleanPreferencesKey("manual_sign_out")
+        private val KEY_LAST_TRACK_KEY = stringPreferencesKey("last_track_key")
+        private val KEY_LAST_TITLE = stringPreferencesKey("last_title")
+        private val KEY_LAST_ARTIST = stringPreferencesKey("last_artist")
+        private val KEY_LAST_ALBUM = stringPreferencesKey("last_album")
+        private val KEY_LAST_OFFLINE_ONLY = booleanPreferencesKey("last_offline_only")
+    }
+}
