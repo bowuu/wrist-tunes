@@ -16,7 +16,10 @@ val localProps = Properties().apply {
 }
 
 fun String.escapeForBuildConfig(): String =
-    replace("\\", "\\\\").replace("\"", "\\\"")
+    replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\r", "")
+        .replace("\n", "")
 
 val devServerUrl = localProps.getProperty("MEDIA_SERVER_URL", "").trim().escapeForBuildConfig()
 val devServerToken = localProps.getProperty("MEDIA_SERVER_TOKEN", "").trim().escapeForBuildConfig()
@@ -32,8 +35,8 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
-        buildConfigField("String", "MEDIA_SERVER_URL", "\"$devServerUrl\"")
-        buildConfigField("String", "MEDIA_SERVER_TOKEN", "\"$devServerToken\"")
+        buildConfigField("String", "MEDIA_SERVER_URL", "\"\"")
+        buildConfigField("String", "MEDIA_SERVER_TOKEN", "\"\"")
     }
 
     buildTypes {
@@ -47,6 +50,8 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            buildConfigField("String", "MEDIA_SERVER_URL", "\"$devServerUrl\"")
+            buildConfigField("String", "MEDIA_SERVER_TOKEN", "\"$devServerToken\"")
         }
     }
 

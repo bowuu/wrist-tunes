@@ -1,6 +1,6 @@
 # WristTunes
 
-A clean, native, standalone open-source music client and offline sync player for round Android smartwatches (API 34+ / API 35 target), compatible with personal media server REST APIs.
+A clean, native, standalone open-source music client and offline sync player for round Android smartwatches (minSdk 30 / Wear OS 3+, targetSdk 35), compatible with personal media server REST APIs.
 
 > **Disclaimer:** *WristTunes is an independent, unofficial open-source third-party client compatible with Plex Media Server. It is not affiliated with, endorsed by, or sponsored by Plex, Inc., Google LLC, or Samsung Electronics.*
 
@@ -30,7 +30,7 @@ app/src/main/kotlin/io/github/wristtunes/
 │   ├── repository/                 # ServerAuthRepository (PIN polling & server discovery)
 │   └── settings/                   # Jetpack DataStore preferences
 ├── playback/
-│   ├── PlaybackService.kt          # Foreground MediaLibraryService + ExoPlayer (WAKE_MODE_NETWORK)
+│   ├── PlaybackService.kt          # Foreground MediaLibraryService + ExoPlayer (dynamic wake mode)
 │   ├── PlaybackController.kt       # MediaController bridge with strict offline-first resolution
 │   └── AudioRoutingGuard.kt        # Horologist audio output / rotary volume wrapper
 ├── tile/

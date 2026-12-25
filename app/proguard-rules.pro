@@ -15,3 +15,10 @@
 -keepclasseswithmembers class io.github.wristtunes.data.api.dto.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class io.github.wristtunes.data.model.SavedServer*$$serializer { *; }
+-keepclassmembers class io.github.wristtunes.data.model.SavedServer* {
+    *** Companion;
+}
+-keepclasseswithmembers class io.github.wristtunes.data.model.SavedServer* {
+    kotlinx.serialization.KSerializer serializer(...);
+}

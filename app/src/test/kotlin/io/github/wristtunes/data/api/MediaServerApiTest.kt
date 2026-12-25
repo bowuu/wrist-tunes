@@ -4,7 +4,9 @@ import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.StreamQuality
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -206,5 +208,80 @@ class MediaServerApiTest {
         assertEquals("Smartwatch", ProtocolHeaders.resolveDeviceName(null))
         assertEquals("Smartwatch", ProtocolHeaders.resolveDeviceName("   "))
         assertEquals("Watch Model 7", ProtocolHeaders.resolveDeviceName("Watch Model 7"))
+    }
+
+    @Test
+    fun `token origin scoping blocks cross-origin and https downgrade`() {
+        val serverHttp = "http://192.168.1.50:32400".toHttpUrl()
+        val serverHttps = "https://media.example.test:32400".toHttpUrl()
+        assertTrue(ProtocolHeaders.isTokenAllowedForTarget(serverHttp, "http://192.168.1.50:32400/library/sections".toHttpUrl()))
+        assertTrue(ProtocolHeaders.isTokenAllowedForTarget(serverHttp, "https://192.168.1.50/library/sections".toHttpUrl()))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget(serverHttps, "http://media.example.test:32400/library/sections".toHttpUrl()))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget(serverHttps, "https://media.example.test:8443/library/sections".toHttpUrl()))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget(serverHttps, "https://other.example.test:32400/library/sections".toHttpUrl()))
+    }
+
+    @Test
+    fun `ambient token is attached only to active server origin and stripped on cross-origin redirect`() {
+        val otherServer = MockWebServer()
+        otherServer.start()
+        try {
+            val interceptor = AuthHeaderInterceptor(
+                clientIdentifierProvider = { "test-client-uuid" },
+                tokenProvider = { "secret-ambient-token" },
+                activeBaseUrlProvider = { server.url("/").toString().trimEnd('/') },
+                deviceNameProvider = { "Smartwatch" },
+                versionProvider = { "0.1.0" }
+            )
+            val scopedClient = OkHttpClient.Builder()
+                .addInterceptor(interceptor)
+                .addNetworkInterceptor(CrossOriginRedirectTokenGuard())
+                .build()
+
+            // 1. Direct request to active server origin receives token.
+            server.enqueue(MockResponse().setBody("{}").setResponseCode(200))
+            scopedClient.newCall(Request.Builder().url(server.url("/library/sections")).build()).execute().use {}
+            assertEquals("secret-ambient-token", server.takeRequest().getHeader(ProtocolHeaders.TOKEN))
+
+            // 2. Direct request to another origin (e.g. external artwork or plex.tv PIN) must NOT receive ambient token.
+            otherServer.enqueue(MockResponse().setBody("{}").setResponseCode(200))
+            scopedClient.newCall(Request.Builder().url(otherServer.url("/art.jpg")).build()).execute().use {}
+            assertNull(otherServer.takeRequest().getHeader(ProtocolHeaders.TOKEN))
+
+            // 3. Cross-origin redirect from active server must strip X-Plex-Token.
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .addHeader("Location", otherServer.url("/redirected.mp3").toString())
+            )
+            otherServer.enqueue(MockResponse().setBody("ok").setResponseCode(200))
+            scopedClient.newCall(Request.Builder().url(server.url("/start")).build()).execute().use {}
+            assertEquals("secret-ambient-token", server.takeRequest().getHeader(ProtocolHeaders.TOKEN))
+            assertNull(otherServer.takeRequest().getHeader(ProtocolHeaders.TOKEN))
+        } finally {
+            otherServer.shutdown()
+        }
+    }
+
+    @Test
+    fun `probeConnection rejects captive portal html and malformed urls safely`() = runTest {
+        server.enqueue(MockResponse().setBody("<html>Wi-Fi Login</html>").setResponseCode(200))
+        server.enqueue(MockResponse().setBody(readFixture("sections.json")).setResponseCode(200))
+
+        val base = server.url("/").toString().trimEnd('/')
+        assertFalse(api.probeConnection(base, "srv-token"))
+        assertTrue(api.probeConnection(base, "srv-token"))
+        assertFalse(api.probeConnection("not-a-valid-url", "srv-token"))
+        assertFalse(api.probeConnection("ftp://example.test:21", "srv-token"))
+    }
+
+    @Test
+    fun `album tracks encodes path segments with reserved characters`() = runTest {
+        server.enqueue(MockResponse().setBody(readFixture("tracks.json")).setResponseCode(200))
+        val base = server.url("/").toString().trimEnd('/')
+
+        api.getAlbumTracks(base, "srv-token", "50/extra?x=1")
+        val req = server.takeRequest()
+        assertEquals("/library/metadata/50%2Fextra%3Fx=1/children", req.requestUrl?.encodedPath)
     }
 }
