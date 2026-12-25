@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -47,6 +48,18 @@ interface OfflineDao {
     )
     suspend fun getTracksForCollection(collectionKey: String): List<OfflineTrackEntity>
 
+    @Query("SELECT COUNT(*) FROM offline_collection_tracks WHERE collection_key = :collectionKey")
+    suspend fun countTracksInCollection(collectionKey: String): Int
+
+    @Query("SELECT collection_key FROM offline_collection_tracks WHERE rating_key = :ratingKey")
+    suspend fun getCollectionKeysForTrack(ratingKey: String): List<String>
+
+    @Query("SELECT COUNT(*) FROM offline_tracks WHERE local_thumb_path = :thumbPath")
+    suspend fun countTracksUsingThumb(thumbPath: String): Int
+
+    @Query("SELECT COUNT(*) FROM offline_collections WHERE local_thumb_path = :thumbPath")
+    suspend fun countCollectionsUsingThumb(thumbPath: String): Int
+
     @Query("SELECT COALESCE(SUM(file_size_bytes), 0) FROM offline_tracks")
     fun observeTotalBytesUsed(): Flow<Long>
 
@@ -58,6 +71,18 @@ interface OfflineDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCollectionTrack(crossRef: OfflineCollectionTrackCrossRef)
+
+    @Query("UPDATE offline_collections SET track_count = :trackCount WHERE collection_key = :collectionKey")
+    suspend fun updateCollectionTrackCount(collectionKey: String, trackCount: Int)
+
+    @Query(
+        """
+        UPDATE offline_collections
+        SET local_thumb_path = :thumbPath
+        WHERE collection_key = :collectionKey AND (local_thumb_path IS NULL OR local_thumb_path = '')
+        """
+    )
+    suspend fun updateCollectionThumbIfMissing(collectionKey: String, thumbPath: String)
 
     @Query("DELETE FROM offline_collection_tracks WHERE collection_key = :collectionKey")
     suspend fun clearCollectionTracks(collectionKey: String)
@@ -81,4 +106,32 @@ interface OfflineDao {
 
     @Query("DELETE FROM offline_tracks")
     suspend fun deleteAllTracks()
+
+    @Transaction
+    suspend fun saveTrackAndSyncCollection(
+        entity: OfflineTrackEntity,
+        collection: OfflineCollectionEntity?,
+        position: Int
+    ) {
+        upsertTrack(entity)
+        if (collection != null) {
+            val existingCollection = getCollection(collection.collectionKey)
+            if (existingCollection == null) {
+                upsertCollection(collection.copy(trackCount = 1))
+            } else if (!collection.localThumbPath.isNullOrBlank()) {
+                updateCollectionThumbIfMissing(collection.collectionKey, collection.localThumbPath)
+            }
+            upsertCollectionTrack(
+                OfflineCollectionTrackCrossRef(
+                    collectionKey = collection.collectionKey,
+                    ratingKey = entity.ratingKey,
+                    position = position
+                )
+            )
+            updateCollectionTrackCount(
+                collectionKey = collection.collectionKey,
+                trackCount = countTracksInCollection(collection.collectionKey)
+            )
+        }
+    }
 }

@@ -2,6 +2,8 @@ package io.github.wristtunes.data.api
 
 import android.os.Build
 import io.github.wristtunes.BuildConfig
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 
@@ -25,6 +27,15 @@ object ProtocolHeaders {
     fun resolveDeviceName(model: String? = safeBuildModel()): String =
         model?.trim().takeUnless { it.isNullOrEmpty() } ?: "Smartwatch"
 
+    fun isTokenAllowedForTarget(requestUrl: HttpUrl, targetUrl: HttpUrl): Boolean {
+        if (!requestUrl.host.equals(targetUrl.host, ignoreCase = true)) return false
+        if (requestUrl.scheme == "https" && targetUrl.scheme != "https") return false
+        val sameScheme = requestUrl.scheme.equals(targetUrl.scheme, ignoreCase = true)
+        val isHttpsUpgrade = requestUrl.scheme == "http" && targetUrl.scheme == "https"
+        if (!sameScheme && !isHttpsUpgrade) return false
+        return if (sameScheme) requestUrl.port == targetUrl.port else true
+    }
+
     private fun safeBuildModel(): String? = runCatching { Build.MODEL }.getOrNull()
 }
 
@@ -35,6 +46,7 @@ object ProtocolHeaders {
 class AuthHeaderInterceptor(
     private val clientIdentifierProvider: () -> String,
     private val tokenProvider: () -> String,
+    private val activeBaseUrlProvider: () -> String = { "" },
     private val deviceNameProvider: () -> String = { ProtocolHeaders.resolveDeviceName() },
     private val versionProvider: () -> String = { BuildConfig.VERSION_NAME }
 ) : Interceptor {
@@ -65,14 +77,41 @@ class AuthHeaderInterceptor(
             builder.header(ProtocolHeaders.VERSION, versionProvider())
         }
 
-        // Preserve any explicit per-request token header (e.g., when probing shared servers)
+        // Preserve any explicit per-request token header (e.g., when probing shared servers).
+        // Ambient activeToken is attached only when targeting the active media server origin so
+        // tokens never leak to account endpoints (e.g., PIN auth) or external artwork URLs.
         if (original.header(ProtocolHeaders.TOKEN) == null) {
             val activeToken = tokenProvider()
-            if (activeToken.isNotBlank()) {
+            val activeBaseUrl = activeBaseUrlProvider().toHttpUrlOrNull()
+            if (activeToken.isNotBlank() &&
+                activeBaseUrl != null &&
+                ProtocolHeaders.isTokenAllowedForTarget(activeBaseUrl, original.url)
+            ) {
                 builder.header(ProtocolHeaders.TOKEN, activeToken)
             }
         }
 
         return chain.proceed(builder.build())
+    }
+}
+
+/**
+ * Network interceptor preventing custom auth tokens from leaking across cross-origin redirects
+ * or HTTPS-to-HTTP downgrades (OkHttp only strips `Authorization` automatically).
+ */
+class CrossOriginRedirectTokenGuard : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val current = chain.request()
+        val initialUrl = chain.call().request().url
+        val hasToken = current.header(ProtocolHeaders.TOKEN) != null
+        return if (hasToken && !ProtocolHeaders.isTokenAllowedForTarget(initialUrl, current.url)) {
+            chain.proceed(
+                current.newBuilder()
+                    .removeHeader(ProtocolHeaders.TOKEN)
+                    .build()
+            )
+        } else {
+            chain.proceed(current)
+        }
     }
 }

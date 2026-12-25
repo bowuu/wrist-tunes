@@ -2,6 +2,7 @@ package io.github.wristtunes.di
 
 import android.content.Context
 import io.github.wristtunes.data.api.AuthHeaderInterceptor
+import io.github.wristtunes.data.api.CrossOriginRedirectTokenGuard
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.offline.DownloadController
 import io.github.wristtunes.data.offline.OfflineRepository
@@ -15,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -22,36 +25,66 @@ import java.util.concurrent.TimeUnit
  * Lightweight manual DI container to avoid Hilt/KSP overhead on a single-module watch app.
  */
 class AppContainer(context: Context) {
+    private data class CachedAuth(
+        val clientId: String,
+        val baseUrl: String,
+        val token: String
+    )
+
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initMutex = Mutex()
 
     @Volatile
-    private var cachedClientId: String = ""
+    private var cachedAuth = CachedAuth(clientId = "", baseUrl = "", token = "")
 
     @Volatile
-    private var cachedToken: String = ""
+    private var initialized = false
 
-    val settingsRepository = SettingsRepository(appContext)
+    val settingsRepository = SettingsRepository(
+        context = appContext,
+        onAuthChanged = { clientId, baseUrl, token ->
+            cachedAuth = CachedAuth(clientId = clientId, baseUrl = baseUrl, token = token)
+        }
+    )
+
+    suspend fun ensureInitialized() {
+        if (initialized) return
+        initMutex.withLock {
+            if (!initialized) {
+                val initial = settingsRepository.ensureInitialized()
+                cachedAuth = CachedAuth(
+                    clientId = initial.clientIdentifier,
+                    baseUrl = initial.activeBaseUrl,
+                    token = initial.activeToken
+                )
+                initialized = true
+            }
+        }
+    }
 
     init {
         scope.launch {
-            val initial = settingsRepository.ensureInitialized()
-            cachedClientId = initial.clientIdentifier
-            cachedToken = initial.activeToken
+            ensureInitialized()
             settingsRepository.settingsFlow.collectLatest { settings ->
-                cachedClientId = settings.clientIdentifier
-                cachedToken = settings.activeToken
+                cachedAuth = CachedAuth(
+                    clientId = settings.clientIdentifier,
+                    baseUrl = settings.activeBaseUrl,
+                    token = settings.activeToken
+                )
             }
         }
     }
 
     val authHeaderInterceptor = AuthHeaderInterceptor(
-        clientIdentifierProvider = { cachedClientId },
-        tokenProvider = { cachedToken }
+        clientIdentifierProvider = { cachedAuth.clientId },
+        tokenProvider = { cachedAuth.token },
+        activeBaseUrlProvider = { cachedAuth.baseUrl }
     )
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(authHeaderInterceptor)
+        .addNetworkInterceptor(CrossOriginRedirectTokenGuard())
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
@@ -61,7 +94,8 @@ class AppContainer(context: Context) {
 
     val authRepository = ServerAuthRepository(
         api = mediaServerApi,
-        settingsRepository = settingsRepository
+        settingsRepository = settingsRepository,
+        ensureInitialized = ::ensureInitialized
     )
 
     val database = WristTunesDatabase.create(appContext)

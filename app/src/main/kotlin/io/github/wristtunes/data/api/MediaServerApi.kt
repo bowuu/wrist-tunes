@@ -13,18 +13,27 @@ import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.PinChallenge
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.SavedServerConnection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class MediaServerApiException(
     val statusCode: Int,
@@ -134,33 +143,48 @@ class MediaServerApi(
         }
     }
 
-    suspend fun probeConnection(baseUrl: String, token: String): Boolean =
-        withContext(Dispatchers.IO) {
-            val normalized = MediaUrlBuilder.normalizeBaseUrl(baseUrl)
-            if (normalized.isBlank()) return@withContext false
-            val request = Request.Builder()
-                .url("$normalized/library/sections")
-                .header(ProtocolHeaders.ACCEPT, ProtocolHeaders.ACCEPT_JSON)
-                .header(ProtocolHeaders.TOKEN, token)
-                .get()
-                .build()
+    suspend fun probeConnection(baseUrl: String, token: String): Boolean {
+        val parsed = MediaUrlBuilder.normalizeBaseUrl(baseUrl).toHttpUrlOrNull() ?: return false
+        if (parsed.scheme != "http" && parsed.scheme != "https") return false
+        val url = parsed.newBuilder()
+            .addPathSegment("library")
+            .addPathSegment("sections")
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header(ProtocolHeaders.ACCEPT, ProtocolHeaders.ACCEPT_JSON)
+            .header(ProtocolHeaders.TOKEN, token)
+            .get()
+            .build()
 
-            runCatching {
-                probeClient.newCall(request).execute().use { response ->
-                    response.isSuccessful
-                }
-            }.getOrDefault(false)
+        return try {
+            executeCancellable(probeClient, request) { response ->
+                if (!response.isSuccessful) return@executeCancellable false
+                val snippet = response.peekBody(PROBE_PEEK_BYTES).string()
+                snippet.contains("MediaContainer")
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
         }
+    }
 
     suspend fun getMusicSections(baseUrl: String, token: String): List<LibrarySection> {
-        val envelope = getContainer("$baseUrl/library/sections", token)
+        val envelope = getContainer(
+            url = buildEndpointUrl(baseUrl, listOf("library", "sections")),
+            token = token
+        )
         return envelope.mediaContainer.directories
             .filter { it.type == "artist" }
             .map { it.toLibrarySection() }
     }
 
     suspend fun getPlaylists(baseUrl: String, token: String): List<MediaPlaylist> {
-        val envelope = getContainer("$baseUrl/playlists?playlistType=audio", token)
+        val envelope = getContainer(
+            url = buildEndpointUrl(baseUrl, listOf("playlists"), listOf("playlistType" to "audio")),
+            token = token
+        )
         return envelope.mediaContainer.metadata
             .filter { it.playlistType == null || it.playlistType == "audio" }
             .map { it.toMediaPlaylist() }
@@ -171,7 +195,10 @@ class MediaServerApi(
         token: String,
         playlistRatingKey: String
     ): List<MediaTrack> {
-        val envelope = getContainer("$baseUrl/playlists/$playlistRatingKey/items", token)
+        val envelope = getContainer(
+            url = buildEndpointUrl(baseUrl, listOf("playlists", playlistRatingKey, "items")),
+            token = token
+        )
         return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
     }
 
@@ -180,7 +207,14 @@ class MediaServerApi(
         token: String,
         sectionId: String
     ): List<MediaAlbum> {
-        val envelope = getContainer("$baseUrl/library/sections/$sectionId/recentlyAdded?type=9", token)
+        val envelope = getContainer(
+            url = buildEndpointUrl(
+                baseUrl = baseUrl,
+                segments = listOf("library", "sections", sectionId, "recentlyAdded"),
+                queryParams = listOf("type" to "9")
+            ),
+            token = token
+        )
         return envelope.mediaContainer.metadata.map { it.toMediaAlbum() }
     }
 
@@ -189,7 +223,14 @@ class MediaServerApi(
         token: String,
         sectionId: String
     ): List<MediaArtist> {
-        val envelope = getContainer("$baseUrl/library/sections/$sectionId/all?type=8", token)
+        val envelope = getContainer(
+            url = buildEndpointUrl(
+                baseUrl = baseUrl,
+                segments = listOf("library", "sections", sectionId, "all"),
+                queryParams = listOf("type" to "8")
+            ),
+            token = token
+        )
         return envelope.mediaContainer.metadata.map { it.toMediaArtist() }
     }
 
@@ -198,7 +239,10 @@ class MediaServerApi(
         token: String,
         artistKey: String
     ): List<MediaAlbum> {
-        val envelope = getContainer("$baseUrl/library/metadata/$artistKey/children", token)
+        val envelope = getContainer(
+            url = buildEndpointUrl(baseUrl, listOf("library", "metadata", artistKey, "children")),
+            token = token
+        )
         return envelope.mediaContainer.metadata.map { it.toMediaAlbum() }
     }
 
@@ -207,7 +251,10 @@ class MediaServerApi(
         token: String,
         albumKey: String
     ): List<MediaTrack> {
-        val envelope = getContainer("$baseUrl/library/metadata/$albumKey/children", token)
+        val envelope = getContainer(
+            url = buildEndpointUrl(baseUrl, listOf("library", "metadata", albumKey, "children")),
+            token = token
+        )
         return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
     }
 
@@ -216,13 +263,16 @@ class MediaServerApi(
         token: String,
         ratingKey: String
     ): MediaTrack? {
-        val envelope = getContainer("$baseUrl/library/metadata/$ratingKey", token)
+        val envelope = getContainer(
+            url = buildEndpointUrl(baseUrl, listOf("library", "metadata", ratingKey)),
+            token = token
+        )
         return envelope.mediaContainer.metadata.firstOrNull()?.toMediaTrack()
     }
 
-    private suspend fun getContainer(rawUrl: String, token: String): MediaContainerEnvelopeDto {
+    private suspend fun getContainer(url: HttpUrl, token: String): MediaContainerEnvelopeDto {
         val request = Request.Builder()
-            .url(normalizeEndpoint(rawUrl))
+            .url(url)
             .header(ProtocolHeaders.ACCEPT, ProtocolHeaders.ACCEPT_JSON)
             .header(ProtocolHeaders.TOKEN, token)
             .get()
@@ -231,27 +281,66 @@ class MediaServerApi(
         return json.decodeFromString<MediaContainerEnvelopeDto>(body)
     }
 
+    private fun buildEndpointUrl(
+        baseUrl: String,
+        segments: List<String>,
+        queryParams: List<Pair<String, String>> = emptyList()
+    ): HttpUrl {
+        val parsed = MediaUrlBuilder.normalizeBaseUrl(baseUrl).toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid server URL")
+        require(parsed.scheme == "http" || parsed.scheme == "https") {
+            "Server URL must start with http:// or https://"
+        }
+        return parsed.newBuilder().apply {
+            segments.forEach { addPathSegment(it) }
+            queryParams.forEach { (name, value) -> addQueryParameter(name, value) }
+        }.build()
+    }
+
     private suspend fun executeString(client: OkHttpClient, request: Request): String =
-        withContext(Dispatchers.IO) {
-            client.newCall(request).execute().use { response ->
-                val payload = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw MediaServerApiException(
-                        statusCode = response.code,
-                        message = "Server returned HTTP ${response.code} for ${request.url.encodedPath}"
-                    )
-                }
-                payload
+        executeCancellable(client, request) { response ->
+            val payload = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw MediaServerApiException(
+                    statusCode = response.code,
+                    message = "Server returned HTTP ${response.code} for ${request.url.encodedPath}"
+                )
             }
+            payload
         }
 
-    private fun normalizeEndpoint(rawUrl: String): String {
-        val trimmed = rawUrl.trim()
-        return trimmed.replace(Regex("(?<!:)/{2,}"), "/")
+    private suspend fun <T> executeCancellable(
+        client: OkHttpClient,
+        request: Request,
+        transform: (Response) -> T
+    ): T = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) {
+                    cont.resumeWithException(e)
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val result = response.use(transform)
+                    if (cont.isActive) {
+                        cont.resume(result)
+                    }
+                } catch (t: Throwable) {
+                    if (cont.isActive) {
+                        cont.resumeWithException(t)
+                    }
+                }
+            }
+        })
     }
 
     companion object {
         const val PROBE_TIMEOUT_MS = 3_000L
+        private const val PROBE_PEEK_BYTES = 4_096L
 
         val DefaultJson: Json = Json {
             ignoreUnknownKeys = true

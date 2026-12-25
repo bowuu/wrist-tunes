@@ -8,11 +8,42 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
 
 data class StorageStats(
     val usedByDownloadsBytes: Long,
     val availableDeviceBytes: Long
 )
+
+/**
+ * Generates collision-free filenames constrained strictly inside the target offline directory
+ * so untrusted server keys can never traverse parent directories.
+ */
+object OfflineFilePaths {
+    private val SAFE_STEM_REGEX = Regex("^[A-Za-z0-9_-]{1,80}$")
+    private val SAFE_EXT_REGEX = Regex("[^a-z0-9]")
+
+    fun sanitizeExtension(container: String?, fallback: String = "mp3"): String =
+        container?.lowercase()?.replace(SAFE_EXT_REGEX, "")?.takeIf { it.isNotBlank() } ?: fallback
+
+    fun safeStem(rawKey: String): String {
+        val trimmed = rawKey.trim()
+        if (SAFE_STEM_REGEX.matches(trimmed)) return trimmed
+        val digest = MessageDigest.getInstance("SHA-256").digest(trimmed.toByteArray(Charsets.UTF_8))
+        return "k_" + digest.take(16).joinToString("") { "%02x".format(it) }
+    }
+
+    fun resolveContainedFile(dir: File, rawKey: String, extension: String): File {
+        val cleanExt = sanitizeExtension(extension)
+        val candidate = File(dir, "${safeStem(rawKey)}.$cleanExt")
+        val rootPath = dir.canonicalFile.path + File.separator
+        val candidatePath = candidate.canonicalFile.path
+        require(candidatePath.startsWith(rootPath)) {
+            "Resolved offline path escaped target directory."
+        }
+        return candidate
+    }
+}
 
 class OfflineRepository(
     private val context: Context,
@@ -58,25 +89,18 @@ class OfflineRepository(
     suspend fun getTrack(ratingKey: String): OfflineTrackEntity? =
         dao.getTrack(ratingKey)
 
-    fun readAvailableBytes(): Long = runCatching {
-        StatFs(context.filesDir.absolutePath).availableBytes
-    }.getOrDefault(0L)
+    suspend fun readAvailableBytes(): Long = withContext(Dispatchers.IO) {
+        runCatching {
+            StatFs(context.filesDir.absolutePath).availableBytes
+        }.getOrDefault(0L)
+    }
 
     suspend fun saveDownloadedTrack(
         entity: OfflineTrackEntity,
-        collectionKey: String?,
+        collection: OfflineCollectionEntity?,
         position: Int
     ) {
-        dao.upsertTrack(entity)
-        if (!collectionKey.isNullOrBlank()) {
-            dao.upsertCollectionTrack(
-                OfflineCollectionTrackCrossRef(
-                    collectionKey = collectionKey,
-                    ratingKey = entity.ratingKey,
-                    position = position
-                )
-            )
-        }
+        dao.saveTrackAndSyncCollection(entity, collection, position)
     }
 
     suspend fun upsertCollection(collection: OfflineCollectionEntity) {
@@ -84,19 +108,38 @@ class OfflineRepository(
     }
 
     suspend fun deleteCollectionAndOrphans(collectionKey: String) = withContext(Dispatchers.IO) {
+        val collectionThumb = dao.getCollection(collectionKey)?.localThumbPath
         dao.deleteCollection(collectionKey)
         cleanupOrphanFiles()
+        collectionThumb?.let { deleteThumbIfUnreferenced(it) }
     }
 
     suspend fun deleteSingleTrack(ratingKey: String) = withContext(Dispatchers.IO) {
         val track = dao.getTrack(ratingKey)
+        val parentCollections = dao.getCollectionKeysForTrack(ratingKey)
+        val candidateThumbs = mutableSetOf<String>()
+        track?.localThumbPath?.let(candidateThumbs::add)
+
         dao.deleteTrack(ratingKey)
-        dao.deleteCollection(OfflineCollectionEntity.trackKey(ratingKey))
+        val singleTrackKey = OfflineCollectionEntity.trackKey(ratingKey)
+        dao.getCollection(singleTrackKey)?.localThumbPath?.let(candidateThumbs::add)
+        dao.deleteCollection(singleTrackKey)
+
+        parentCollections.filterNot { it == singleTrackKey }.forEach { colKey ->
+            val remaining = dao.countTracksInCollection(colKey)
+            if (remaining <= 0) {
+                dao.getCollection(colKey)?.localThumbPath?.let(candidateThumbs::add)
+                dao.deleteCollection(colKey)
+            } else {
+                dao.updateCollectionTrackCount(colKey, remaining)
+            }
+        }
+
         if (track != null) {
             deleteQuietly(track.localFilePath)
-            track.localThumbPath?.let(::deleteQuietly)
         }
         cleanupOrphanFiles()
+        candidateThumbs.forEach { deleteThumbIfUnreferenced(it) }
     }
 
     suspend fun deleteAllDownloads() = withContext(Dispatchers.IO) {
@@ -108,10 +151,20 @@ class OfflineRepository(
 
     private suspend fun cleanupOrphanFiles() {
         val orphans = dao.getOrphanTracks()
+        val candidateThumbs = mutableSetOf<String>()
         orphans.forEach { entity ->
             dao.deleteTrack(entity.ratingKey)
             deleteQuietly(entity.localFilePath)
-            entity.localThumbPath?.let(::deleteQuietly)
+            entity.localThumbPath?.let(candidateThumbs::add)
+        }
+        candidateThumbs.forEach { deleteThumbIfUnreferenced(it) }
+    }
+
+    private suspend fun deleteThumbIfUnreferenced(thumbPath: String) {
+        val trackRefs = dao.countTracksUsingThumb(thumbPath)
+        val collectionRefs = dao.countCollectionsUsingThumb(thumbPath)
+        if (trackRefs == 0 && collectionRefs == 0) {
+            deleteQuietly(thumbPath)
         }
     }
 

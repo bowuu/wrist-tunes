@@ -26,13 +26,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
-import java.util.concurrent.ConcurrentLinkedQueue
 
 data class DownloadTask(
     val track: MediaTrack,
@@ -42,7 +42,10 @@ data class DownloadTask(
     val collectionSubtitle: String,
     val collectionTrackCount: Int,
     val position: Int
-)
+) {
+    val dedupKey: String
+        get() = "$collectionKey:${track.ratingKey}"
+}
 
 data class DownloadQueueState(
     val isDownloading: Boolean = false,
@@ -59,12 +62,16 @@ data class DownloadQueueState(
 class DownloadController(
     private val context: Context
 ) {
-    private val pendingQueue = ConcurrentLinkedQueue<DownloadTask>()
+    private val lock = Any()
+    private val pendingQueue = ArrayDeque<DownloadTask>()
+    private val queuedKeys = mutableSetOf<String>()
+
     private val _state = MutableStateFlow(DownloadQueueState())
     val state: StateFlow<DownloadQueueState> = _state.asStateFlow()
 
-    @Volatile
     private var cancelRequested = false
+    private var generation = 0L
+    private var workerActive = false
 
     fun enqueueTrack(track: MediaTrack) {
         enqueueTasks(
@@ -106,51 +113,114 @@ class DownloadController(
 
     private fun enqueueTasks(tasks: List<DownloadTask>) {
         if (tasks.isEmpty()) return
-        cancelRequested = false
-        pendingQueue.addAll(tasks)
-        val current = _state.value
-        val newTotal = if (current.isDownloading) current.totalCount + tasks.size else tasks.size
-        val newCompleted = if (current.isDownloading) current.completedCount else 0
-        _state.value = current.copy(
-            isDownloading = true,
-            totalCount = newTotal,
-            completedCount = newCompleted,
-            lastError = null
-        )
+        val addedCount: Int
+        synchronized(lock) {
+            cancelRequested = false
+            val freshTasks = tasks.filter { queuedKeys.add(it.dedupKey) }
+            if (freshTasks.isEmpty()) return
+            pendingQueue.addAll(freshTasks)
+            addedCount = freshTasks.size
+            _state.update { current ->
+                val newTotal = if (current.isDownloading) current.totalCount + addedCount else addedCount
+                val newCompleted = if (current.isDownloading) current.completedCount else 0
+                current.copy(
+                    isDownloading = true,
+                    totalCount = newTotal,
+                    completedCount = newCompleted,
+                    lastError = null
+                )
+            }
+        }
         startDownloadService()
     }
 
-    fun pollNext(): DownloadTask? = pendingQueue.poll()
+    internal fun acquireWorkerGeneration(): Long? = synchronized(lock) {
+        if (workerActive || pendingQueue.isEmpty() || cancelRequested) {
+            null
+        } else {
+            workerActive = true
+            generation
+        }
+    }
 
-    fun isCancelRequested(): Boolean = cancelRequested
+    internal fun pollNextOrFinish(runGeneration: Long): DownloadTask? = synchronized(lock) {
+        if (runGeneration != generation) {
+            return null
+        }
+        if (cancelRequested) {
+            workerActive = false
+            return null
+        }
+        val next = pendingQueue.removeFirstOrNull()
+        if (next != null) {
+            return next
+        }
+        workerActive = false
+        _state.update { current -> DownloadQueueState(lastError = current.lastError) }
+        return null
+    }
+
+    internal fun releaseWorker(runGeneration: Long) = synchronized(lock) {
+        if (runGeneration == generation) {
+            workerActive = false
+            if (pendingQueue.isEmpty()) {
+                _state.update { current -> DownloadQueueState(lastError = current.lastError) }
+            }
+        }
+    }
+
+    internal fun markTaskDequeuedKeyDone(task: DownloadTask, runGeneration: Long) {
+        synchronized(lock) {
+            if (runGeneration == generation) {
+                queuedKeys.remove(task.dedupKey)
+            }
+        }
+    }
+
+    internal fun isCancelRequested(runGeneration: Long): Boolean = synchronized(lock) {
+        cancelRequested || runGeneration != generation
+    }
 
     fun cancelAll() {
-        cancelRequested = true
-        pendingQueue.clear()
-        _state.value = DownloadQueueState()
+        synchronized(lock) {
+            generation++
+            cancelRequested = true
+            workerActive = false
+            pendingQueue.clear()
+            queuedKeys.clear()
+            _state.value = DownloadQueueState()
+        }
         context.stopService(Intent(context, OfflineDownloadService::class.java))
     }
 
-    internal fun updateProgress(trackTitle: String, progress: Float) {
-        _state.value = _state.value.copy(
-            isDownloading = true,
-            activeTrackTitle = trackTitle,
-            activeProgress = progress.coerceIn(0f, 1f)
-        )
+    fun clearLastError() {
+        _state.update { it.copy(lastError = null) }
     }
 
-    internal fun markTaskFinished(error: String? = null) {
-        val current = _state.value
-        _state.value = current.copy(
-            completedCount = current.completedCount + 1,
-            activeProgress = 0f,
-            lastError = error ?: current.lastError
-        )
+    internal fun updateProgress(runGeneration: Long, trackTitle: String, progress: Float) {
+        synchronized(lock) {
+            if (runGeneration != generation || cancelRequested) return
+            _state.update {
+                it.copy(
+                    isDownloading = true,
+                    activeTrackTitle = trackTitle,
+                    activeProgress = progress.coerceIn(0f, 1f)
+                )
+            }
+        }
     }
 
-    internal fun markQueueIdle() {
-        val err = _state.value.lastError
-        _state.value = DownloadQueueState(lastError = err)
+    internal fun markTaskFinished(runGeneration: Long, error: String? = null) {
+        synchronized(lock) {
+            if (runGeneration != generation) return
+            _state.update { current ->
+                current.copy(
+                    completedCount = (current.completedCount + 1).coerceAtMost(current.totalCount),
+                    activeProgress = 0f,
+                    lastError = error ?: current.lastError
+                )
+            }
+        }
     }
 
     private fun startDownloadService() {
@@ -159,10 +229,19 @@ class DownloadController(
     }
 }
 
+private data class DownloadedAudioFile(
+    val file: File,
+    val extension: String,
+    val quality: DownloadQuality
+)
+
 class OfflineDownloadService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var workerJob: Job? = null
+
+    @Volatile
+    private var latestStartId: Int = 0
 
     private val app by lazy { application as WristTunesApp }
     private val controller by lazy { app.container.downloadController }
@@ -182,9 +261,14 @@ class OfflineDownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         startForegroundSafe(buildNotification("Preparing downloads...", 0, 100, indeterminate = true))
-        if (workerJob?.isActive != true) {
-            workerJob = scope.launch { processQueue() }
+        val runGeneration = controller.acquireWorkerGeneration()
+        if (runGeneration != null) {
+            workerJob = scope.launch { processQueue(runGeneration) }
+        } else if (!controller.state.value.isDownloading) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelfResult(startId)
         }
         return START_NOT_STICKY
     }
@@ -200,33 +284,52 @@ class OfflineDownloadService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun processQueue() {
-        val createdCollections = mutableSetOf<String>()
-        while (!controller.isCancelRequested()) {
-            val task = controller.pollNext() ?: break
-            val state = controller.state.value
-            val trackLabel = "${state.completedCount + 1}/${state.totalCount}: ${task.track.title}"
-            controller.updateProgress(task.track.title, 0f)
-            notificationManager.notify(
-                NOTIFICATION_ID,
-                buildNotification(trackLabel, 0, 100, indeterminate = false)
-            )
+    private suspend fun processQueue(runGeneration: Long) {
+        try {
+            app.container.ensureInitialized()
+            while (true) {
+                val task = controller.pollNextOrFinish(runGeneration) ?: break
+                val state = controller.state.value
+                val total = state.totalCount.coerceAtLeast(1)
+                val index = (state.completedCount + 1).coerceAtMost(total)
+                val trackLabel = "$index/$total: ${task.track.title}"
+                controller.updateProgress(runGeneration, task.track.title, 0f)
+                notificationManager.notify(
+                    NOTIFICATION_ID,
+                    buildNotification(trackLabel, 0, 100, indeterminate = false)
+                )
 
-            try {
-                downloadTask(task, createdCollections)
-                controller.markTaskFinished()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                controller.markTaskFinished(error = e.message ?: "Download failed")
+                try {
+                    downloadTask(task, runGeneration, trackLabel)
+                    controller.markTaskFinished(runGeneration)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    controller.markTaskFinished(
+                        runGeneration = runGeneration,
+                        error = e.message ?: "Download failed"
+                    )
+                } finally {
+                    controller.markTaskDequeuedKeyDone(task, runGeneration)
+                }
+            }
+        } finally {
+            controller.releaseWorker(runGeneration)
+            if (!controller.isCancelRequested(runGeneration)) {
+                val idToStop = latestStartId
+                if (idToStop > 0 && !controller.state.value.isDownloading) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelfResult(idToStop)
+                }
             }
         }
-        controller.markQueueIdle()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
-    private suspend fun downloadTask(task: DownloadTask, createdCollections: MutableSet<String>) {
+    private suspend fun downloadTask(
+        task: DownloadTask,
+        runGeneration: Long,
+        trackLabel: String
+    ) {
         val settings = settingsRepository.settingsFlow.first()
         require(settings.hasServerCredentials) { "Not signed in to a media server." }
 
@@ -234,22 +337,19 @@ class OfflineDownloadService : Service() {
         val existing = offlineRepository.getTrack(task.track.ratingKey)
         val existingFile = existing?.localFilePath?.let(::File)
 
-        // Ensure collection metadata record exists even if tracks are already cached.
-        if (createdCollections.add(task.collectionKey)) {
-            offlineRepository.upsertCollection(
-                OfflineCollectionEntity(
+        if (existing != null && existingFile != null && existingFile.exists() && existingFile.length() > 0L) {
+            offlineRepository.saveDownloadedTrack(
+                entity = existing,
+                collection = OfflineCollectionEntity(
                     collectionKey = task.collectionKey,
                     type = task.collectionType,
                     title = task.collectionTitle,
                     subtitle = task.collectionSubtitle,
-                    localThumbPath = existing?.localThumbPath,
-                    trackCount = task.collectionTrackCount
-                )
+                    localThumbPath = existing.localThumbPath,
+                    trackCount = 1
+                ),
+                position = task.position
             )
-        }
-
-        if (existing != null && existingFile != null && existingFile.exists() && existingFile.length() > 0L) {
-            offlineRepository.saveDownloadedTrack(existing, task.collectionKey, task.position)
             return
         }
 
@@ -259,21 +359,25 @@ class OfflineDownloadService : Service() {
             quality = quality,
             sessionId = UUID.randomUUID().toString()
         )
-        val extension = resolveExtension(quality, task.track.container)
-        val targetFile = File(offlineRepository.musicDir, "${task.track.ratingKey}.$extension")
-        val tempFile = File(offlineRepository.musicDir, "${task.track.ratingKey}.$extension.part")
+        val primaryExtension = resolveExtension(quality, task.track.container)
+        val fallbackUrl = if (quality == DownloadQuality.DATA_SAVER_128 && task.track.partKey.isNotBlank()) {
+            MediaUrlBuilder.buildDirectUrl(settings.activeBaseUrl, task.track.partKey)
+        } else {
+            null
+        }
+        val fallbackExtension = OfflineFilePaths.sanitizeExtension(task.track.container)
 
-        downloadFileWithFallback(
+        val downloaded = downloadFileWithFallback(
+            ratingKey = task.track.ratingKey,
             primaryUrl = url,
-            fallbackUrl = if (quality == DownloadQuality.DATA_SAVER_128 && task.track.partKey.isNotBlank()) {
-                MediaUrlBuilder.buildDirectUrl(settings.activeBaseUrl, task.track.partKey)
-            } else {
-                null
-            },
+            primaryExtension = primaryExtension,
+            primaryQuality = quality,
+            fallbackUrl = fallbackUrl,
+            fallbackExtension = fallbackExtension,
             token = settings.activeToken,
-            tempFile = tempFile,
-            targetFile = targetFile,
-            trackTitle = task.track.title
+            trackTitle = task.track.title,
+            trackLabel = trackLabel,
+            runGeneration = runGeneration
         )
 
         val localThumbPath = downloadThumbnailBestEffort(
@@ -293,45 +397,63 @@ class OfflineDownloadService : Service() {
             trackNumber = task.track.trackNumber,
             thumbPath = task.track.thumbPath,
             partKey = task.track.partKey,
-            container = extension,
-            localFilePath = targetFile.absolutePath,
+            container = downloaded.extension,
+            localFilePath = downloaded.file.absolutePath,
             localThumbPath = localThumbPath,
-            fileSizeBytes = targetFile.length(),
-            quality = quality.name
+            fileSizeBytes = downloaded.file.length(),
+            quality = downloaded.quality.name
         )
 
-        offlineRepository.saveDownloadedTrack(entity, task.collectionKey, task.position)
-
-        // Attach artwork to collection record when the first track's thumbnail completes.
-        if (localThumbPath != null) {
-            offlineRepository.upsertCollection(
-                OfflineCollectionEntity(
-                    collectionKey = task.collectionKey,
-                    type = task.collectionType,
-                    title = task.collectionTitle,
-                    subtitle = task.collectionSubtitle,
-                    localThumbPath = localThumbPath,
-                    trackCount = task.collectionTrackCount
-                )
-            )
-        }
+        offlineRepository.saveDownloadedTrack(
+            entity = entity,
+            collection = OfflineCollectionEntity(
+                collectionKey = task.collectionKey,
+                type = task.collectionType,
+                title = task.collectionTitle,
+                subtitle = task.collectionSubtitle,
+                localThumbPath = localThumbPath,
+                trackCount = 1
+            ),
+            position = task.position
+        )
     }
 
     private fun downloadFileWithFallback(
+        ratingKey: String,
         primaryUrl: String,
+        primaryExtension: String,
+        primaryQuality: DownloadQuality,
         fallbackUrl: String?,
+        fallbackExtension: String,
         token: String,
-        tempFile: File,
-        targetFile: File,
-        trackTitle: String
-    ) {
-        val result = runCatching {
-            streamToFile(primaryUrl, token, tempFile, targetFile, trackTitle)
-        }
-        if (result.isFailure && !fallbackUrl.isNullOrBlank() && !controller.isCancelRequested()) {
-            streamToFile(fallbackUrl, token, tempFile, targetFile, trackTitle)
-        } else {
-            result.getOrThrow()
+        trackTitle: String,
+        trackLabel: String,
+        runGeneration: Long
+    ): DownloadedAudioFile {
+        val primaryTarget = OfflineFilePaths.resolveContainedFile(
+            offlineRepository.musicDir,
+            ratingKey,
+            primaryExtension
+        )
+        val primaryTemp = File(primaryTarget.parentFile, "${primaryTarget.name}.part")
+        return try {
+            streamToFile(primaryUrl, token, primaryTemp, primaryTarget, trackTitle, trackLabel, runGeneration)
+            DownloadedAudioFile(primaryTarget, primaryExtension, primaryQuality)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (primaryError: Exception) {
+            if (!fallbackUrl.isNullOrBlank() && !controller.isCancelRequested(runGeneration)) {
+                val fallbackTarget = OfflineFilePaths.resolveContainedFile(
+                    offlineRepository.musicDir,
+                    ratingKey,
+                    fallbackExtension
+                )
+                val fallbackTemp = File(fallbackTarget.parentFile, "${fallbackTarget.name}.part")
+                streamToFile(fallbackUrl, token, fallbackTemp, fallbackTarget, trackTitle, trackLabel, runGeneration)
+                DownloadedAudioFile(fallbackTarget, fallbackExtension, DownloadQuality.ORIGINAL)
+            } else {
+                throw primaryError
+            }
         }
     }
 
@@ -340,58 +462,67 @@ class OfflineDownloadService : Service() {
         token: String,
         tempFile: File,
         targetFile: File,
-        trackTitle: String
+        trackTitle: String,
+        trackLabel: String,
+        runGeneration: Long
     ) {
         tempFile.delete()
-        val request = Request.Builder()
-            .url(url)
-            .header(ProtocolHeaders.TOKEN, token)
-            .header(ProtocolHeaders.ACCEPT, "*/*")
-            .get()
-            .build()
+        var finalized = false
+        try {
+            val request = Request.Builder()
+                .url(url)
+                .header(ProtocolHeaders.TOKEN, token)
+                .header(ProtocolHeaders.ACCEPT, "*/*")
+                .get()
+                .build()
 
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Download HTTP ${response.code}")
-            }
-            val body = response.body ?: throw IllegalStateException("Empty response body")
-            val expectedBytes = body.contentLength()
-            var copied = 0L
-            var lastReportedPct = -1
-            val buffer = ByteArray(16 * 1024)
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Download HTTP ${response.code}")
+                }
+                val body = response.body ?: throw IllegalStateException("Empty response body")
+                val expectedBytes = body.contentLength()
+                var copied = 0L
+                var lastReportedPct = -1
+                val buffer = ByteArray(16 * 1024)
 
-            body.byteStream().use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    while (true) {
-                        if (controller.isCancelRequested()) {
-                            tempFile.delete()
-                            throw CancellationException("Download cancelled")
-                        }
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        copied += read
-                        if (expectedBytes > 0L) {
-                            val pct = ((copied * 100L) / expectedBytes).toInt().coerceIn(0, 100)
-                            if (pct != lastReportedPct && (pct == 100 || pct - lastReportedPct >= 4)) {
-                                lastReportedPct = pct
-                                controller.updateProgress(trackTitle, pct / 100f)
-                                notificationManager.notify(
-                                    NOTIFICATION_ID,
-                                    buildNotification(trackTitle, pct, 100, indeterminate = false)
-                                )
+                body.byteStream().use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        while (true) {
+                            if (controller.isCancelRequested(runGeneration)) {
+                                throw CancellationException("Download cancelled")
+                            }
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            copied += read
+                            if (expectedBytes > 0L) {
+                                val pct = ((copied * 100L) / expectedBytes).toInt().coerceIn(0, 100)
+                                if (pct != lastReportedPct && (pct == 100 || pct - lastReportedPct >= 4)) {
+                                    lastReportedPct = pct
+                                    controller.updateProgress(runGeneration, trackTitle, pct / 100f)
+                                    notificationManager.notify(
+                                        NOTIFICATION_ID,
+                                        buildNotification(trackLabel, pct, 100, indeterminate = false)
+                                    )
+                                }
                             }
                         }
+                        output.fd.sync()
                     }
-                    output.fd.sync()
                 }
             }
-        }
 
-        if (targetFile.exists()) {
-            targetFile.delete()
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            check(tempFile.renameTo(targetFile)) { "Unable to finalize downloaded file" }
+            finalized = true
+        } finally {
+            if (!finalized) {
+                tempFile.delete()
+            }
         }
-        check(tempFile.renameTo(targetFile)) { "Unable to finalize downloaded file" }
     }
 
     private fun downloadThumbnailBestEffort(
@@ -402,10 +533,12 @@ class OfflineDownloadService : Service() {
         val artUrl = MediaUrlBuilder.buildArtworkUrl(baseUrl, track.thumbPath, sizePx = 280)
             ?: return null
         val key = track.albumRatingKey?.takeIf { it.isNotBlank() } ?: track.ratingKey
-        val dest = File(offlineRepository.artDir, "$key.jpg")
+        val dest = OfflineFilePaths.resolveContainedFile(offlineRepository.artDir, key, "jpg")
         if (dest.exists() && dest.length() > 0L) return dest.absolutePath
+        val temp = File(dest.parentFile, "${dest.name}.part")
+        var finalized = false
 
-        return runCatching {
+        return try {
             val req = Request.Builder()
                 .url(artUrl)
                 .header(ProtocolHeaders.TOKEN, token)
@@ -413,20 +546,29 @@ class OfflineDownloadService : Service() {
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
-                val bytes = resp.body?.bytes() ?: return@runCatching null
-                dest.writeBytes(bytes)
+                if (!resp.isSuccessful) return null
+                val bytes = resp.body?.bytes() ?: return null
+                if (bytes.isEmpty()) return null
+                temp.writeBytes(bytes)
+                if (dest.exists()) dest.delete()
+                if (!temp.renameTo(dest)) return null
+                finalized = true
                 dest.absolutePath
             }
-        }.getOrNull()
+        } catch (_: Exception) {
+            null
+        } finally {
+            if (!finalized) {
+                temp.delete()
+            }
+        }
     }
 
     private fun resolveExtension(quality: DownloadQuality, container: String?): String =
         if (quality.extension.isNotBlank()) {
             quality.extension
         } else {
-            container?.lowercase()?.replace(Regex("[^a-z0-9]"), "")?.takeIf { it.isNotBlank() }
-                ?: "mp3"
+            OfflineFilePaths.sanitizeExtension(container)
         }
 
     private fun startForegroundSafe(notification: Notification) {
@@ -454,7 +596,7 @@ class OfflineDownloadService : Service() {
         max: Int,
         indeterminate: Boolean
     ): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-        .setSmallIcon(R.mipmap.ic_launcher_round)
+        .setSmallIcon(R.drawable.ic_stat_wristtunes)
         .setContentTitle(getString(R.string.app_name))
         .setContentText(contentText)
         .setOngoing(true)

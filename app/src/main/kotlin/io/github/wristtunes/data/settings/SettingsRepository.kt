@@ -24,7 +24,10 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
     name = "wristtunes_settings"
 )
 
-class SettingsRepository(private val context: Context) {
+class SettingsRepository(
+    private val context: Context,
+    private val onAuthChanged: (clientId: String, baseUrl: String, token: String) -> Unit = { _, _, _ -> }
+) {
 
     private val json = MediaServerApi.DefaultJson
 
@@ -63,7 +66,7 @@ class SettingsRepository(private val context: Context) {
      * `BuildConfig.MEDIA_SERVER_URL` / `MEDIA_SERVER_TOKEN` for the dev fast path.
      */
     suspend fun ensureInitialized(): AppSettings {
-        context.settingsDataStore.edit { prefs ->
+        val prefs = context.settingsDataStore.edit { prefs ->
             if (prefs[KEY_CLIENT_ID].isNullOrBlank()) {
                 prefs[KEY_CLIENT_ID] = UUID.randomUUID().toString()
             }
@@ -80,6 +83,11 @@ class SettingsRepository(private val context: Context) {
                 prefs[KEY_ACTIVE_SERVER_NAME] = "Dev Server"
             }
         }
+        onAuthChanged(
+            prefs[KEY_CLIENT_ID].orEmpty(),
+            prefs[KEY_ACTIVE_BASE_URL].orEmpty(),
+            prefs[KEY_ACTIVE_TOKEN].orEmpty()
+        )
         return settingsFlow.first()
     }
 
@@ -92,9 +100,11 @@ class SettingsRepository(private val context: Context) {
         sectionId: String = "",
         sectionTitle: String = ""
     ) {
-        context.settingsDataStore.edit { prefs ->
-            prefs[KEY_ACTIVE_BASE_URL] = MediaUrlBuilder.normalizeBaseUrl(baseUrl)
-            prefs[KEY_ACTIVE_TOKEN] = token.trim()
+        val normalizedUrl = MediaUrlBuilder.normalizeBaseUrl(baseUrl)
+        val trimmedToken = token.trim()
+        val updated = context.settingsDataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_BASE_URL] = normalizedUrl
+            prefs[KEY_ACTIVE_TOKEN] = trimmedToken
             prefs[KEY_ACTIVE_SERVER_ID] = serverId
             prefs[KEY_ACTIVE_SERVER_NAME] = serverName
             prefs[KEY_MANUAL_SIGN_OUT] = false
@@ -104,8 +114,16 @@ class SettingsRepository(private val context: Context) {
             if (sectionId.isNotBlank()) {
                 prefs[KEY_ACTIVE_SECTION_ID] = sectionId
                 prefs[KEY_ACTIVE_SECTION_TITLE] = sectionTitle
+            } else {
+                prefs.remove(KEY_ACTIVE_SECTION_ID)
+                prefs.remove(KEY_ACTIVE_SECTION_TITLE)
             }
         }
+        onAuthChanged(
+            updated[KEY_CLIENT_ID].orEmpty(),
+            updated[KEY_ACTIVE_BASE_URL].orEmpty(),
+            updated[KEY_ACTIVE_TOKEN].orEmpty()
+        )
     }
 
     suspend fun saveDiscoveredServers(accountToken: String, servers: List<SavedServer>) {
@@ -117,8 +135,13 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setActiveSection(sectionId: String, sectionTitle: String) {
         context.settingsDataStore.edit { prefs ->
-            prefs[KEY_ACTIVE_SECTION_ID] = sectionId
-            prefs[KEY_ACTIVE_SECTION_TITLE] = sectionTitle
+            if (sectionId.isNotBlank()) {
+                prefs[KEY_ACTIVE_SECTION_ID] = sectionId
+                prefs[KEY_ACTIVE_SECTION_TITLE] = sectionTitle
+            } else {
+                prefs.remove(KEY_ACTIVE_SECTION_ID)
+                prefs.remove(KEY_ACTIVE_SECTION_TITLE)
+            }
         }
     }
 
@@ -157,7 +180,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun clearCredentials() {
-        context.settingsDataStore.edit { prefs ->
+        val updated = context.settingsDataStore.edit { prefs ->
             prefs.remove(KEY_ACTIVE_BASE_URL)
             prefs.remove(KEY_ACTIVE_TOKEN)
             prefs.remove(KEY_ACCOUNT_TOKEN)
@@ -168,6 +191,7 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(KEY_SAVED_SERVERS)
             prefs[KEY_MANUAL_SIGN_OUT] = true
         }
+        onAuthChanged(updated[KEY_CLIENT_ID].orEmpty(), "", "")
     }
 
     companion object {

@@ -89,7 +89,7 @@ object MediaUrlBuilder {
         sessionId: String = UUID.randomUUID().toString()
     ): String {
         val base = normalizeBaseUrl(baseUrl)
-        val encodedPath = encode("/library/metadata/$ratingKey")
+        val encodedPath = encode("/library/metadata/${encodePathSegment(ratingKey)}")
         val encodedSession = encode(sessionId)
         return "$base/music/:/transcode/universal/start.mp3" +
             "?path=$encodedPath" +
@@ -108,7 +108,9 @@ object MediaUrlBuilder {
         sizePx: Int = 320
     ): String? {
         if (baseUrl.isBlank() || thumbPath.isNullOrBlank()) return null
-        if (thumbPath.startsWith("http://") || thumbPath.startsWith("https://")) {
+        if (thumbPath.startsWith("http://", ignoreCase = true) ||
+            thumbPath.startsWith("https://", ignoreCase = true)
+        ) {
             return thumbPath
         }
         val base = normalizeBaseUrl(baseUrl)
@@ -117,6 +119,9 @@ object MediaUrlBuilder {
         return "$base/photo/:/transcode?width=$sizePx&height=$sizePx&minSize=1&upscale=1&url=$encodedThumb"
     }
 
+    private fun encodePathSegment(value: String): String =
+        URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
+
     private fun encode(value: String): String =
-        URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+        URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
 }
