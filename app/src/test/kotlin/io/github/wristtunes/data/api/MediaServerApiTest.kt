@@ -1,8 +1,13 @@
 package io.github.wristtunes.data.api
 
+import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.SavedServer
+import io.github.wristtunes.data.model.SavedServerConnection
 import io.github.wristtunes.data.model.StreamQuality
+import io.github.wristtunes.data.repository.ServerAuthRepository
+import java.io.IOException
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -181,26 +186,145 @@ class MediaServerApiTest {
     }
 
     @Test
-    fun `connection comparator prefers reachable direct https then http then relay`() {
-        val unreachable = io.github.wristtunes.data.model.SavedServerConnection(
+    fun `connection comparator prefers remote plex access then relay then local backup`() {
+        val unreachable = SavedServerConnection(
             uri = "https://down.example.test:32400", local = false, relay = false, reachable = false, latencyMs = 1
         )
-        val relay = io.github.wristtunes.data.model.SavedServerConnection(
-            uri = "https://relay.example.test:443", local = false, relay = true, reachable = true, latencyMs = 10
+        val lanHttp = SavedServerConnection(
+            uri = "http://192.168.1.50:32400", local = true, relay = false, reachable = true, latencyMs = 2
         )
-        val lanHttp = io.github.wristtunes.data.model.SavedServerConnection(
-            uri = "http://192.168.1.50:32400", local = true, relay = false, reachable = true, latencyMs = 5
+        val lanHttps = SavedServerConnection(
+            uri = "https://192-168-1-50.example.test:32400", local = true, relay = false, reachable = true, latencyMs = 3
         )
-        val directHttps = io.github.wristtunes.data.model.SavedServerConnection(
-            uri = "https://direct.example.test:32400", local = false, relay = false, reachable = true, latencyMs = 30
+        val relay = SavedServerConnection(
+            uri = "https://relay.example.test:443", local = false, relay = true, reachable = true, latencyMs = 50
+        )
+        val remoteHttp = SavedServerConnection(
+            uri = "http://remote.example.test:32400", local = false, relay = false, reachable = true, latencyMs = 40
+        )
+        val remoteHttps = SavedServerConnection(
+            uri = "https://direct.example.test:32400", local = false, relay = false, reachable = true, latencyMs = 60
         )
 
-        val sorted = listOf(unreachable, relay, lanHttp, directHttps)
+        val sorted = listOf(unreachable, lanHttp, lanHttps, relay, remoteHttp, remoteHttps)
             .sortedWith(MediaServerApi.ConnectionComparator)
-        assertEquals(directHttps.uri, sorted[0].uri)
-        assertEquals(lanHttp.uri, sorted[1].uri)
+        assertEquals(remoteHttps.uri, sorted[0].uri)
+        assertEquals(remoteHttp.uri, sorted[1].uri)
         assertEquals(relay.uri, sorted[2].uri)
-        assertEquals(unreachable.uri, sorted[3].uri)
+        assertEquals(lanHttps.uri, sorted[3].uri)
+        assertEquals(lanHttp.uri, sorted[4].uri)
+        assertEquals(unreachable.uri, sorted[5].uri)
+    }
+
+    @Test
+    fun `failover helpers order remote first regardless of stale reachability and skip 4xx`() {
+        val lan = SavedServerConnection(
+            uri = "http://192.168.1.50:32400", local = true, relay = false, reachable = true, latencyMs = 2
+        )
+        val relay = SavedServerConnection(
+            uri = "https://relay.example.test:443", local = false, relay = true, reachable = false, latencyMs = Long.MAX_VALUE
+        )
+        val remoteHttps = SavedServerConnection(
+            uri = "https://direct.example.test:32400", local = false, relay = false, reachable = false, latencyMs = Long.MAX_VALUE
+        )
+        val settings = AppSettings(
+            activeServerId = "srv-1",
+            activeBaseUrl = "http://192.168.1.50:32400",
+            activeToken = "tok",
+            savedServers = listOf(
+                SavedServer(
+                    clientIdentifier = "srv-1",
+                    name = "Home",
+                    accessToken = "tok",
+                    owned = true,
+                    connections = listOf(lan, relay, remoteHttps)
+                )
+            )
+        )
+
+        val candidates = ServerAuthRepository.orderedFailoverCandidates(
+            settings = settings,
+            excludeBaseUrls = setOf("http://192.168.1.50:32400")
+        )
+        assertEquals(listOf(remoteHttps.uri, relay.uri), candidates.map { it.uri })
+
+        assertTrue(ServerAuthRepository.isFailoverEligible(IOException("timeout")))
+        assertTrue(ServerAuthRepository.isFailoverEligible(MediaServerApiException(502, "bad gateway")))
+        assertFalse(ServerAuthRepository.isFailoverEligible(MediaServerApiException(401, "unauthorized")))
+        assertFalse(ServerAuthRepository.isFailoverEligible(MediaServerApiException(404, "not found")))
+    }
+
+    @Test
+    fun `executeAcrossCandidates fails over on IO error and stops immediately on 401`() = runTest {
+        val calls = mutableListOf<String>()
+        val (value, winningUrl) = ServerAuthRepository.executeAcrossCandidates(
+            candidates = listOf("https://dead.example.test:32400", "http://192.168.1.50:32400"),
+            token = "tok"
+        ) { url, _ ->
+            calls.add(url)
+            if (url.startsWith("https://dead")) throw IOException("unreachable")
+            "ok"
+        }
+        assertEquals("ok", value)
+        assertEquals("http://192.168.1.50:32400", winningUrl)
+        assertEquals(2, calls.size)
+
+        val authCalls = mutableListOf<String>()
+        val authErr = runCatching {
+            ServerAuthRepository.executeAcrossCandidates(
+                candidates = listOf("https://primary.example.test:32400", "http://192.168.1.50:32400"),
+                token = "tok"
+            ) { url, _ ->
+                authCalls.add(url)
+                throw MediaServerApiException(401, "unauthorized")
+            }
+        }.exceptionOrNull()
+        assertTrue(authErr is MediaServerApiException)
+        assertEquals(1, authCalls.size)
+    }
+
+    @Test
+    fun `findBestReachableCandidate prefers remote over faster local backup`() = runTest {
+        val backupServer = MockWebServer()
+        backupServer.start()
+        try {
+            server.enqueue(MockResponse().setBody(readFixture("sections.json")).setResponseCode(200))
+            backupServer.enqueue(MockResponse().setBody(readFixture("sections.json")).setResponseCode(200))
+
+            val localBackup = SavedServerConnection(
+                uri = backupServer.url("/").toString().trimEnd('/'),
+                local = true,
+                relay = false
+            )
+            val remotePrimary = SavedServerConnection(
+                uri = server.url("/").toString().trimEnd('/'),
+                local = false,
+                relay = true
+            )
+            val winner = ServerAuthRepository.findBestReachableCandidate(
+                candidates = listOf(localBackup, remotePrimary),
+                token = "srv-token",
+                api = api
+            )
+            assertNotNull(winner)
+            assertEquals(remotePrimary.uri, winner!!.uri)
+        } finally {
+            backupServer.shutdown()
+        }
+    }
+
+    @Test
+    fun `sameOrigin and rebaseUrl normalize default ports and ignore file uris`() {
+        assertTrue(MediaUrlBuilder.sameOrigin("https://relay.example.test:443", "https://relay.example.test/"))
+        assertFalse(MediaUrlBuilder.sameOrigin("https://relay.example.test:443", "http://relay.example.test:80"))
+        assertEquals(
+            "https://relay.example.test/music/:/transcode/universal/start.mp3?path=%2Flibrary%2Fmetadata%2F101&session=s1",
+            MediaUrlBuilder.rebaseUrl(
+                "http://192.168.1.50:32400/music/:/transcode/universal/start.mp3?path=%2Flibrary%2Fmetadata%2F101&session=s1",
+                "https://relay.example.test:443/"
+            )
+        )
+        assertNull(MediaUrlBuilder.rebaseUrl("file:///data/user/0/app/music/101.mp3", "https://relay.example.test"))
     }
 
     @Test

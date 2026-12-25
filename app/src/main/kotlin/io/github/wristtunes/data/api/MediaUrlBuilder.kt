@@ -3,6 +3,7 @@ package io.github.wristtunes.data.api
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.StreamQuality
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
@@ -15,6 +16,30 @@ object MediaUrlBuilder {
 
     fun normalizeBaseUrl(rawUrl: String): String =
         rawUrl.trim().trimEnd('/')
+
+    fun sameOrigin(firstUrl: String, secondUrl: String): Boolean {
+        val first = normalizeBaseUrl(firstUrl).toHttpUrlOrNull() ?: return false
+        val second = normalizeBaseUrl(secondUrl).toHttpUrlOrNull() ?: return false
+        return first.scheme.equals(second.scheme, ignoreCase = true) &&
+            first.host.equals(second.host, ignoreCase = true) &&
+            first.port == second.port
+    }
+
+    /**
+     * Rewrites the scheme/host/port of an HTTP(S) URL onto [newBaseUrl] while preserving
+     * encoded path segments and query parameters. Returns null for non-HTTP(S) URIs (e.g. file://).
+     */
+    fun rebaseUrl(url: String, newBaseUrl: String): String? {
+        val current = url.toHttpUrlOrNull() ?: return null
+        val target = normalizeBaseUrl(newBaseUrl).toHttpUrlOrNull() ?: return null
+        if (target.scheme != "http" && target.scheme != "https") return null
+        return current.newBuilder()
+            .scheme(target.scheme)
+            .host(target.host)
+            .port(target.port)
+            .build()
+            .toString()
+    }
 
     fun buildStreamUrl(
         baseUrl: String,

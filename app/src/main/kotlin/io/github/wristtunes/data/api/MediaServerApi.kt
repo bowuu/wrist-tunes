@@ -48,12 +48,22 @@ class MediaServerApi(
     private val accountBaseUrl: String = "https://plex.tv",
     private val json: Json = DefaultJson
 ) {
-    private val probeClient: OkHttpClient by lazy {
+    private val localProbeClient: OkHttpClient by lazy {
         httpClient.newBuilder()
-            .connectTimeout(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .readTimeout(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .writeTimeout(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            .callTimeout(PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .connectTimeout(LOCAL_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(LOCAL_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .writeTimeout(LOCAL_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .callTimeout(LOCAL_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
+    private val remoteProbeClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .connectTimeout(REMOTE_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .readTimeout(REMOTE_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .writeTimeout(REMOTE_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .callTimeout(REMOTE_PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
             .build()
     }
@@ -102,8 +112,9 @@ class MediaServerApi(
     }
 
     /**
-     * Tests candidate server connections concurrently with a 3-second timeout per endpoint.
-     * Prefers reachable direct HTTPS, then reachable direct HTTP, then reachable relay connections.
+     * Tests candidate server connections concurrently (3s local, 5s remote/relay).
+     * Prefers reachable main Plex remote access (direct HTTPS → direct HTTP → relay),
+     * keeping local LAN endpoints as backup so Wi-Fi → LTE handoff works by default.
      */
     suspend fun discoverReachableServers(accountToken: String): List<SavedServer> {
         val resources = fetchResources(accountToken)
@@ -113,8 +124,9 @@ class MediaServerApi(
                     val token = resource.accessToken?.takeIf { it.isNotBlank() } ?: accountToken
                     val probedConnections = resource.connections.map { connection ->
                         async(Dispatchers.IO) {
+                            val isRemote = !connection.local || connection.relay
                             val startNanos = System.nanoTime()
-                            val reachable = probeConnection(connection.uri, token)
+                            val reachable = probeConnection(connection.uri, token, isRemote = isRemote)
                             val elapsedMs = if (reachable) {
                                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
                             } else {
@@ -143,7 +155,11 @@ class MediaServerApi(
         }
     }
 
-    suspend fun probeConnection(baseUrl: String, token: String): Boolean {
+    suspend fun probeConnection(
+        baseUrl: String,
+        token: String,
+        isRemote: Boolean = false
+    ): Boolean {
         val parsed = MediaUrlBuilder.normalizeBaseUrl(baseUrl).toHttpUrlOrNull() ?: return false
         if (parsed.scheme != "http" && parsed.scheme != "https") return false
         val url = parsed.newBuilder()
@@ -157,8 +173,9 @@ class MediaServerApi(
             .get()
             .build()
 
+        val client = if (isRemote) remoteProbeClient else localProbeClient
         return try {
-            executeCancellable(probeClient, request) { response ->
+            executeCancellable(client, request) { response ->
                 if (!response.isSuccessful) return@executeCancellable false
                 val snippet = response.peekBody(PROBE_PEEK_BYTES).string()
                 snippet.contains("MediaContainer")
@@ -339,7 +356,8 @@ class MediaServerApi(
     }
 
     companion object {
-        const val PROBE_TIMEOUT_MS = 3_000L
+        const val LOCAL_PROBE_TIMEOUT_MS = 3_000L
+        const val REMOTE_PROBE_TIMEOUT_MS = 5_000L
         private const val PROBE_PEEK_BYTES = 4_096L
 
         val DefaultJson: Json = Json {
@@ -348,12 +366,21 @@ class MediaServerApi(
             isLenient = true
         }
 
-        val ConnectionComparator: Comparator<SavedServerConnection> = compareBy<SavedServerConnection>(
-            { !it.reachable },
+        /**
+         * Ordering used during failover (ignores stale reachability flags from prior networks):
+         * main Plex remote access (direct HTTPS → direct HTTP → relay) first, local LAN as backup.
+         */
+        val FailoverConnectionComparator: Comparator<SavedServerConnection> = compareBy<SavedServerConnection>(
+            { it.local && !it.relay },
             { it.relay },
             { !it.uri.startsWith("https://", ignoreCase = true) },
+            { !it.reachable },
             { it.latencyMs }
         )
+
+        val ConnectionComparator: Comparator<SavedServerConnection> = compareBy<SavedServerConnection>(
+            { !it.reachable }
+        ).thenComparing(FailoverConnectionComparator)
 
         fun DirectoryDto.toLibrarySection(): LibrarySection = LibrarySection(
             id = key,

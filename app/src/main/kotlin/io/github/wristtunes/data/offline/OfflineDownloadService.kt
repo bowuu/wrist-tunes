@@ -12,10 +12,12 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.github.wristtunes.R
 import io.github.wristtunes.WristTunesApp
+import io.github.wristtunes.data.api.MediaServerApiException
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.api.ProtocolHeaders
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.repository.ServerAuthRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -244,6 +246,7 @@ class OfflineDownloadService : Service() {
     private var latestStartId: Int = 0
 
     private val app by lazy { application as WristTunesApp }
+    private val authRepository by lazy { app.container.authRepository }
     private val controller by lazy { app.container.downloadController }
     private val offlineRepository by lazy { app.container.offlineRepository }
     private val settingsRepository by lazy { app.container.settingsRepository }
@@ -353,35 +356,61 @@ class OfflineDownloadService : Service() {
             return
         }
 
-        val url = MediaUrlBuilder.buildDownloadUrl(
-            baseUrl = settings.activeBaseUrl,
-            track = task.track,
-            quality = quality,
-            sessionId = UUID.randomUUID().toString()
-        )
-        val primaryExtension = resolveExtension(quality, task.track.container)
-        val fallbackUrl = if (quality == DownloadQuality.DATA_SAVER_128 && task.track.partKey.isNotBlank()) {
-            MediaUrlBuilder.buildDirectUrl(settings.activeBaseUrl, task.track.partKey)
-        } else {
-            null
-        }
+        val triedBaseUrls = mutableSetOf<String>()
+        var currentBaseUrl = MediaUrlBuilder.normalizeBaseUrl(settings.activeBaseUrl)
         val fallbackExtension = OfflineFilePaths.sanitizeExtension(task.track.container)
+        val primaryExtension = resolveExtension(quality, task.track.container)
+        var downloaded: DownloadedAudioFile
 
-        val downloaded = downloadFileWithFallback(
-            ratingKey = task.track.ratingKey,
-            primaryUrl = url,
-            primaryExtension = primaryExtension,
-            primaryQuality = quality,
-            fallbackUrl = fallbackUrl,
-            fallbackExtension = fallbackExtension,
-            token = settings.activeToken,
-            trackTitle = task.track.title,
-            trackLabel = trackLabel,
-            runGeneration = runGeneration
-        )
+        while (true) {
+            triedBaseUrls.add(currentBaseUrl)
+            val url = MediaUrlBuilder.buildDownloadUrl(
+                baseUrl = currentBaseUrl,
+                track = task.track,
+                quality = quality,
+                sessionId = UUID.randomUUID().toString()
+            )
+            val fallbackUrl = if (quality == DownloadQuality.DATA_SAVER_128 && task.track.partKey.isNotBlank()) {
+                MediaUrlBuilder.buildDirectUrl(currentBaseUrl, task.track.partKey)
+            } else {
+                null
+            }
+
+            try {
+                downloaded = downloadFileWithFallback(
+                    ratingKey = task.track.ratingKey,
+                    primaryUrl = url,
+                    primaryExtension = primaryExtension,
+                    primaryQuality = quality,
+                    fallbackUrl = fallbackUrl,
+                    fallbackExtension = fallbackExtension,
+                    token = settings.activeToken,
+                    trackTitle = task.track.title,
+                    trackLabel = trackLabel,
+                    runGeneration = runGeneration
+                )
+                break
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Exception) {
+                if (!controller.isCancelRequested(runGeneration) &&
+                    ServerAuthRepository.isFailoverEligible(err)
+                ) {
+                    val alternate = authRepository.failoverFrom(
+                        failedBaseUrl = currentBaseUrl,
+                        excludeBaseUrls = triedBaseUrls
+                    )
+                    if (alternate != null) {
+                        currentBaseUrl = alternate
+                        continue
+                    }
+                }
+                throw err
+            }
+        }
 
         val localThumbPath = downloadThumbnailBestEffort(
-            baseUrl = settings.activeBaseUrl,
+            baseUrl = currentBaseUrl,
             token = settings.activeToken,
             track = task.track
         )
@@ -442,7 +471,10 @@ class OfflineDownloadService : Service() {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (primaryError: Exception) {
-            if (!fallbackUrl.isNullOrBlank() && !controller.isCancelRequested(runGeneration)) {
+            if (!fallbackUrl.isNullOrBlank() &&
+                !controller.isCancelRequested(runGeneration) &&
+                !ServerAuthRepository.isFailoverEligible(primaryError)
+            ) {
                 val fallbackTarget = OfflineFilePaths.resolveContainedFile(
                     offlineRepository.musicDir,
                     ratingKey,
@@ -478,7 +510,7 @@ class OfflineDownloadService : Service() {
 
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("Download HTTP ${response.code}")
+                    throw MediaServerApiException(response.code, "Download HTTP ${response.code}")
                 }
                 val body = response.body ?: throw IllegalStateException("Empty response body")
                 val expectedBytes = body.contentLength()

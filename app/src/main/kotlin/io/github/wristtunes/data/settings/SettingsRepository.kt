@@ -133,6 +133,40 @@ class SettingsRepository(
         }
     }
 
+    /**
+     * Switches `active_base_url` after automatic failover only if the user is still signed into
+     * the same server and the stored base URL still matches [expectedOldBaseUrl].
+     */
+    suspend fun updateActiveBaseUrlIfMatches(
+        expectedServerId: String,
+        expectedOldBaseUrl: String,
+        newBaseUrl: String
+    ): Boolean {
+        val normalizedNew = MediaUrlBuilder.normalizeBaseUrl(newBaseUrl)
+        if (expectedServerId.isBlank() || normalizedNew.isBlank()) return false
+        var updatedClientId = ""
+        var updatedToken = ""
+        var applied = false
+        context.settingsDataStore.edit { prefs ->
+            val currentServerId = prefs[KEY_ACTIVE_SERVER_ID].orEmpty()
+            val currentBaseUrl = prefs[KEY_ACTIVE_BASE_URL].orEmpty()
+            val currentToken = prefs[KEY_ACTIVE_TOKEN].orEmpty()
+            if (currentServerId == expectedServerId &&
+                currentToken.isNotBlank() &&
+                MediaUrlBuilder.sameOrigin(currentBaseUrl, expectedOldBaseUrl)
+            ) {
+                prefs[KEY_ACTIVE_BASE_URL] = normalizedNew
+                updatedClientId = prefs[KEY_CLIENT_ID].orEmpty()
+                updatedToken = currentToken
+                applied = true
+            }
+        }
+        if (applied) {
+            onAuthChanged(updatedClientId, normalizedNew, updatedToken)
+        }
+        return applied
+    }
+
     suspend fun setActiveSection(sectionId: String, sectionTitle: String) {
         context.settingsDataStore.edit { prefs ->
             if (sectionId.isNotBlank()) {

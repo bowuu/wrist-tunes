@@ -250,10 +250,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun refreshMusicSection() {
-        val current = settings.value
-        if (!current.hasServerCredentials) return
+        if (!settings.value.hasServerCredentials) return
         viewModelScope.launch {
-            authRepository.refreshMusicSections(current.activeBaseUrl, current.activeToken)
+            authRepository.refreshMusicSections()
                 .onSuccess { sections ->
                     val name = sections.firstOrNull()?.title ?: "None"
                     _toastMessage.value = "Library: $name"
@@ -285,9 +284,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     // --- Library Loading ---
 
-    private suspend fun ensureMusicSectionId(current: AppSettings): String {
+    private suspend fun ensureMusicSectionId(
+        current: AppSettings,
+        baseUrl: String,
+        token: String
+    ): String {
         if (current.activeSectionId.isNotBlank()) return current.activeSectionId
-        val sections = api.getMusicSections(current.activeBaseUrl, current.activeToken)
+        val sections = api.getMusicSections(baseUrl, token)
         val music = sections.firstOrNull() ?: error("No music library found")
         settingsRepository.setActiveSection(music.id, music.title)
         return music.id
@@ -302,7 +305,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         playlistsJob?.cancel()
         playlistsJob = viewModelScope.launch {
             _playlistsState.value = UiLoadState.Loading
-            runCatching { api.getPlaylists(current.activeBaseUrl, current.activeToken) }
+            runCatching {
+                authRepository.executeWithFailover { url, token ->
+                    api.getPlaylists(url, token)
+                }
+            }
                 .onSuccess { _playlistsState.value = UiLoadState.Loaded(it) }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
@@ -321,8 +328,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         recentAlbumsJob = viewModelScope.launch {
             _recentAlbumsState.value = UiLoadState.Loading
             runCatching {
-                val sectionId = ensureMusicSectionId(current)
-                api.getRecentlyAddedAlbums(current.activeBaseUrl, current.activeToken, sectionId)
+                authRepository.executeWithFailover { url, token ->
+                    val sectionId = ensureMusicSectionId(current, url, token)
+                    api.getRecentlyAddedAlbums(url, token, sectionId)
+                }
             }.onSuccess {
                 _recentAlbumsState.value = UiLoadState.Loaded(it)
             }.onFailure {
@@ -342,8 +351,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         artistsJob = viewModelScope.launch {
             _artistsState.value = UiLoadState.Loading
             runCatching {
-                val sectionId = ensureMusicSectionId(current)
-                api.getArtists(current.activeBaseUrl, current.activeToken, sectionId)
+                authRepository.executeWithFailover { url, token ->
+                    val sectionId = ensureMusicSectionId(current, url, token)
+                    api.getArtists(url, token, sectionId)
+                }
             }.onSuccess {
                 _artistsState.value = UiLoadState.Loaded(it)
             }.onFailure {
@@ -363,7 +374,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         artistAlbumsJob = viewModelScope.launch {
             _artistAlbumsState.value = UiLoadState.Loading
             runCatching {
-                api.getArtistAlbums(current.activeBaseUrl, current.activeToken, artistKey)
+                authRepository.executeWithFailover { url, token ->
+                    api.getArtistAlbums(url, token, artistKey)
+                }
             }.onSuccess {
                 _artistAlbumsState.value = UiLoadState.Loaded(it)
             }.onFailure {
@@ -383,7 +396,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
             runCatching {
-                api.getAlbumTracks(current.activeBaseUrl, current.activeToken, albumKey)
+                authRepository.executeWithFailover { url, token ->
+                    api.getAlbumTracks(url, token, albumKey)
+                }
             }.onSuccess {
                 _tracksState.value = UiLoadState.Loaded(it)
             }.onFailure {
@@ -403,7 +418,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
             runCatching {
-                api.getPlaylistTracks(current.activeBaseUrl, current.activeToken, playlistKey)
+                authRepository.executeWithFailover { url, token ->
+                    api.getPlaylistTracks(url, token, playlistKey)
+                }
             }.onSuccess {
                 _tracksState.value = UiLoadState.Loaded(it)
             }.onFailure {
@@ -519,7 +536,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         if (!s.hasServerCredentials) return
         viewModelScope.launch {
             val track = runCatching {
-                api.getTrackMetadata(s.activeBaseUrl, s.activeToken, current.ratingKey)
+                authRepository.executeWithFailover { url, token ->
+                    api.getTrackMetadata(url, token, current.ratingKey)
+                }
             }.getOrNull()
             if (track != null) {
                 downloadController.enqueueTrack(track)

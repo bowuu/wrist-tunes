@@ -64,7 +64,7 @@ If provided, debug builds seed these credentials into DataStore on first launch 
 1. Open **Connect Server** on the watch (or **Settings → Media Server**).
 2. WristTunes displays a 4-character code and polls every 2.5 seconds.
 3. Visit `plex.tv/link` in any browser and enter the code.
-4. WristTunes discovers owned and shared media servers on the account, tests all connection endpoints concurrently (3-second timeout), prefers reachable direct HTTPS → local HTTP → relay, and falls back to the **Servers** picker if needed.
+4. WristTunes discovers owned and shared media servers on the account, tests all connection endpoints concurrently (3-second local, 5-second remote/relay timeout), prefers reachable main Plex remote access (direct HTTPS → direct HTTP → Plex Relay) with local IP endpoints as backup, automatically fails over between saved endpoints on connectivity errors for smooth Wi-Fi ↔ LTE handoff, and falls back to the **Servers** picker if needed.
 
 ## Build & Verify
 

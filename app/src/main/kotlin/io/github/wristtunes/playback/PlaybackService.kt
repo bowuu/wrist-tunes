@@ -14,6 +14,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -27,15 +28,20 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.wristtunes.MainActivity
 import io.github.wristtunes.WristTunesApp
+import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.offline.OfflineRepository
 import io.github.wristtunes.tile.QuickResumeTileService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
+import java.io.IOException
 
 /**
  * Standalone foreground [MediaLibraryService] backed by Media3 [ExoPlayer].
@@ -51,9 +57,12 @@ class PlaybackService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var mediaLibrarySession: MediaLibrarySession? = null
+    private var failoverJob: Job? = null
+    private var failoverMediaId: String? = null
     private lateinit var player: ExoPlayer
 
     private val app by lazy { application as WristTunesApp }
+    private val authRepository by lazy { app.container.authRepository }
     private val offlineRepository: OfflineRepository by lazy { app.container.offlineRepository }
     private val settingsRepository by lazy { app.container.settingsRepository }
 
@@ -79,6 +88,11 @@ class PlaybackService : MediaLibraryService() {
 
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (mediaItem?.mediaId != failoverMediaId) {
+                    failoverJob?.cancel()
+                    failoverJob = null
+                    failoverMediaId = null
+                }
                 updateWakeModeFor(mediaItem)
                 if (mediaItem != null) {
                     val extras = mediaItem.mediaMetadata.extras
@@ -102,31 +116,74 @@ class PlaybackService : MediaLibraryService() {
             override fun onPlayerError(error: PlaybackException) {
                 val current = player.currentMediaItem ?: return
                 val extras = current.mediaMetadata.extras
-                val fallbackUrl = extras?.getString(EXTRA_DIRECT_FALLBACK_URL)
-                val alreadyUsedFallback = extras?.getBoolean(EXTRA_USED_DIRECT_FALLBACK, false) ?: false
+                val currentUri = current.localConfiguration?.uri?.toString().orEmpty()
                 val isLocal = current.localConfiguration?.uri?.scheme == "file"
+                if (isLocal || currentUri.isBlank()) return
 
-                if (!isLocal && !alreadyUsedFallback && !fallbackUrl.isNullOrBlank()) {
-                    val updatedItem = current.buildUpon()
-                        .setUri(fallbackUrl.toUri())
-                        .setMediaMetadata(
-                            current.mediaMetadata.buildUpon()
-                                .setExtras(
-                                    (extras ?: Bundle()).apply {
-                                        remove(EXTRA_DIRECT_FALLBACK_URL)
-                                        putBoolean(EXTRA_USED_DIRECT_FALLBACK, true)
+                if (isPlaybackFailoverEligible(error)) {
+                    val currentBaseUrl = extractOriginUrl(currentUri)
+                    if (!currentBaseUrl.isNullOrBlank()) {
+                        val failedIndex = player.currentMediaItemIndex
+                        val failedMediaId = current.mediaId
+                        val failedPositionMs = player.currentPosition.coerceAtLeast(0L)
+                        val triedUrls = ArrayList(extras?.getStringArrayList(EXTRA_TRIED_BASE_URLS).orEmpty())
+                        if (triedUrls.none { MediaUrlBuilder.sameOrigin(it, currentBaseUrl) }) {
+                            triedUrls.add(currentBaseUrl)
+                        }
+                        failoverJob?.cancel()
+                        failoverMediaId = failedMediaId
+                        failoverJob = serviceScope.launch {
+                            val alternateBaseUrl = authRepository.failoverFrom(
+                                failedBaseUrl = currentBaseUrl,
+                                excludeBaseUrls = triedUrls.toSet()
+                            )
+                            withContext(Dispatchers.Main.immediate) {
+                                failoverJob = null
+                                failoverMediaId = null
+                                val active = player.currentMediaItem ?: return@withContext
+                                if (player.currentMediaItemIndex != failedIndex || active.mediaId != failedMediaId) {
+                                    return@withContext
+                                }
+                                if (alternateBaseUrl != null) {
+                                    val rebasedStream = MediaUrlBuilder.rebaseUrl(currentUri, alternateBaseUrl)
+                                    if (rebasedStream != null) {
+                                        val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
+                                            putStringArrayList(EXTRA_TRIED_BASE_URLS, triedUrls)
+                                            getString(EXTRA_DIRECT_FALLBACK_URL)?.let { fb ->
+                                                MediaUrlBuilder.rebaseUrl(fb, alternateBaseUrl)
+                                                    ?.let { putString(EXTRA_DIRECT_FALLBACK_URL, it) }
+                                            }
+                                            getString(EXTRA_ARTWORK_URL)?.let { art ->
+                                                MediaUrlBuilder.rebaseUrl(art, alternateBaseUrl)
+                                                    ?.let { putString(EXTRA_ARTWORK_URL, it) }
+                                            }
+                                        }
+                                        val updatedItem = active.buildUpon()
+                                            .setUri(rebasedStream.toUri())
+                                            .setMediaMetadata(
+                                                active.mediaMetadata.buildUpon()
+                                                    .setArtworkUri(nextExtras.getString(EXTRA_ARTWORK_URL)?.toUri())
+                                                    .setExtras(nextExtras)
+                                                    .build()
+                                            )
+                                            .build()
+                                        replaceAndResume(failedIndex, failedPositionMs, updatedItem)
+                                        return@withContext
                                     }
-                                )
-                                .build()
-                        )
-                        .build()
-                    val index = player.currentMediaItemIndex
-                    val positionMs = player.currentPosition.coerceAtLeast(0L)
-                    player.replaceMediaItem(index, updatedItem)
-                    player.seekTo(index, positionMs)
-                    player.prepare()
-                    player.play()
+                                }
+                                tryDirectFallback(active, extras, failedIndex, failedPositionMs)
+                            }
+                        }
+                        return
+                    }
                 }
+
+                tryDirectFallback(
+                    current = current,
+                    extras = extras,
+                    index = player.currentMediaItemIndex,
+                    positionMs = player.currentPosition.coerceAtLeast(0L)
+                )
             }
         })
 
@@ -144,6 +201,55 @@ class PlaybackService : MediaLibraryService() {
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, libraryCallback)
             .setSessionActivity(sessionActivity)
             .build()
+    }
+
+    private fun tryDirectFallback(
+        current: MediaItem,
+        extras: Bundle?,
+        index: Int,
+        positionMs: Long
+    ) {
+        val fallbackUrl = extras?.getString(EXTRA_DIRECT_FALLBACK_URL)
+        val alreadyUsedFallback = extras?.getBoolean(EXTRA_USED_DIRECT_FALLBACK, false) ?: false
+        if (alreadyUsedFallback || fallbackUrl.isNullOrBlank()) return
+        val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
+            remove(EXTRA_DIRECT_FALLBACK_URL)
+            putBoolean(EXTRA_USED_DIRECT_FALLBACK, true)
+        }
+        val updatedItem = current.buildUpon()
+            .setUri(fallbackUrl.toUri())
+            .setMediaMetadata(
+                current.mediaMetadata.buildUpon()
+                    .setExtras(nextExtras)
+                    .build()
+            )
+            .build()
+        replaceAndResume(index, positionMs, updatedItem)
+    }
+
+    private fun replaceAndResume(index: Int, positionMs: Long, updatedItem: MediaItem) {
+        player.replaceMediaItem(index, updatedItem)
+        player.seekTo(index, positionMs)
+        player.prepare()
+        player.play()
+    }
+
+    private fun isPlaybackFailoverEligible(error: PlaybackException): Boolean {
+        val causes = generateSequence<Throwable>(error.cause) { it.cause }.toList()
+        val httpError = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        if (httpError != null) {
+            return httpError.responseCode in FAILOVER_HTTP_STATUS_CODES
+        }
+        return causes.any { it is IOException } ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+    }
+
+    private fun extractOriginUrl(rawUrl: String): String? {
+        val parsed = rawUrl.toHttpUrlOrNull() ?: return null
+        if (parsed.scheme != "http" && parsed.scheme != "https") return null
+        return "${parsed.scheme}://${parsed.host}:${parsed.port}"
     }
 
     private fun updateWakeModeFor(mediaItem: MediaItem?) {
@@ -279,6 +385,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        failoverJob?.cancel()
+        failoverJob = null
         mediaLibrarySession?.run {
             player.release()
             release()
@@ -293,9 +401,11 @@ class PlaybackService : MediaLibraryService() {
         const val DOWNLOADED_NODE_ID = "downloaded"
         const val EXTRA_DIRECT_FALLBACK_URL = "extra_direct_fallback_url"
         const val EXTRA_USED_DIRECT_FALLBACK = "extra_used_direct_fallback"
+        const val EXTRA_TRIED_BASE_URLS = "extra_tried_base_urls"
         const val EXTRA_IS_OFFLINE = "extra_is_offline"
         const val EXTRA_LOCAL_THUMB_PATH = "extra_local_thumb_path"
         const val EXTRA_ARTWORK_URL = "extra_artwork_url"
         const val EXTRA_OPEN_PLAYER = "extra_open_player"
+        private val FAILOVER_HTTP_STATUS_CODES = setOf(502, 503, 504)
     }
 }

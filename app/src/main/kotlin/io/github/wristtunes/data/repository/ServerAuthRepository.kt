@@ -3,16 +3,24 @@ package io.github.wristtunes.data.repository
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaServerApiException
 import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.LibrarySection
 import io.github.wristtunes.data.model.PinChallenge
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.SavedServerConnection
 import io.github.wristtunes.data.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 sealed interface PinPollState {
     data class Waiting(val challenge: PinChallenge) : PinPollState
@@ -179,13 +187,88 @@ class ServerAuthRepository(
         firstMusic
     }
 
-    suspend fun refreshMusicSections(baseUrl: String, token: String): Result<List<LibrarySection>> =
+    suspend fun refreshMusicSections(): Result<List<LibrarySection>> =
         runCatchingCancellable {
-            val sections = api.getMusicSections(baseUrl, token)
+            val sections = executeWithFailover { url, token ->
+                api.getMusicSections(url, token)
+            }
             val first = sections.firstOrNull()
             settingsRepository.setActiveSection(first?.id.orEmpty(), first?.title.orEmpty())
             sections
         }
+
+    /**
+     * Executes an API operation against `activeBaseUrl`, automatically failing over across
+     * saved connections for the active server (preferring remote Plex access, with local LAN
+     * as backup) when a connectivity error or transient gateway error occurs.
+     */
+    suspend fun <T> executeWithFailover(
+        action: suspend (baseUrl: String, token: String) -> T
+    ): T {
+        ensureInitialized()
+        val settings = settingsRepository.settingsFlow.first()
+        require(settings.hasServerCredentials) { "Connect a media server first." }
+
+        val primaryUrl = MediaUrlBuilder.normalizeBaseUrl(settings.activeBaseUrl)
+        val candidates = buildList {
+            add(primaryUrl)
+            orderedFailoverCandidates(settings, excludeBaseUrls = setOf(primaryUrl))
+                .forEach { add(it.uri) }
+        }
+
+        val (result, winningUrl) = executeAcrossCandidates(
+            candidates = candidates,
+            token = settings.activeToken,
+            action = action
+        )
+        if (!MediaUrlBuilder.sameOrigin(winningUrl, primaryUrl)) {
+            settingsRepository.updateActiveBaseUrlIfMatches(
+                expectedServerId = settings.activeServerId,
+                expectedOldBaseUrl = primaryUrl,
+                newBaseUrl = winningUrl
+            )
+        }
+        return result
+    }
+
+    /**
+     * Probes alternate saved connections for the active server concurrently (3s local, 5s remote/relay)
+     * and persists the best reachable connection (remote/relay preferred, local LAN backup).
+     */
+    suspend fun failoverFrom(
+        failedBaseUrl: String,
+        excludeBaseUrls: Set<String> = emptySet()
+    ): String? {
+        ensureInitialized()
+        val settings = settingsRepository.settingsFlow.first()
+        if (!settings.hasServerCredentials || settings.activeServerId.isBlank()) return null
+
+        val normalizedFailed = MediaUrlBuilder.normalizeBaseUrl(failedBaseUrl)
+        val candidates = orderedFailoverCandidates(
+            settings = settings,
+            excludeBaseUrls = excludeBaseUrls + normalizedFailed
+        )
+        if (candidates.isEmpty()) return null
+
+        val winner = findBestReachableCandidate(candidates, settings.activeToken, api) ?: return null
+        val applied = settingsRepository.updateActiveBaseUrlIfMatches(
+            expectedServerId = settings.activeServerId,
+            expectedOldBaseUrl = settings.activeBaseUrl,
+            newBaseUrl = winner.uri
+        )
+        if (applied) return winner.uri
+
+        val latest = settingsRepository.settingsFlow.first()
+        return if (
+            latest.activeServerId == settings.activeServerId &&
+            latest.hasServerCredentials &&
+            !MediaUrlBuilder.sameOrigin(latest.activeBaseUrl, normalizedFailed)
+        ) {
+            MediaUrlBuilder.normalizeBaseUrl(latest.activeBaseUrl)
+        } else {
+            null
+        }
+    }
 
     suspend fun logout() {
         settingsRepository.clearCredentials()
@@ -203,5 +286,77 @@ class ServerAuthRepository(
         const val DEFAULT_POLL_INTERVAL_MS = 2_500L
         const val DEFAULT_MAX_ATTEMPTS = 240 // 10 minutes
         private val TERMINAL_PIN_STATUS_CODES = setOf(401, 403, 404, 410)
+        private val FAILOVER_HTTP_STATUS_CODES = setOf(502, 503, 504)
+
+        fun isFailoverEligible(error: Throwable): Boolean = when (error) {
+            is CancellationException -> false
+            is MediaServerApiException -> error.statusCode in FAILOVER_HTTP_STATUS_CODES
+            is IOException -> true
+            else -> false
+        }
+
+        fun orderedFailoverCandidates(
+            settings: AppSettings,
+            excludeBaseUrls: Set<String> = emptySet()
+        ): List<SavedServerConnection> {
+            if (settings.activeServerId.isBlank()) return emptyList()
+            val server = settings.savedServers.firstOrNull {
+                it.clientIdentifier == settings.activeServerId
+            } ?: return emptyList()
+            return server.connections
+                .filter { conn ->
+                    conn.uri.isNotBlank() &&
+                        excludeBaseUrls.none { excluded -> MediaUrlBuilder.sameOrigin(excluded, conn.uri) }
+                }
+                .distinctBy { conn ->
+                    conn.uri.toHttpUrlOrNull()?.let { "${it.scheme}://${it.host}:${it.port}" }
+                        ?: conn.uri.lowercase()
+                }
+                .sortedWith(MediaServerApi.FailoverConnectionComparator)
+        }
+
+        suspend fun <T> executeAcrossCandidates(
+            candidates: List<String>,
+            token: String,
+            action: suspend (baseUrl: String, token: String) -> T
+        ): Pair<T, String> {
+            require(candidates.isNotEmpty()) { "No server connections available." }
+            var lastError: Throwable? = null
+            for ((index, candidateUrl) in candidates.withIndex()) {
+                try {
+                    return action(candidateUrl, token) to candidateUrl
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (err: Throwable) {
+                    lastError = err
+                    if (!isFailoverEligible(err) || index == candidates.lastIndex) {
+                        throw err
+                    }
+                }
+            }
+            throw lastError ?: IllegalStateException("No server connections available.")
+        }
+
+        suspend fun findBestReachableCandidate(
+            candidates: List<SavedServerConnection>,
+            token: String,
+            api: MediaServerApi
+        ): SavedServerConnection? = coroutineScope {
+            candidates.map { conn ->
+                async(Dispatchers.IO) {
+                    val isRemote = !conn.local || conn.relay
+                    val startNanos = System.nanoTime()
+                    val reachable = api.probeConnection(conn.uri, token, isRemote = isRemote)
+                    val elapsedMs = if (reachable) {
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+                    } else {
+                        Long.MAX_VALUE
+                    }
+                    conn.copy(reachable = reachable, latencyMs = elapsedMs)
+                }
+            }.awaitAll()
+                .sortedWith(MediaServerApi.ConnectionComparator)
+                .firstOrNull { it.reachable }
+        }
     }
 }

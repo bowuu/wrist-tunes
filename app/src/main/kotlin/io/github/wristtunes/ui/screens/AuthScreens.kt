@@ -50,6 +50,7 @@ import com.google.android.horologist.compose.layout.ScreenScaffold
 import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
 import com.google.android.horologist.compose.material.ListHeaderDefaults
 import com.google.android.horologist.compose.material.ResponsiveListHeader
+import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.SavedServerConnection
@@ -384,11 +385,12 @@ fun ServerPickerScreen(
                     }
                     server.connections.forEachIndexed { idx, conn ->
                         val isActive = settings.activeServerId == server.clientIdentifier &&
-                            settings.activeBaseUrl.equals(conn.uri, ignoreCase = true)
+                            MediaUrlBuilder.sameOrigin(settings.activeBaseUrl, conn.uri)
                         val kind = when {
                             conn.relay -> "Relay"
-                            conn.uri.startsWith("https://", true) -> "Direct HTTPS"
+                            conn.local && conn.uri.startsWith("https://", true) -> "Local HTTPS"
                             conn.local -> "Local HTTP"
+                            conn.uri.startsWith("https://", true) -> "Direct HTTPS"
                             else -> "Direct HTTP"
                         }
                         val status = if (conn.reachable) {
