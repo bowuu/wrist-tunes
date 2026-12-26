@@ -112,7 +112,8 @@ class SyncQueueManager(
                 if (err.statusCode in TERMINAL_DROP_STATUS_CODES) {
                     offlineRepository.deletePendingRatingIfUnchanged(item.ratingKey, item.updatedAtEpochMs)
                 } else {
-                    break
+                    // Stop early on auth/server failures so we don't wake the radio for scrobbles too.
+                    return@withLock flushed
                 }
             } catch (_: Exception) {
                 // Connectivity issue — stop early and keep remaining mutations queued.

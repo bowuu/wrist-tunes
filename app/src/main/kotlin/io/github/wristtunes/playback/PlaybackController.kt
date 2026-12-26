@@ -206,7 +206,9 @@ class PlaybackController(
         tracks: List<MediaTrack>,
         startIndex: Int = 0,
         offlineOnly: Boolean = false,
-        enableShuffle: Boolean = false
+        enableShuffle: Boolean = false,
+        startPositionMs: Long = 0L,
+        repeatMode: Int? = null
     ): Result<Long> = runCatching {
         require(tracks.isNotEmpty()) { "Queue is empty." }
         ensureInitialized()
@@ -232,17 +234,24 @@ class PlaybackController(
         }
 
         val safeStart = mappedStartIndex.coerceIn(0, resolvedItems.lastIndex)
+        val safePositionMs = startPositionMs.coerceAtLeast(0L)
         withContext(Dispatchers.Main.immediate) {
             val player = requireController()
             val newGeneration = ++queueGeneration
-            player.setMediaItems(resolvedItems, safeStart, 0L)
+            player.setMediaItems(resolvedItems, safeStart, safePositionMs)
             player.shuffleModeEnabled = enableShuffle
+            if (repeatMode != null) {
+                player.repeatMode = repeatMode
+            }
             player.prepare()
             player.play()
             val startMetaDuration = resolvedItems[safeStart]
                 .mediaMetadata.extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
             lastSyncedMediaId = resolvedItems[safeStart].mediaId
-            _positionState.value = PlaybackPositionState(positionMs = 0L, durationMs = startMetaDuration.coerceAtLeast(0L))
+            _positionState.value = PlaybackPositionState(
+                positionMs = safePositionMs,
+                durationMs = startMetaDuration.coerceAtLeast(0L)
+            )
             syncStateFromPlayer(player)
             syncQueueFromPlayer(player)
             ensureTickerIfNeeded(player)
@@ -636,6 +645,6 @@ class PlaybackController(
 
     companion object {
         private const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
-        private const val POSITION_TICK_MS = 500L
+        private const val POSITION_TICK_MS = 1_000L
     }
 }

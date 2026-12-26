@@ -4,8 +4,12 @@ import android.media.AudioDeviceInfo
 import android.os.Build
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.FileDataSource
 import androidx.sqlite.db.SupportSQLiteDatabase
+import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.AppSettings
+import java.io.IOException
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.data.offline.StorageGuard
 import io.github.wristtunes.data.offline.WristTunesDatabase
@@ -190,5 +194,40 @@ class PlaybackReliabilityAndFeaturesTest {
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS `recent_played_tracks`"))
         assertFalse(sql.contains("DROP TABLE", ignoreCase = true))
         assertFalse(sql.contains("DELETE FROM", ignoreCase = true))
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    @Test
+    fun `load error policy skips retries for non-retryable http 4xx and file errors`() {
+        assertFalse(NetworkRetryBackoff.isRetryableHttpCode(400))
+        assertFalse(NetworkRetryBackoff.isRetryableHttpCode(401))
+        assertFalse(NetworkRetryBackoff.isRetryableHttpCode(403))
+        assertFalse(NetworkRetryBackoff.isRetryableHttpCode(404))
+        assertFalse(NetworkRetryBackoff.isRetryableHttpCode(405))
+        assertFalse(NetworkRetryBackoff.isRetryableHttpCode(410))
+        assertTrue(NetworkRetryBackoff.isRetryableHttpCode(500))
+        assertTrue(NetworkRetryBackoff.isRetryableHttpCode(502))
+        assertTrue(NetworkRetryBackoff.isRetryableHttpCode(503))
+        assertTrue(NetworkRetryBackoff.isRetryableHttpCode(504))
+
+        val localErr = FileDataSource.FileDataSourceException(IOException("missing"), 0)
+        assertFalse(NetworkRetryBackoff.isRetryableLoadError(localErr))
+        assertTrue(NetworkRetryBackoff.isRetryableLoadError(IOException("socket reset")))
+        assertTrue(NetworkRetryBackoff.isRetryableLoadError(null))
+    }
+
+    @Test
+    fun `media url builder replaces transcode session id cleanly without adding tokens`() {
+        val original = "https://host.example.test:32400/music/:/transcode/universal/start.ogg?path=%2Flibrary%2Fmetadata%2F1&session=wt-1-192&maxAudioBitrate=192"
+        assertTrue(MediaUrlBuilder.isUniversalTranscodeUrl(original))
+        assertFalse(MediaUrlBuilder.isUniversalTranscodeUrl("https://host.example.test:32400/library/parts/1/file.flac"))
+
+        val refreshed = MediaUrlBuilder.replaceQueryParameter(original, "session", "fresh-uuid-42")
+        assertTrue(refreshed != null)
+        assertTrue(refreshed!!.contains("session=fresh-uuid-42"))
+        assertFalse(refreshed.contains("wt-1-192"))
+        assertTrue(refreshed.contains("maxAudioBitrate=192"))
+        assertFalse(refreshed.contains("X-Plex-Token"))
+        assertNull(MediaUrlBuilder.replaceQueryParameter("file:///offline/1.ogg", "session", "x"))
     }
 }

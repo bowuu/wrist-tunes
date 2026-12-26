@@ -175,6 +175,26 @@ class OfflineRepository(
         dao.savePlaybackSnapshot(entities, stateEntity)
     }
 
+    suspend fun updateSavedPlaybackState(
+        currentIndex: Int,
+        positionMs: Long,
+        shuffleMode: Boolean,
+        repeatMode: Int,
+        offlineOnly: Boolean
+    ) = withContext(Dispatchers.IO) {
+        dao.upsertSavedPlaybackState(
+            SavedPlaybackStateEntity(
+                id = SavedPlaybackStateEntity.SINGLETON_ID,
+                currentIndex = currentIndex.coerceAtLeast(0),
+                positionMs = positionMs.coerceAtLeast(0L),
+                shuffleMode = shuffleMode,
+                repeatMode = repeatMode,
+                offlineOnly = offlineOnly,
+                updatedAtEpochMs = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun loadPlaybackSnapshot(): SavedPlaybackSnapshot? = withContext(Dispatchers.IO) {
         val state = dao.getSavedPlaybackState() ?: return@withContext null
         val items = dao.getSavedQueueItems().map { it.toMediaTrack() }
@@ -198,13 +218,7 @@ class OfflineRepository(
 
     suspend fun enqueuePendingScrobble(ratingKey: String, playedAtEpochMs: Long, dedupWindowMs: Long = SCROBBLE_DEDUP_WINDOW_MS) =
         withContext(Dispatchers.IO) {
-            val latest = dao.getLatestScrobbleForTrack(ratingKey)
-            if (latest != null && kotlin.math.abs(playedAtEpochMs - latest.playedAtEpochMs) < dedupWindowMs) {
-                return@withContext
-            }
-            dao.insertPendingScrobble(
-                PendingScrobbleEntity(ratingKey = ratingKey, playedAtEpochMs = playedAtEpochMs)
-            )
+            dao.enqueuePendingScrobbleDeduped(ratingKey, playedAtEpochMs, dedupWindowMs)
         }
 
     suspend fun getPendingScrobbles(): List<PendingScrobbleEntity> = withContext(Dispatchers.IO) {
@@ -275,6 +289,17 @@ class OfflineRepository(
             chunkSize = SQL_IN_CLAUSE_CHUNK_SIZE
         )
         cleanupOrphanFiles()
+    }
+
+    suspend fun cleanupStalePartFiles() = withContext(Dispatchers.IO) {
+        runCatching {
+            musicDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.endsWith(".part")) file.delete()
+            }
+            artDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.endsWith(".part")) file.delete()
+            }
+        }
     }
 
     suspend fun deleteAllDownloads() = withContext(Dispatchers.IO) {

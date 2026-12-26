@@ -153,6 +153,21 @@ interface OfflineDao {
     @Query("SELECT * FROM pending_scrobbles WHERE rating_key = :ratingKey ORDER BY played_at_epoch_ms DESC LIMIT 1")
     suspend fun getLatestScrobbleForTrack(ratingKey: String): PendingScrobbleEntity?
 
+    @Transaction
+    suspend fun enqueuePendingScrobbleDeduped(
+        ratingKey: String,
+        playedAtEpochMs: Long,
+        dedupWindowMs: Long
+    ) {
+        val latest = getLatestScrobbleForTrack(ratingKey)
+        if (latest != null && kotlin.math.abs(playedAtEpochMs - latest.playedAtEpochMs) < dedupWindowMs) {
+            return
+        }
+        insertPendingScrobble(
+            PendingScrobbleEntity(ratingKey = ratingKey, playedAtEpochMs = playedAtEpochMs)
+        )
+    }
+
     @Insert
     suspend fun insertPendingScrobble(entity: PendingScrobbleEntity)
 

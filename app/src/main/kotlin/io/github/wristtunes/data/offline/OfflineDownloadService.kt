@@ -211,6 +211,16 @@ class DownloadController(
         cancelRequested || runGeneration != generation
     }
 
+    internal fun abortBatchWithError(runGeneration: Long, error: String) {
+        synchronized(lock) {
+            if (runGeneration != generation) return
+            pendingQueue.clear()
+            queuedKeys.clear()
+            workerActive = false
+            _state.value = DownloadQueueState(lastError = error)
+        }
+    }
+
     fun cancelAll() {
         synchronized(lock) {
             generation++
@@ -258,6 +268,8 @@ class DownloadController(
         ContextCompat.startForegroundService(context, intent)
     }
 }
+
+private class BatchAbortDownloadException(message: String) : IllegalStateException(message)
 
 private data class DownloadedAudioFile(
     val file: File,
@@ -330,6 +342,7 @@ class OfflineDownloadService : Service() {
     private suspend fun processQueue(runGeneration: Long) {
         try {
             app.container.ensureInitialized()
+            offlineRepository.cleanupStalePartFiles()
             while (true) {
                 val task = controller.pollNextOrFinish(runGeneration) ?: break
                 val state = controller.state.value
@@ -347,6 +360,12 @@ class OfflineDownloadService : Service() {
                     controller.markTaskFinished(runGeneration)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
+                } catch (abort: BatchAbortDownloadException) {
+                    controller.abortBatchWithError(
+                        runGeneration = runGeneration,
+                        error = abort.message ?: "Downloads paused"
+                    )
+                    break
                 } catch (e: Exception) {
                     controller.markTaskFinished(
                         runGeneration = runGeneration,
@@ -403,14 +422,14 @@ class OfflineDownloadService : Service() {
         val isWifi = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         val isCellular = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
         if (StorageGuard.isBlockedByWifiOnly(isCellular, isWifi, settings.downloadOnWifiOnly)) {
-            throw IllegalStateException("Paused: Wi-Fi only is enabled")
+            throw BatchAbortDownloadException("Paused: Wi-Fi only is enabled")
         }
 
         // Enforce Offline Storage Limit before pulling any new bytes over network/cache.
         val usedBytes = offlineRepository.usedBytesFlow.first()
         val estimateBytes = StorageGuard.estimateTrackBytes(task.track, quality)
         if (!StorageGuard.canDownload(usedBytes, estimateBytes, settings.offlineStorageLimit)) {
-            throw IllegalStateException("Storage cap (${settings.offlineStorageLimit.shortLabel}) reached")
+            throw BatchAbortDownloadException("Storage cap (${settings.offlineStorageLimit.shortLabel}) reached")
         }
 
         val triedBaseUrls = mutableSetOf<String>()

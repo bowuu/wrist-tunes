@@ -100,6 +100,22 @@ object MediaUrlBuilder {
             .toString()
     }
 
+    /**
+     * Replaces a query parameter (e.g., `session` after Plex transcode session expiry) while
+     * preserving scheme, host, port, encoded path, and all other parameters (never adds tokens).
+     */
+    fun replaceQueryParameter(url: String, name: String, value: String): String? {
+        val current = url.toHttpUrlOrNull() ?: return null
+        if (current.scheme != "http" && current.scheme != "https") return null
+        return current.newBuilder()
+            .setQueryParameter(name, value)
+            .build()
+            .toString()
+    }
+
+    fun isUniversalTranscodeUrl(url: String): Boolean =
+        url.contains("/music/:/transcode/universal/", ignoreCase = true)
+
     fun normalizeCodec(track: MediaTrack): String? {
         val explicit = track.audioCodec?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (explicit != null) {
