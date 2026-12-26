@@ -3,6 +3,7 @@ package io.github.wristtunes.playback
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -256,7 +257,7 @@ class StreamCacheManager(
         ): Long {
             val dataSource = cacheReadOnlyFactory.createDataSource()
             val dataSpec = DataSpec.Builder()
-                .setUri(Uri.parse("cache:///$cacheKey"))
+                .setUri("cache:///$cacheKey".toUri())
                 .setKey(cacheKey)
                 .setPosition(0L)
                 .setLength(contentLength)

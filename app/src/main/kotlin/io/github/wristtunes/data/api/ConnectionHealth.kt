@@ -73,8 +73,12 @@ object ConnectionHealth {
     fun isRelayConnection(connection: SavedServerConnection): Boolean =
         connection.relay || isRelayUrl(connection.uri)
 
+    /**
+     * Trusts the explicit `local` flag returned by the discovery API on [SavedServerConnection]
+     * (so VPN/WireGuard or loopback-forwarded remote endpoints are not misclassified as LAN).
+     */
     fun isLocalConnection(connection: SavedServerConnection): Boolean =
-        connection.local || (!isRelayConnection(connection) && isLanHost(connection.uri))
+        connection.local && !isRelayConnection(connection)
 
     /**
      * Lower rank is preferred:

@@ -2,10 +2,12 @@ package io.github.wristtunes.playback
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.offline.ResolvedPlaybackSource
@@ -18,6 +20,7 @@ import java.io.File
  */
 object MediaItemFactory {
 
+    @OptIn(UnstableApi::class)
     fun buildMediaItem(
         track: MediaTrack,
         resolved: ResolvedPlaybackSource,

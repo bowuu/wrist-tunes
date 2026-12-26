@@ -400,6 +400,7 @@ class PlaybackService : MediaLibraryService() {
         player.volume = LoudnessLeveling.computeVolume(gainDb, loudnessLevelingEnabled)
     }
 
+    @OptIn(UnstableApi::class)
     private fun tryPlaybackFallback(
         current: MediaItem,
         extras: Bundle?,
@@ -628,6 +629,7 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun collectLookaheadTargets(): List<Pair<android.net.Uri, String>> {
         val count = player.mediaItemCount
         if (count <= 1) return emptyList()
@@ -835,6 +837,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private val libraryCallback = object : MediaLibrarySession.Callback {
+        @OptIn(UnstableApi::class)
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,

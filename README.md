@@ -18,7 +18,22 @@ A clean, native, standalone open-source music client and offline sync player for
 - **Header-Only Auth Security:** Authentication tokens (`X-Plex-Token`) are injected strictly via an OkHttp header interceptor shared across REST calls, Media3 `OkHttpDataSource.Factory`, and Coil 3 image loading—never appended to URL query strings.
 - **Speaker Blast Protection:** Uses Horologist `SystemAudioRepository` plus `AudioManager` output checks to prompt before blasting audio through the watch speaker when no Bluetooth headset is paired (with a one-time speaker override).
 - **Wear OS UI/UX & Up Next Queue (v0.3.0):** Built with Horologist `AppScaffold`, `ScreenScaffold`, `ScalingLazyColumn`, `PlayerScreen`, and `VolumePositionIndicator`. Now Playing adds a downsampled (`128x128`) ambient album-art scrim backdrop, bold edge-fading marquee title (paused when inactive/paused), subtle format badge (`OPUS 192`, `DIRECT AAC`, `FLAC`, `OFFLINE`), hero Play/Pause button with progress ring and buffering spinner, the preserved 4-button bottom bar with active-state pills, rotary bezel/crown volume with tick haptics, and a 2-page `HorizontalPager` swipe to **Up Next** (plus a Now Playing mini-art top card and `40dp` rounded library thumbnails).
-- **Quick Resume Tile:** Includes a watch tile showing your last played track and offline status with one-tap launch into the Player.
+- **Rolling 64 MB LTE Streaming Cache & Lookahead Pre-Cacher (v0.4.0):**
+  - Process-wide singleton Media3 `SimpleCache` (`64 MB` LRU) keyed by `"plex_stream_${ratingKey}_${qualityTier}"` so rotating auth tokens or `plex.direct` hosts still hit cached bytes, while local offline `file://` tracks bypass the cache entirely.
+  - **LTE Burst Lookahead Pre-Caching:** Uses Media3 `CacheWriter` when an online track starts playing to pre-fetch the next 1–2 queued tracks (up to 8 MB each) while the cellular modem is already awake, bridging LTE dead spots.
+  - **Zero-Re-Download Cache Promotion:** Downloading a track for permanent offline storage promotes its bytes directly from `SimpleCache` when fully cached instead of re-fetching over LTE.
+- **Cold-Boot Earbud Resume (v0.4.0):** Persists the active queue, index, position, shuffle, and repeat state atomically in Room v3 (debounced on transitions and flushed on pause/`onTaskRemoved`/`onDestroy`). Registers `MediaButtonReceiver` and overrides `MediaLibrarySession.Callback.onPlaybackResumption(...)` so tapping Play on Bluetooth earbuds after process kill or reboot reconstructs the queue (offline `file://` first with zero network) and resumes at the exact saved millisecond.
+- **Plex Pass Sonic Analysis, Radios & Offline Sync Queue (v0.4.0):**
+  - New **Radios & Mixes** hub on Home plus **Track Actions** (long-press any track or tap Now Playing title/artist) with **Track Radio**, **Sonically Similar Tracks** (`/nearest?limit=50&maxDistance=0.25`), **Similar Albums**, and graceful fallbacks when stations are absent.
+  - **1-Tap Star / Favorite Toggle:** `PUT /:/rate` with optimistic local updates and Room-backed offline mutation queueing.
+  - **Two-Way Timeline & Offline Scrobble Queue:** Sends `/:/timeline` updates only while actively streaming online tracks (never waking the radio for offline `file://` playback). Offline tracks crossing `>= 85%` completion queue `PendingScrobbleEntity` entries in Room and flush opportunistically when online.
+- **Incremental Smart Playlist Diff-Sync & Offline Guardrails (v0.4.0):**
+  - 1-tap **Sync** action diffs downloaded playlists/albums by `ratingKey`, downloads only newly added tracks, links already-stored shared tracks without re-downloading, and prunes removed entries only when unreferenced by other collections.
+  - **Offline Storage Limit** (`1 GB`, `2 GB`, `4 GB` default, `8 GB`, `Unlimited`), live usage readout, 1-tap **Clear Stream Cache**, and a **Warn Large LTE Downloads** toggle (default ON, confirms downloads `> 15` tracks on cellular).
+- **Wear OS M3 Quick Walk Launch Tile & Watchface Complication (v0.4.0):**
+  - Material 3 Expressive `WristTunesTileService` featuring `"Resume: <Title>"`, 1-tap `[Shuffle Offline]`, `[Library Radio]`, and your top 2 downloaded playlists (throttled binder updates).
+  - Push-updated `NowPlayingComplicationService` (`SHORT_TEXT`, `LONG_TEXT`, `SMALL_IMAGE`, `MONOCHROMATIC_IMAGE`) deep-linking straight to Now Playing.
+- **Connection Health & Plex Relay Diagnostics (v0.4.0):** Ranks unthrottled direct connections ahead of throttled Plex Relay (`Remote Direct HTTPS > Remote Direct HTTP > LAN HTTPS > LAN HTTP > Relay`), surfaces a Relay throttling warning banner with a 1-tap **Re-test Direct Connections** button, and displays a compact read-only **Diagnostics Card** at the bottom of Settings.
 
 ## Architecture
 
@@ -30,18 +45,24 @@ app/src/main/kotlin/io/github/wristtunes/
 ├── MainActivity.kt                 # Splash screen + Compose entry point
 ├── di/AppContainer.kt              # Manual DI wiring (zero Hilt/KSP bloat)
 ├── data/
-│   ├── api/                        # MediaServerApi, AuthHeaderInterceptor, MediaUrlBuilder, DTOs
+│   ├── api/                        # MediaServerApi, AuthHeaderInterceptor, MediaUrlBuilder, SonicRadioHelper, ConnectionHealth, DTOs
 │   ├── model/                      # Domain models & settings enums
-│   ├── offline/                    # Room DB, DAO, OfflineTrackResolver, OfflineDownloadService
+│   ├── offline/                    # Room v3 DB, DAO, OfflineTrackResolver, SyncQueueManager, PlaylistDiffSync, OfflineDownloadService
 │   ├── repository/                 # ServerAuthRepository (PIN polling & server discovery)
 │   ├── settings/                   # Jetpack DataStore preferences
 │   └── update/                     # GitHubReleaseChecker, AppSelfUpdater, UpdateInstallReceiver
 ├── playback/
-│   ├── PlaybackService.kt          # Foreground MediaLibraryService + ExoPlayer (dynamic wake mode)
+│   ├── PlaybackService.kt          # Foreground MediaLibraryService + ExoPlayer (dynamic wake mode, pre-cache, resumption, scrobble/timeline)
 │   ├── PlaybackController.kt       # MediaController bridge with strict offline-first resolution
+│   ├── StreamCache.kt              # Singleton 64 MB SimpleCache, lookahead pre-cacher, and cache promoter
+│   ├── PlaybackResumption.kt       # Pure cold-boot queue/position resumption planner
+│   ├── MediaItemFactory.kt         # Shared MediaItem <-> MediaTrack converter (no tokens stored)
 │   └── AudioRoutingGuard.kt        # Horologist audio output / rotary volume wrapper
+├── complication/
+│   └── NowPlayingComplicationService.kt # Push-updated Watchface Complication
 ├── tile/
-│   └── QuickResumeTileService.kt   # ProtoLayout Quick Resume watch tile
+│   ├── WristTunesTileService.kt    # ProtoLayout M3 Quick Walk Launch watch tile
+│   └── SurfaceUpdateThrottler.kt   # Rate-limited Tile & Complication updater
 └── ui/
     ├── navigation/                 # SwipeDismissableNavHost route graph
     ├── screens/                    # Home, Auth, Manual Server, Servers, Library, Downloaded, Player, Settings, About
@@ -71,7 +92,7 @@ If provided, debug builds seed these credentials into DataStore on first launch 
 1. Open **Connect Server** on the watch (or **Settings → Media Server**).
 2. WristTunes displays a 4-character code and polls every 2.5 seconds.
 3. Visit `plex.tv/link` in any browser and enter the code.
-4. WristTunes discovers owned and shared media servers on the account, tests all connection endpoints concurrently (3-second local, 5-second remote/relay timeout), strictly prioritizes reachable remote `plex.direct` HTTPS endpoints over local LAN IPs (direct HTTPS → direct HTTP → Plex Relay → local backup) for smooth Wi-Fi → LTE driveway handoffs without clinging to local IPs, automatically fails over between saved endpoints on connectivity errors, and falls back to the **Servers** picker if needed.
+4. WristTunes discovers owned and shared media servers on the account, tests all connection endpoints concurrently (3-second local, 5-second remote/relay timeout), strictly prioritizes unthrottled direct endpoints ahead of throttled Plex Relay (`Remote Direct HTTPS` → `Remote Direct HTTP` → `LAN HTTPS` → `LAN HTTP` → `Plex Relay`) so `plex.direct` remote HTTPS wins for Wi-Fi → LTE handoffs without clinging to local IPs or getting throttled on Relay when direct access is available, automatically fails over between saved endpoints on connectivity errors, and falls back to the **Servers** picker if needed.
 
 ## Build & Verify
 
