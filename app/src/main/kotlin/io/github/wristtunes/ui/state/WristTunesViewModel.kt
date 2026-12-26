@@ -13,6 +13,7 @@ import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.api.SonicRadioHelper
+import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.LibrarySection
@@ -38,7 +39,11 @@ import io.github.wristtunes.data.update.UpdateState
 import io.github.wristtunes.data.update.VersionComparator
 import io.github.wristtunes.playback.PlaybackUiState
 import io.github.wristtunes.playback.QueueItemUi
+import io.github.wristtunes.tile.WristTunesSurfaceUpdater
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -252,7 +257,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private var loadMoreTracksJob: Job? = null
     private var playlistExpandJob: Job? = null
     private var playlistDownloadJob: Job? = null
+    private var silentSyncJob: Job? = null
+    private var collectionActionJob: Job? = null
     private var downloadCurrentJob: Job? = null
+    private val autoSyncedCollectionKeys = mutableSetOf<String>()
     private var playlistsCacheKey: String? = null
     private var recentAlbumsCacheKey: String? = null
     private var artistsCacheKey: String? = null
@@ -1325,6 +1333,96 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun playArtistTracks(artistKey: String, shuffle: Boolean, onStarted: () -> Unit = {}) {
+        val current = settings.value
+        if (!current.hasServerCredentials || artistKey.isBlank()) {
+            _toastMessage.value = "Connect a server first"
+            return
+        }
+        runWithSpeakerGuard {
+            collectionActionJob?.cancel()
+            collectionActionJob = viewModelScope.launch {
+                val tracks = runCatching {
+                    authRepository.executeWithFailover { url, token ->
+                        val leaves = runCatching {
+                            api.getArtistTracks(url, token, artistKey)
+                        }.getOrDefault(emptyList())
+                        if (leaves.isNotEmpty()) return@executeWithFailover leaves
+                        val albums = api.getArtistAlbums(url, token, artistKey)
+                        coroutineScope {
+                            albums.map { album ->
+                                async {
+                                    runCatching { api.getAlbumTracks(url, token, album.ratingKey) }
+                                        .getOrDefault(emptyList())
+                                }
+                            }.awaitAll().flatten()
+                        }
+                    }
+                }.getOrDefault(emptyList())
+
+                if (tracks.isEmpty()) {
+                    _toastMessage.value = "No tracks found for artist"
+                    return@launch
+                }
+                val ordered = if (shuffle) tracks.shuffled() else tracks
+                playbackController.playTracks(
+                    tracks = ordered,
+                    startIndex = 0,
+                    offlineOnly = false,
+                    enableShuffle = shuffle
+                ).onSuccess { onStarted() }
+                    .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
+            }
+        }
+    }
+
+    fun playRecentlyAddedTracks(
+        loadedAlbums: List<MediaAlbum>,
+        shuffle: Boolean,
+        onStarted: () -> Unit = {}
+    ) {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _toastMessage.value = "Connect a server first"
+            return
+        }
+        runWithSpeakerGuard {
+            collectionActionJob?.cancel()
+            collectionActionJob = viewModelScope.launch {
+                val tracks = runCatching {
+                    authRepository.executeWithFailover { url, token ->
+                        val sectionId = ensureMusicSectionId(current, url, token)
+                        val recentTracks = runCatching {
+                            api.getRecentlyAddedTracks(url, token, sectionId, limit = 100)
+                        }.getOrDefault(emptyList())
+                        if (recentTracks.isNotEmpty()) return@executeWithFailover recentTracks
+                        coroutineScope {
+                            loadedAlbums.take(10).map { album ->
+                                async {
+                                    runCatching { api.getAlbumTracks(url, token, album.ratingKey) }
+                                        .getOrDefault(emptyList())
+                                }
+                            }.awaitAll().flatten()
+                        }
+                    }
+                }.getOrDefault(emptyList())
+
+                if (tracks.isEmpty()) {
+                    _toastMessage.value = "No recent tracks found"
+                    return@launch
+                }
+                val ordered = if (shuffle) tracks.shuffled() else tracks
+                playbackController.playTracks(
+                    tracks = ordered,
+                    startIndex = 0,
+                    offlineOnly = false,
+                    enableShuffle = shuffle
+                ).onSuccess { onStarted() }
+                    .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
+            }
+        }
+    }
+
     fun resumeSavedOrPlayOffline(onStarted: () -> Unit) {
         if (playbackState.value.hasActiveItem) {
             onStarted()
@@ -1488,20 +1586,43 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun syncPlaylistChanges(playlistKey: String, title: String) {
+    fun maybeAutoSyncPlaylistInBackground(playlistKey: String, title: String) {
+        if (!settings.value.hasServerCredentials || playlistKey.isBlank()) return
+        val collectionKey = OfflineCollectionEntity.playlistKey(playlistKey)
+        if (collectionKey in autoSyncedCollectionKeys) return
+        silentSyncJob?.cancel()
+        silentSyncJob = viewModelScope.launch {
+            val isDownloadedPlaylist = offlineRepository.getTracksForCollection(collectionKey).isNotEmpty()
+            if (!isDownloadedPlaylist) return@launch
+            autoSyncedCollectionKeys.add(collectionKey)
+            val remoteTracks = runCatching {
+                fetchAllPlaylistTracks(playlistKey = playlistKey, initial = emptyList(), totalHint = null)
+            }.getOrNull() ?: return@launch
+            applyIncrementalDiffSync(
+                collectionKey = collectionKey,
+                collectionType = "playlist",
+                title = title,
+                subtitle = "${remoteTracks.size} tracks",
+                remoteTracks = remoteTracks,
+                silent = true
+            )
+        }
+    }
+
+    fun syncPlaylistChanges(playlistKey: String, title: String, silent: Boolean = false) {
         if (!settings.value.hasServerCredentials) {
-            _toastMessage.value = "Connect a server first"
+            if (!silent) _toastMessage.value = "Connect a server first"
             return
         }
         val collectionKey = OfflineCollectionEntity.playlistKey(playlistKey)
         playlistDownloadJob?.cancel()
-        _toastMessage.value = "Syncing changes…"
+        if (!silent) _toastMessage.value = "Syncing changes…"
         playlistDownloadJob = viewModelScope.launch {
             val remoteTracks = runCatching {
                 fetchAllPlaylistTracks(playlistKey = playlistKey, initial = emptyList(), totalHint = null)
             }.getOrElse { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
-                _toastMessage.value = err.message ?: "Sync failed"
+                if (!silent) _toastMessage.value = err.message ?: "Sync failed"
                 return@launch
             }
             applyIncrementalDiffSync(
@@ -1509,19 +1630,20 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 collectionType = "playlist",
                 title = title,
                 subtitle = "${remoteTracks.size} tracks",
-                remoteTracks = remoteTracks
+                remoteTracks = remoteTracks,
+                silent = silent
             )
         }
     }
 
-    fun syncAlbumChanges(albumKey: String, title: String, subtitle: String) {
+    fun syncAlbumChanges(albumKey: String, title: String, subtitle: String, silent: Boolean = false) {
         if (!settings.value.hasServerCredentials) {
-            _toastMessage.value = "Connect a server first"
+            if (!silent) _toastMessage.value = "Connect a server first"
             return
         }
         val collectionKey = OfflineCollectionEntity.albumKey(albumKey)
         playlistDownloadJob?.cancel()
-        _toastMessage.value = "Syncing album…"
+        if (!silent) _toastMessage.value = "Syncing album…"
         playlistDownloadJob = viewModelScope.launch {
             val remoteTracks = runCatching {
                 authRepository.executeWithFailover { url, token ->
@@ -1529,7 +1651,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }.getOrElse { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
-                _toastMessage.value = err.message ?: "Sync failed"
+                if (!silent) _toastMessage.value = err.message ?: "Sync failed"
                 return@launch
             }
             applyIncrementalDiffSync(
@@ -1537,7 +1659,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 collectionType = "album",
                 title = title,
                 subtitle = subtitle,
-                remoteTracks = remoteTracks
+                remoteTracks = remoteTracks,
+                silent = silent
             )
         }
     }
@@ -1547,7 +1670,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         collectionType: String,
         title: String,
         subtitle: String,
-        remoteTracks: List<MediaTrack>
+        remoteTracks: List<MediaTrack>,
+        silent: Boolean = false
     ) {
         val localInCollection = offlineRepository.getTracksForCollection(collectionKey).map { it.ratingKey }
         val validLocalKeys = offlineRepository.getAllOfflineTracks()
@@ -1594,7 +1718,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             val newWithPositions = diff.toDownload.mapNotNull { track ->
                 positionsByKey[track.ratingKey]?.let { pos -> track to pos }
             }
-            runWithDownloadGuardrails(diff.toDownload) {
+            runWithDownloadGuardrails(diff.toDownload, bypassLtePrompt = silent) {
                 downloadController.enqueueTracksWithPositions(
                     collectionKey = collectionKey,
                     collectionType = collectionType,
@@ -1603,11 +1727,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     collectionTrackCount = diff.orderedEntries.size,
                     tracksWithPositions = newWithPositions
                 )
-                _toastMessage.value = "+${diff.addedCount} added, -${diff.removedCount} removed"
+                if (!silent) {
+                    _toastMessage.value = "+${diff.addedCount} added, -${diff.removedCount} removed"
+                }
             }
-        } else if (diff.removedCount > 0 || diff.alreadyDownloadedElsewhere.isNotEmpty()) {
+        } else if (!silent && (diff.removedCount > 0 || diff.alreadyDownloadedElsewhere.isNotEmpty())) {
             _toastMessage.value = "Synced (-${diff.removedCount}, linked ${diff.alreadyDownloadedElsewhere.size})"
-        } else {
+        } else if (!silent) {
             _toastMessage.value = "Already in sync"
         }
     }
@@ -1665,6 +1791,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun setDownloadQuality(quality: DownloadQuality) {
         viewModelScope.launch {
             settingsRepository.setDownloadQuality(quality)
+        }
+    }
+
+    fun setAccentColor(accentColor: AccentColor) {
+        viewModelScope.launch {
+            settingsRepository.setAccentColor(accentColor)
+            WristTunesSurfaceUpdater.requestTileUpdate(getApplication())
         }
     }
 

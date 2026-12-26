@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -34,12 +35,23 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
+object PlaybackDurationResolver {
+    fun resolveDurationMs(playerDurationMs: Long, metadataDurationMs: Long): Long {
+        val validPlayer = playerDurationMs.takeIf { it > 0L && it != C.TIME_UNSET }
+        return validPlayer ?: metadataDurationMs.coerceAtLeast(0L)
+    }
+}
+
 data class PlaybackPositionState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L
 ) {
     val progress: Float
-        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+        get() {
+            if (durationMs <= 0L || durationMs == C.TIME_UNSET) return 0f
+            val ratio = positionMs.coerceAtLeast(0L).toFloat() / durationMs.toFloat()
+            return if (ratio.isFinite()) ratio.coerceIn(0f, 1f) else 0f
+        }
 }
 
 data class QueueItemUi(
@@ -94,6 +106,7 @@ class PlaybackController(
     private var isPlayerVisible: Boolean = false
     @Volatile
     private var queueGeneration: Long = 0L
+    private var lastSyncedMediaId: String? = null
 
     private var cachedArtworkKey: Triple<String, String?, String?>? = null
     private var cachedArtworkModel: Any? = null
@@ -204,10 +217,14 @@ class PlaybackController(
         withContext(Dispatchers.Main.immediate) {
             val player = requireController()
             val newGeneration = ++queueGeneration
-            player.shuffleModeEnabled = enableShuffle
             player.setMediaItems(resolvedItems, safeStart, 0L)
+            player.shuffleModeEnabled = enableShuffle
             player.prepare()
             player.play()
+            val startMetaDuration = resolvedItems[safeStart]
+                .mediaMetadata.extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
+            lastSyncedMediaId = resolvedItems[safeStart].mediaId
+            _positionState.value = PlaybackPositionState(positionMs = 0L, durationMs = startMetaDuration.coerceAtLeast(0L))
             syncStateFromPlayer(player)
             syncQueueFromPlayer(player)
             ensureTickerIfNeeded(player)
@@ -303,7 +320,7 @@ class PlaybackController(
 
     fun seekToNext() {
         val player = controller ?: return
-        if (player.hasNextMediaItem()) {
+        if (player.hasNextMediaItem() || (player.mediaItemCount > 1 && player.repeatMode == Player.REPEAT_MODE_ALL)) {
             player.seekToNextMediaItem()
         }
     }
@@ -377,8 +394,40 @@ class PlaybackController(
     }
 
     private val playerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val nextId = mediaItem?.mediaId
+            if (nextId != lastSyncedMediaId) {
+                lastSyncedMediaId = nextId
+                val metaDur = mediaItem?.mediaMetadata?.extras
+                    ?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
+                _positionState.value = PlaybackPositionState(
+                    positionMs = 0L,
+                    durationMs = metaDur.coerceAtLeast(0L)
+                )
+            }
+            controller?.let {
+                syncStateFromPlayer(it)
+                syncQueueFromPlayer(it)
+                ensureTickerIfNeeded(it)
+            }
+        }
+
         override fun onEvents(player: Player, events: Player.Events) {
-            syncStateFromPlayer(player)
+            if (events.containsAny(
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_AVAILABLE_COMMANDS_CHANGED,
+                    Player.EVENT_REPEAT_MODE_CHANGED,
+                    Player.EVENT_MEDIA_METADATA_CHANGED,
+                    Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    Player.EVENT_IS_PLAYING_CHANGED
+                )
+            ) {
+                syncStateFromPlayer(player)
+            } else {
+                syncStateFromPlayer(player)
+            }
             if (events.containsAny(
                     Player.EVENT_TIMELINE_CHANGED,
                     Player.EVENT_MEDIA_ITEM_TRANSITION
@@ -425,9 +474,18 @@ class PlaybackController(
         val remoteArt = extras?.getString(PlaybackService.EXTRA_ARTWORK_URL)
         val ratingKey = item?.mediaId.orEmpty()
         val artworkModel = resolveArtworkModel(ratingKey, localThumb, remoteArt, meta?.artworkUri)
+        val metadataDurationMs = extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
 
-        val pos = player.currentPosition.coerceAtLeast(0L)
-        val dur = player.duration.takeIf { it > 0L } ?: 0L
+        val transitionReset = ratingKey.isNotEmpty() && ratingKey != lastSyncedMediaId
+        if (transitionReset) {
+            lastSyncedMediaId = ratingKey
+        } else if (ratingKey.isEmpty()) {
+            lastSyncedMediaId = null
+        }
+
+        val rawPos = player.currentPosition.coerceAtLeast(0L)
+        val pos = if (transitionReset) 0L else rawPos
+        val dur = PlaybackDurationResolver.resolveDurationMs(player.duration, metadataDurationMs)
         _positionState.value = PlaybackPositionState(positionMs = pos, durationMs = dur)
 
         val isOffline = extras?.getBoolean(PlaybackService.EXTRA_IS_OFFLINE, false) ?: false
@@ -457,7 +515,8 @@ class PlaybackController(
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
             shuffleEnabled = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
-            hasNext = player.hasNextMediaItem(),
+            hasNext = player.hasNextMediaItem() ||
+                (player.mediaItemCount > 1 && player.repeatMode == Player.REPEAT_MODE_ALL),
             hasPrevious = player.hasPreviousMediaItem() || pos > PREVIOUS_RESTART_THRESHOLD_MS,
             errorMessage = if (player.isPlaying) null else _uiState.value.errorMessage
         )
@@ -501,8 +560,10 @@ class PlaybackController(
     }
 
     private fun syncPositionOnly(player: Player): Long {
+        val metaDur = player.currentMediaItem?.mediaMetadata?.extras
+            ?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
         val pos = player.currentPosition.coerceAtLeast(0L)
-        val dur = player.duration.takeIf { it > 0L } ?: 0L
+        val dur = PlaybackDurationResolver.resolveDurationMs(player.duration, metaDur)
         _positionState.value = PlaybackPositionState(positionMs = pos, durationMs = dur)
         val hasPreviousNow = player.hasPreviousMediaItem() || pos > PREVIOUS_RESTART_THRESHOLD_MS
         if (_uiState.value.hasPrevious != hasPreviousNow) {
@@ -512,17 +573,31 @@ class PlaybackController(
     }
 
     private fun ensureTickerIfNeeded(player: Player) {
-        if (player.isPlaying && isUiActive && isPlayerVisible) {
+        val shouldTick = isUiActive && isPlayerVisible &&
+            (player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING))
+        if (shouldTick) {
             if (tickerJob?.isActive != true) {
-                tickerJob = scope.launch {
-                    while (true) {
-                        val active = controller ?: break
-                        if (!active.isPlaying || !isUiActive || !isPlayerVisible) break
-                        val pos = syncPositionOnly(active)
-                        val delayMs = (POSITION_TICK_MS - (pos % POSITION_TICK_MS)).coerceIn(250L, POSITION_TICK_MS)
-                        delay(delayMs)
+                var spawned: Job? = null
+                spawned = scope.launch {
+                    try {
+                        while (true) {
+                            val active = controller ?: break
+                            val keepTicking = isUiActive && isPlayerVisible &&
+                                (active.isPlaying ||
+                                    (active.playWhenReady && active.playbackState == Player.STATE_BUFFERING))
+                            if (!keepTicking) break
+                            val pos = syncPositionOnly(active)
+                            val delayMs = (POSITION_TICK_MS - (pos % POSITION_TICK_MS))
+                                .coerceIn(250L, POSITION_TICK_MS)
+                            delay(delayMs)
+                        }
+                    } finally {
+                        if (tickerJob === spawned) {
+                            tickerJob = null
+                        }
                     }
                 }
+                tickerJob = spawned
             }
         } else {
             tickerJob?.cancel()
@@ -532,6 +607,6 @@ class PlaybackController(
 
     companion object {
         private const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
-        private const val POSITION_TICK_MS = 1_000L
+        private const val POSITION_TICK_MS = 500L
     }
 }

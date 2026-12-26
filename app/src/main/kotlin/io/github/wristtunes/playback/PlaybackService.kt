@@ -21,6 +21,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
@@ -57,6 +58,40 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.io.IOException
+import kotlin.random.Random
+
+internal object PlaybackServiceHelpers {
+    const val NEAR_EOF_TOLERANCE_MS = 5_000L
+    const val NEAR_EOF_RATIO = 0.96f
+
+    fun createShuffleOrderWithFirst(
+        size: Int,
+        firstIndex: Int,
+        seed: Long = Random.nextLong()
+    ): ShuffleOrder.DefaultShuffleOrder {
+        if (size <= 0) return ShuffleOrder.DefaultShuffleOrder(IntArray(0), seed)
+        val safeFirst = firstIndex.coerceIn(0, size - 1)
+        val rest = (0 until size).filter { it != safeFirst }.shuffled(Random(seed))
+        val order = IntArray(size)
+        order[0] = safeFirst
+        for (i in rest.indices) {
+            order[i + 1] = rest[i]
+        }
+        return ShuffleOrder.DefaultShuffleOrder(order, seed)
+    }
+
+    fun isNearEndOfTrack(
+        positionMs: Long,
+        playerDurationMs: Long,
+        metadataDurationMs: Long
+    ): Boolean {
+        val effectiveDuration = PlaybackDurationResolver.resolveDurationMs(playerDurationMs, metadataDurationMs)
+        if (effectiveDuration <= 0L) return false
+        val safePos = positionMs.coerceAtLeast(0L)
+        return safePos >= (effectiveDuration - NEAR_EOF_TOLERANCE_MS) ||
+            safePos.toFloat() >= effectiveDuration.toFloat() * NEAR_EOF_RATIO
+    }
+}
 
 /**
  * Standalone foreground [MediaLibraryService] backed by Media3 [ExoPlayer].
@@ -94,6 +129,7 @@ class PlaybackService : MediaLibraryService() {
     private var pendingNetworkRetryMediaId: String? = null
     private var pendingNetworkRetryPositionMs: Long = 0L
     private var retriedOnNetwork: Network? = null
+    private var lastQueueMediaIds: List<String> = emptyList()
     private lateinit var connectivityManager: ConnectivityManager
     private lateinit var player: ExoPlayer
 
@@ -228,6 +264,9 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                if (shuffleModeEnabled && player.mediaItemCount > 1) {
+                    applyFreshShuffleOrder(player)
+                }
                 persistActiveQueueSnapshot(immediate = false)
             }
 
@@ -236,8 +275,20 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                if (player.mediaItemCount > 0) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && player.mediaItemCount > 0) {
+                    val currentIds = captureQueueMediaIds(player)
+                    val appendedOnly = currentIds.size > lastQueueMediaIds.size &&
+                        lastQueueMediaIds.isNotEmpty() &&
+                        currentIds.subList(0, lastQueueMediaIds.size) == lastQueueMediaIds
+                    if (currentIds != lastQueueMediaIds) {
+                        lastQueueMediaIds = currentIds
+                        if (player.shuffleModeEnabled && currentIds.size > 1 && !appendedOnly) {
+                            applyFreshShuffleOrder(player)
+                        }
+                    }
                     persistActiveQueueSnapshot(immediate = false)
+                } else if (player.mediaItemCount == 0) {
+                    lastQueueMediaIds = emptyList()
                 }
             }
 
@@ -256,6 +307,13 @@ class PlaybackService : MediaLibraryService() {
                     cancelScrobbleThresholdCheck()
                     if (playbackState == Player.STATE_ENDED) {
                         maybeRecordScrobbleForCurrent(ended = true)
+                        // Guard against premature EOS on Plex live-transcode streams stalling the queue.
+                        if (player.playWhenReady && player.hasNextMediaItem()) {
+                            player.seekToNextMediaItem()
+                            player.prepare()
+                            player.play()
+                            return
+                        }
                         reportCurrentTimelineState("stopped")
                     }
                 }
@@ -309,12 +367,26 @@ class PlaybackService : MediaLibraryService() {
                 val isLocal = current.localConfiguration?.uri?.scheme == "file"
                 if (isLocal || currentUri.isBlank()) return
 
+                // If a Plex live-transcode stream errors near EOF, advance cleanly instead of
+                // triggering a wasteful transcode/direct fallback on the last few seconds.
+                val currentPosMs = player.currentPosition.coerceAtLeast(0L)
+                val metaDurationMs = extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
+                if (PlaybackServiceHelpers.isNearEndOfTrack(currentPosMs, player.duration, metaDurationMs)) {
+                    maybeRecordScrobbleForCurrent(ended = true)
+                    if (player.hasNextMediaItem()) {
+                        player.seekToNextMediaItem()
+                        player.prepare()
+                        player.play()
+                    }
+                    return
+                }
+
                 if (isPlaybackFailoverEligible(error)) {
                     val currentBaseUrl = extractOriginUrl(currentUri)
                     if (!currentBaseUrl.isNullOrBlank()) {
                         val failedIndex = player.currentMediaItemIndex
                         val failedMediaId = current.mediaId
-                        val failedPositionMs = player.currentPosition.coerceAtLeast(0L)
+                        val failedPositionMs = currentPosMs
                         val triedUrls = ArrayList(extras?.getStringArrayList(EXTRA_TRIED_BASE_URLS).orEmpty())
                         if (triedUrls.none { MediaUrlBuilder.sameOrigin(it, currentBaseUrl) }) {
                             triedUrls.add(currentBaseUrl)
@@ -346,22 +418,20 @@ class PlaybackService : MediaLibraryService() {
                                         return@withContext
                                     }
                                 }
-                                if (!tryPlaybackFallback(active, active.mediaMetadata.extras, failedIndex, failedPositionMs)) {
-                                    scheduleNetworkRetry(active.mediaId, failedPositionMs)
-                                }
+                                // Do NOT poison an Opus track by downgrading to DIRECT MP3 on a
+                                // transient network/IO drop; wait for network recovery instead.
+                                scheduleNetworkRetry(active.mediaId, failedPositionMs)
                             }
                         }
                         return
                     }
+                    scheduleNetworkRetry(current.mediaId, currentPosMs)
+                    return
                 }
 
                 val fallbackIndex = player.currentMediaItemIndex
-                val fallbackPositionMs = player.currentPosition.coerceAtLeast(0L)
-                if (!tryPlaybackFallback(current, extras, fallbackIndex, fallbackPositionMs) &&
-                    isPlaybackFailoverEligible(error)
-                ) {
-                    scheduleNetworkRetry(current.mediaId, fallbackPositionMs)
-                }
+                val fallbackPositionMs = currentPosMs
+                tryPlaybackFallback(current, extras, fallbackIndex, fallbackPositionMs)
             }
         })
 
@@ -581,6 +651,24 @@ class PlaybackService : MediaLibraryService() {
         return "${parsed.scheme}://${parsed.host}:${parsed.port}"
     }
 
+    @OptIn(UnstableApi::class)
+    private fun applyFreshShuffleOrder(exoPlayer: ExoPlayer) {
+        val count = exoPlayer.mediaItemCount
+        if (count <= 1) return
+        val first = exoPlayer.currentMediaItemIndex.coerceIn(0, count - 1)
+        exoPlayer.setShuffleOrder(PlaybackServiceHelpers.createShuffleOrderWithFirst(count, first))
+    }
+
+    private fun captureQueueMediaIds(exoPlayer: ExoPlayer): List<String> {
+        val count = exoPlayer.mediaItemCount
+        if (count == 0) return emptyList()
+        val ids = ArrayList<String>(count)
+        for (i in 0 until count) {
+            ids.add(exoPlayer.getMediaItemAt(i).mediaId)
+        }
+        return ids
+    }
+
     private fun updateWakeModeFor(mediaItem: MediaItem?) {
         val isRemote = mediaItem?.localConfiguration?.uri?.scheme
             ?.let { it.equals("http", ignoreCase = true) || it.equals("https", ignoreCase = true) }
@@ -588,11 +676,11 @@ class PlaybackService : MediaLibraryService() {
         val activelyStreaming = player.playWhenReady &&
             player.playbackState != Player.STATE_IDLE &&
             player.playbackState != Player.STATE_ENDED
-        // Hold WifiLock only while actively streaming remote audio over Wi-Fi.
-        // Drop to WAKE_MODE_LOCAL for offline file:// and LTE, and WAKE_MODE_NONE when paused/idle.
+        // Keep WAKE_MODE_NETWORK whenever actively streaming over Wi-Fi OR LTE so CPU/radio do
+        // not sleep mid-track; use WAKE_MODE_LOCAL strictly for local file:// playback.
         val targetMode = when {
             !activelyStreaming -> C.WAKE_MODE_NONE
-            isRemote && isOnWifi -> C.WAKE_MODE_NETWORK
+            isRemote -> C.WAKE_MODE_NETWORK
             else -> C.WAKE_MODE_LOCAL
         }
         player.setWakeMode(targetMode)

@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.wristtunes.playback.PlaybackService
 import io.github.wristtunes.tile.WristTunesTileService
 import io.github.wristtunes.ui.navigation.TileLaunchRequest
@@ -29,7 +30,8 @@ class MainActivity : ComponentActivity() {
         consumeLaunchIntent(intent)
 
         setContent {
-            WristTunesTheme {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            WristTunesTheme(accentColor = settings.accentColor) {
                 WristTunesNavHost(
                     viewModel = viewModel,
                     openPlayerOnStart = openPlayerOnStart,

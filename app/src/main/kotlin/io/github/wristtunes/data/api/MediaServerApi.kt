@@ -32,6 +32,10 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -295,6 +299,38 @@ class MediaServerApi(
     ): List<MediaTrack> {
         val envelope = getContainer(
             url = buildEndpointUrl(baseUrl, listOf("library", "metadata", albumKey, "children")),
+            token = token
+        )
+        return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
+    }
+
+    suspend fun getArtistTracks(
+        baseUrl: String,
+        token: String,
+        artistKey: String
+    ): List<MediaTrack> {
+        val envelope = getContainer(
+            url = buildEndpointUrl(baseUrl, listOf("library", "metadata", artistKey, "allLeaves")),
+            token = token
+        )
+        return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
+    }
+
+    suspend fun getRecentlyAddedTracks(
+        baseUrl: String,
+        token: String,
+        sectionId: String,
+        limit: Int = 100
+    ): List<MediaTrack> {
+        val envelope = getContainer(
+            url = buildEndpointUrl(
+                baseUrl = baseUrl,
+                segments = listOf("library", "sections", sectionId, "recentlyAdded"),
+                queryParams = listOf(
+                    "type" to "10",
+                    "X-Plex-Container-Size" to limit.coerceAtLeast(1).toString()
+                )
+            ),
             token = token
         )
         return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
@@ -638,21 +674,21 @@ class MediaServerApi(
 
         fun DirectoryDto.toLibrarySection(): LibrarySection = LibrarySection(
             id = key,
-            title = title.ifBlank { "Music" },
+            title = TextSanitizer.sanitize(title).ifBlank { "Music" },
             type = type
         )
 
         fun MetadataDto.toMediaArtist(): MediaArtist = MediaArtist(
             ratingKey = ratingKey,
-            title = title.ifBlank { "Unknown Artist" },
+            title = TextSanitizer.sanitize(title).ifBlank { "Unknown Artist" },
             thumbPath = thumb ?: art,
-            summary = summary
+            summary = summary?.let { TextSanitizer.sanitize(it).takeIf { s -> s.isNotEmpty() } }
         )
 
         fun MetadataDto.toMediaAlbum(): MediaAlbum = MediaAlbum(
             ratingKey = ratingKey,
-            title = title.ifBlank { "Unknown Album" },
-            artistName = parentTitle ?: grandparentTitle ?: "Unknown Artist",
+            title = TextSanitizer.sanitize(title).ifBlank { "Unknown Album" },
+            artistName = TextSanitizer.sanitize(parentTitle ?: grandparentTitle).ifBlank { "Unknown Artist" },
             artistRatingKey = parentRatingKey ?: grandparentRatingKey,
             year = year,
             thumbPath = thumb ?: parentThumb ?: art,
@@ -661,7 +697,7 @@ class MediaServerApi(
 
         fun MetadataDto.toMediaPlaylist(): MediaPlaylist = MediaPlaylist(
             ratingKey = ratingKey,
-            title = title.ifBlank { "Untitled Playlist" },
+            title = TextSanitizer.sanitize(title).ifBlank { "Untitled Playlist" },
             thumbPath = thumb ?: art,
             trackCount = leafCount ?: 0,
             durationMs = duration ?: 0L
@@ -676,13 +712,16 @@ class MediaServerApi(
                 ?: firstMedia?.container?.takeIf { it.isNotBlank() }?.lowercase()
             val audioCodec = firstMedia?.audioCodec?.takeIf { it.isNotBlank() }?.lowercase()
                 ?: audioStream?.codec?.takeIf { it.isNotBlank() }?.lowercase()
+            val sanitizedTitle = TextSanitizer.sanitize(title).ifBlank { "Untitled Track" }
+            val sanitizedArtist = TextSanitizer.sanitize(originalTitle).ifBlank {
+                TextSanitizer.sanitize(grandparentTitle).ifBlank { "Unknown Artist" }
+            }
+            val sanitizedAlbum = TextSanitizer.sanitize(parentTitle).ifBlank { "Unknown Album" }
             return MediaTrack(
                 ratingKey = ratingKey,
-                title = title.ifBlank { "Untitled Track" },
-                artist = originalTitle?.takeIf { it.isNotBlank() }
-                    ?: grandparentTitle?.takeIf { it.isNotBlank() }
-                    ?: "Unknown Artist",
-                album = parentTitle?.takeIf { it.isNotBlank() } ?: "Unknown Album",
+                title = sanitizedTitle,
+                artist = sanitizedArtist,
+                album = sanitizedAlbum,
                 albumRatingKey = parentRatingKey,
                 artistRatingKey = grandparentRatingKey,
                 durationMs = duration ?: firstMedia?.duration ?: firstPart?.duration ?: 0L,
@@ -696,6 +735,49 @@ class MediaServerApi(
                 gainDb = audioStream?.parseGainDb(),
                 userRating = userRating
             )
+        }
+    }
+}
+
+/**
+ * Sanitizes Plex metadata strings: strips ASCII control chars, removes replacement boxes (`\uFFFD`),
+ * and recovers Latin-1-misdecoded UTF-8 sequences without mutating genuine accented text.
+ */
+object TextSanitizer {
+    private val CONTROL_CHARS = Regex("[\\u0000-\\u001F\\u007F]")
+    private val REPLACEMENT_CHAR = "\uFFFD"
+    private val MULTI_SPACE = Regex("\\s{2,}")
+
+    fun sanitize(raw: String?): String {
+        if (raw.isNullOrEmpty()) return ""
+        val withoutControl = raw.replace(CONTROL_CHARS, "")
+        val recovered = tryRecoverUtf8FromLatin1(withoutControl)
+        return recovered
+            .replace(REPLACEMENT_CHAR, "")
+            .replace(MULTI_SPACE, " ")
+            .trim()
+    }
+
+    private fun tryRecoverUtf8FromLatin1(input: String): String {
+        var hasHighLatin1 = false
+        for (ch in input) {
+            if (ch.code > 0xFF) return input
+            if (ch.code >= 0x80) hasHighLatin1 = true
+        }
+        if (!hasHighLatin1) return input
+        return try {
+            val bytes = input.toByteArray(StandardCharsets.ISO_8859_1)
+            val decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            val decoded = decoder.decode(ByteBuffer.wrap(bytes)).toString()
+            if (decoded.length < input.length && !decoded.contains('\uFFFD')) {
+                decoded
+            } else {
+                input
+            }
+        } catch (_: CharacterCodingException) {
+            input
         }
     }
 }

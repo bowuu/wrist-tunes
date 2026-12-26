@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -143,7 +142,9 @@ fun AlbumsScreen(
     state: UiLoadState<List<MediaAlbum>>,
     artworkUrlProvider: (String?) -> String?,
     onRetry: () -> Unit,
-    onAlbumClick: (MediaAlbum) -> Unit
+    onAlbumClick: (MediaAlbum) -> Unit,
+    onShuffleCollection: ((List<MediaAlbum>) -> Unit)? = null,
+    onPlayCollection: ((List<MediaAlbum>) -> Unit)? = null
 ) {
     val columnState = rememberResponsiveColumnState()
     ScreenScaffold(scrollState = columnState) {
@@ -160,6 +161,44 @@ fun AlbumsScreen(
                     if (state.data.isEmpty()) {
                         item { EmptyStateItem("No albums found.") }
                     } else {
+                        if (onShuffleCollection != null || onPlayCollection != null) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (onShuffleCollection != null) {
+                                        Button(
+                                            onClick = { onShuffleCollection(state.data) },
+                                            colors = ButtonDefaults.primaryButtonColors(),
+                                            modifier = Modifier.size(46.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Shuffle,
+                                                contentDescription = "Shuffle",
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    if (onPlayCollection != null) {
+                                        Button(
+                                            onClick = { onPlayCollection(state.data) },
+                                            colors = ButtonDefaults.secondaryButtonColors(),
+                                            modifier = Modifier.size(42.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "Play All",
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         items(state.data, key = { it.ratingKey }) { album ->
                             Chip(
                                 onClick = { onAlbumClick(album) },
@@ -255,6 +294,7 @@ fun TrackListScreen(
     downloadState: DownloadQueueState = DownloadQueueState(),
     onLoadMore: () -> Unit = {},
     onDownloadAll: ((List<MediaTrack>) -> Unit)? = null,
+    isCollectionSynced: Boolean = false,
     onSyncChanges: ((List<MediaTrack>) -> Unit)? = null,
     onDownloadTrack: ((MediaTrack) -> Unit)? = null,
     onDeleteTrack: ((MediaTrack) -> Unit)? = null,
@@ -305,39 +345,42 @@ fun TrackListScreen(
                         item { EmptyStateItem("No tracks available.") }
                     } else {
                         item {
-                            val showDownloadAll = !isOfflineMode && onDownloadAll != null
+                            val showDownloadAction = !isOfflineMode && onDownloadAll != null
+                            val allLoadedDownloaded = isCollectionSynced ||
+                                (tracks.isNotEmpty() && tracks.all { it.ratingKey in downloadedKeys || it.isOfflineAvailable })
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                // Prominent primary-accented Shuffle button.
                                 Button(
                                     onClick = { onShufflePlay(tracks) },
-                                    colors = ButtonDefaults.secondaryButtonColors(),
-                                    modifier = Modifier.size(44.dp)
+                                    colors = ButtonDefaults.primaryButtonColors(),
+                                    modifier = Modifier.size(46.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Shuffle,
                                         contentDescription = "Shuffle",
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                                 Button(
                                     onClick = { onPlayTrack(tracks, 0) },
-                                    colors = ButtonDefaults.primaryButtonColors(),
-                                    modifier = Modifier.size(50.dp)
+                                    colors = ButtonDefaults.secondaryButtonColors(),
+                                    modifier = Modifier.size(42.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = "Play All",
-                                        modifier = Modifier.size(26.dp)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
-                                if (showDownloadAll) {
+                                if (showDownloadAction) {
                                     Box(
-                                        modifier = Modifier.size(44.dp),
+                                        modifier = Modifier.size(42.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (downloadState.isDownloading) {
@@ -345,51 +388,38 @@ fun TrackListScreen(
                                                 progress = downloadState.activeProgress.coerceIn(0f, 1f),
                                                 indicatorColor = WristTunesPalette.Primary,
                                                 trackColor = WristTunesPalette.SurfaceElevated,
-                                                strokeWidth = 2.5.dp,
-                                                modifier = Modifier.size(44.dp)
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(42.dp)
                                             )
                                         }
                                         Button(
-                                            onClick = { onDownloadAll(tracks) },
+                                            onClick = {
+                                                if (allLoadedDownloaded && onSyncChanges != null) {
+                                                    onSyncChanges(tracks)
+                                                } else {
+                                                    onDownloadAll(tracks)
+                                                }
+                                            },
                                             colors = ButtonDefaults.secondaryButtonColors(),
-                                            modifier = Modifier.size(if (downloadState.isDownloading) 38.dp else 44.dp)
+                                            modifier = Modifier.size(if (downloadState.isDownloading) 36.dp else 42.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Download,
-                                                contentDescription = "Download All",
-                                                modifier = Modifier.size(20.dp)
+                                                imageVector = if (allLoadedDownloaded) {
+                                                    Icons.Rounded.CheckCircle
+                                                } else {
+                                                    Icons.Rounded.Download
+                                                },
+                                                contentDescription = if (allLoadedDownloaded) "Synced" else "Download All",
+                                                tint = if (allLoadedDownloaded) {
+                                                    WristTunesPalette.Primary
+                                                } else {
+                                                    WristTunesPalette.OnSurface
+                                                },
+                                                modifier = Modifier.size(19.dp)
                                             )
                                         }
                                     }
-                                } else {
-                                    // Balance Shuffle on the left so Play stays dead-center.
-                                    Spacer(modifier = Modifier.size(44.dp))
                                 }
-                            }
-                        }
-
-                        if (onSyncChanges != null && !isOfflineMode) {
-                            item {
-                                Chip(
-                                    onClick = { onSyncChanges(tracks) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    label = { Text("Sync Changes", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                    secondaryLabel = {
-                                        Text(
-                                            text = "Diff by track ID",
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Sync,
-                                            contentDescription = null,
-                                            tint = WristTunesPalette.Primary
-                                        )
-                                    },
-                                    colors = ChipDefaults.secondaryChipColors()
-                                )
                             }
                         }
 

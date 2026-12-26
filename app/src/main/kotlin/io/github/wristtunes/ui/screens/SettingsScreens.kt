@@ -3,6 +3,7 @@ package io.github.wristtunes.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -33,6 +35,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -41,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.material.Button
-import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
@@ -63,6 +66,7 @@ import com.google.android.horologist.compose.material.ResponsiveListHeader
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.R
 import io.github.wristtunes.data.api.EndpointHealth
+import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.LibrarySection
@@ -96,6 +100,7 @@ fun SettingsScreen(
     availableUpdate: AvailableUpdate?,
     onOpenStreamQuality: () -> Unit,
     onOpenDownloadQuality: () -> Unit,
+    onOpenAccentColor: () -> Unit,
     onSelectStorageLimit: (OfflineStorageLimit) -> Unit,
     onToggleWarnLargeLteDownloads: () -> Unit,
     onClearStreamCache: () -> Unit,
@@ -147,6 +152,27 @@ fun SettingsScreen(
                         Text(settings.downloadQuality.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                Chip(
+                    onClick = onOpenAccentColor,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Accent Color", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(settings.accentColor.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Color(settings.accentColor.primaryArgb))
+                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                        )
+                    },
                     colors = ChipDefaults.secondaryChipColors()
                 )
             }
@@ -243,12 +269,21 @@ fun SettingsScreen(
                     checked = settings.warnLargeLteDownloads,
                     onCheckedChange = { onToggleWarnLargeLteDownloads() },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("LTE Alert", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = {
+                    label = {
                         Text(
-                            text = if (settings.warnLargeLteDownloads) "Ask before >15 tracks" else "Download immediately",
+                            text = "LTE Download Prompt",
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = if (settings.warnLargeLteDownloads) {
+                                "Ask before downloading 15+ tracks on mobile"
+                            } else {
+                                "Download immediately"
+                            },
+                            maxLines = 3
                         )
                     },
                     appIcon = { Icon(Icons.Rounded.CellTower, contentDescription = null) },
@@ -738,6 +773,53 @@ fun DownloadQualityScreen(
                             text = subtitle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    toggleControl = { RadioButton(selected = selected == preset) },
+                    colors = ToggleChipDefaults.toggleChipColors()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AccentColorScreen(
+    selected: AccentColor,
+    onSelect: (AccentColor) -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Accent Color")
+                }
+            }
+            items(AccentColor.entries, key = { it.name }) { preset ->
+                ToggleChip(
+                    checked = selected == preset,
+                    onCheckedChange = { onSelect(preset) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            text = preset.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = if (preset == AccentColor.DEFAULT) {
+                        { Text("Default", maxLines = 1) }
+                    } else {
+                        null
+                    },
+                    appIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Color(preset.primaryArgb))
+                                .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
                         )
                     },
                     toggleControl = { RadioButton(selected = selected == preset) },

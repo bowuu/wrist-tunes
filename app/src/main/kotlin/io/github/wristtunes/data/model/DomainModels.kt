@@ -43,6 +43,71 @@ enum class DownloadQuality(
     }
 }
 
+enum class AccentColor(
+    val label: String,
+    val primaryArgb: Long,
+    val primaryVariantArgb: Long,
+    val onPrimaryArgb: Long,
+    val containerArgb: Long,
+    val onContainerArgb: Long
+) {
+    AMBER(
+        label = "Amber",
+        primaryArgb = 0xFFFFB300,
+        primaryVariantArgb = 0xFFFF8F00,
+        onPrimaryArgb = 0xFF2B1B00,
+        containerArgb = 0xFF4A3200,
+        onContainerArgb = 0xFFFFE082
+    ),
+    CORAL(
+        label = "Coral",
+        primaryArgb = 0xFFFF6E40,
+        primaryVariantArgb = 0xFFF4511E,
+        onPrimaryArgb = 0xFF2D0B00,
+        containerArgb = 0xFF4E1E0E,
+        onContainerArgb = 0xFFFFCCBC
+    ),
+    EMERALD(
+        label = "Emerald",
+        primaryArgb = 0xFF2ECC71,
+        primaryVariantArgb = 0xFF27AE60,
+        onPrimaryArgb = 0xFF042914,
+        containerArgb = 0xFF0D4424,
+        onContainerArgb = 0xFFC6F6D5
+    ),
+    SKY(
+        label = "Sky",
+        primaryArgb = 0xFF38BDF8,
+        primaryVariantArgb = 0xFF0284C7,
+        onPrimaryArgb = 0xFF032336,
+        containerArgb = 0xFF0C3B57,
+        onContainerArgb = 0xFFBAE6FD
+    ),
+    VIOLET(
+        label = "Violet",
+        primaryArgb = 0xFFA78BFA,
+        primaryVariantArgb = 0xFF7C3AED,
+        onPrimaryArgb = 0xFF1E1045,
+        containerArgb = 0xFF362266,
+        onContainerArgb = 0xFFDDD6FE
+    ),
+    AQUA(
+        label = "Aqua",
+        primaryArgb = 0xFF2DD4BF,
+        primaryVariantArgb = 0xFF14B8A6,
+        onPrimaryArgb = 0xFF042F2E,
+        containerArgb = 0xFF134E4A,
+        onContainerArgb = 0xFFCCFBF1
+    );
+
+    companion object {
+        val DEFAULT: AccentColor = AMBER
+
+        fun fromStored(value: String?): AccentColor =
+            entries.firstOrNull { it.name == value } ?: DEFAULT
+    }
+}
+
 enum class OfflineStorageLimit(
     val limitBytes: Long?,
     val label: String,
@@ -167,6 +232,7 @@ data class AppSettings(
     val activeSectionTitle: String = "",
     val streamQuality: StreamQuality = StreamQuality.HIGH,
     val downloadQuality: DownloadQuality = DownloadQuality.HIGH,
+    val accentColor: AccentColor = AccentColor.DEFAULT,
     val loudnessLevelingEnabled: Boolean = true,
     val requireBluetoothForPlayback: Boolean = true,
     val offlineStorageLimit: OfflineStorageLimit = OfflineStorageLimit.FOUR_GB,

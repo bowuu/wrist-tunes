@@ -97,14 +97,29 @@ class AudioQualityEngineTest {
         assertEquals("DIRECT AAC", aacHigh.formatBadge)
         assertEquals("$baseUrl/library/parts/20/file.m4a", aacHigh.primaryUrl)
 
-        val aac256High = MediaUrlBuilder.resolveStreamPlan(baseUrl, aac256, StreamQuality.HIGH)
-        assertTrue(aac256High.isDirectPlay)
-        assertEquals("DIRECT AAC", aac256High.formatBadge)
+        // 128k MP3 direct-plays on 192k Opus tier without generation loss.
+        val mp3128 = track(partKey = "/library/parts/24/file.mp3", container = "mp3", audioCodec = "mp3", bitrateKbps = 128)
+        val mp3128High = MediaUrlBuilder.resolveStreamPlan(baseUrl, mp3128, StreamQuality.HIGH)
+        assertTrue(mp3128High.isDirectPlay)
+        assertEquals("DIRECT MP3", mp3128High.formatBadge)
 
-        // On Efficient (128k, ceiling 160k), 192k AAC transcodes to 128k Opus.
+        // 256k AAC exceeds (192 + 16 = 208 kbps), so it transcodes to 192k Opus to save LTE data.
+        val aac256High = MediaUrlBuilder.resolveStreamPlan(baseUrl, aac256, StreamQuality.HIGH, sessionId = "s256")
+        assertFalse(aac256High.isDirectPlay)
+        assertEquals("OPUS 192", aac256High.formatBadge)
+
+        // On Efficient (128k, ceiling 144k), 192k AAC transcodes to 128k Opus.
         val aacEff = MediaUrlBuilder.resolveStreamPlan(baseUrl, aac192, StreamQuality.EFFICIENT, sessionId = "s4")
         assertFalse(aacEff.isDirectPlay)
         assertEquals("OPUS 128", aacEff.formatBadge)
+
+        // Per-track fallback plan isolation: Track N plan does not affect Track N+1 plan.
+        val flacNext = track(ratingKey = "99", partKey = "/library/parts/99/file.flac", container = "flac", audioCodec = "flac", bitrateKbps = 980)
+        val trackNPlan = MediaUrlBuilder.resolveStreamPlan(baseUrl, mp3128, StreamQuality.HIGH)
+        val trackNPlus1Plan = MediaUrlBuilder.resolveStreamPlan(baseUrl, flacNext, StreamQuality.HIGH, sessionId = "s99")
+        assertTrue(trackNPlan.isDirectPlay)
+        assertFalse(trackNPlus1Plan.isDirectPlay)
+        assertEquals("OPUS 192", trackNPlus1Plan.formatBadge)
 
         // 128k Opus Direct Plays on BOTH Efficient and High.
         val opusEff = MediaUrlBuilder.resolveStreamPlan(baseUrl, opus128, StreamQuality.EFFICIENT)

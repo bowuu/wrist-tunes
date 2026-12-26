@@ -25,6 +25,7 @@ import androidx.wear.tiles.TileBuilders
 import com.google.android.horologist.tiles.SuspendingTileService
 import io.github.wristtunes.MainActivity
 import io.github.wristtunes.WristTunesApp
+import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.playback.PlaybackService
 import kotlinx.coroutines.flow.first
@@ -69,7 +70,8 @@ class WristTunesTileService : SuspendingTileService() {
             context = this,
             deviceParams = requestParams.deviceConfiguration,
             headerLabel = headerLabel,
-            topPlaylists = topPlaylists
+            topPlaylists = topPlaylists,
+            accentColor = settings.accentColor
         )
 
         return TileBuilders.Tile.Builder()
@@ -95,15 +97,16 @@ class WristTunesTileService : SuspendingTileService() {
         context: Context,
         deviceParams: DeviceParametersBuilders.DeviceParameters,
         headerLabel: String,
-        topPlaylists: List<OfflineCollectionEntity>
+        topPlaylists: List<OfflineCollectionEntity>,
+        accentColor: AccentColor
     ): LayoutElementBuilders.LayoutElement {
         val colorScheme = ColorScheme(
-            primary = LayoutColor(0xFF2DD4BF.toInt()),
-            onPrimary = LayoutColor(0xFF042F2E.toInt()),
-            primaryContainer = LayoutColor(0xFF134E4A.toInt()),
-            onPrimaryContainer = LayoutColor(0xFFCCFBF1.toInt()),
-            secondary = LayoutColor(0xFFFBBF24.toInt()),
-            onSecondary = LayoutColor(0xFF291700.toInt()),
+            primary = LayoutColor(accentColor.primaryArgb.toInt()),
+            onPrimary = LayoutColor(accentColor.onPrimaryArgb.toInt()),
+            primaryContainer = LayoutColor(accentColor.containerArgb.toInt()),
+            onPrimaryContainer = LayoutColor(accentColor.onContainerArgb.toInt()),
+            secondary = LayoutColor(accentColor.primaryArgb.toInt()),
+            onSecondary = LayoutColor(accentColor.onPrimaryArgb.toInt()),
             secondaryContainer = LayoutColor(0xFF1F2A33.toInt()),
             onSecondaryContainer = LayoutColor(0xFFF8FAFC.toInt()),
             surfaceContainer = LayoutColor(0xFF161D24.toInt()),

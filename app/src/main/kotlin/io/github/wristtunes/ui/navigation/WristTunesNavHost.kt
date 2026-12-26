@@ -20,6 +20,7 @@ import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.google.android.horologist.compose.layout.AppScaffold
 import io.github.wristtunes.ui.screens.AboutScreen
+import io.github.wristtunes.ui.screens.AccentColorScreen
 import io.github.wristtunes.ui.screens.AlbumsScreen
 import io.github.wristtunes.ui.screens.ArtistsScreen
 import io.github.wristtunes.ui.screens.DiagnosticsUiState
@@ -65,6 +66,7 @@ private object Routes {
     const val SETTINGS = "settings"
     const val STREAM_QUALITY = "stream_quality"
     const val DOWNLOAD_QUALITY = "download_quality"
+    const val ACCENT_COLOR = "accent_color"
     const val MUSIC_LIBRARY = "music_library"
     const val ABOUT = "about"
 
@@ -118,7 +120,9 @@ fun WristTunesNavHost(
     val favoriteOverrides by viewModel.favoriteOverrides.collectAsStateWithLifecycle()
     val settingsForDialogs by viewModel.settings.collectAsStateWithLifecycle()
     val downloadedKeysForDialogs by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+    val offlineCollectionsForDialogs by viewModel.offlineCollections.collectAsStateWithLifecycle()
     var actionTrack by remember { mutableStateOf<MediaTrack?>(null) }
+    var actionTrackFormatBadge by remember { mutableStateOf("") }
     var actionTrackOfflineMode by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
@@ -419,6 +423,16 @@ fun WristTunesNavHost(
                     onRetry = { viewModel.loadRecentlyAddedAlbums(forceRefresh = true) },
                     onAlbumClick = { album ->
                         navController.navigate(Routes.albumTracks(album.ratingKey, album.title))
+                    },
+                    onShuffleCollection = { albums ->
+                        viewModel.playRecentlyAddedTracks(albums, shuffle = true) {
+                            navController.navigate(Routes.PLAYER)
+                        }
+                    },
+                    onPlayCollection = { albums ->
+                        viewModel.playRecentlyAddedTracks(albums, shuffle = false) {
+                            navController.navigate(Routes.PLAYER)
+                        }
                     }
                 )
             }
@@ -454,6 +468,16 @@ fun WristTunesNavHost(
                     onRetry = { viewModel.loadArtistAlbums(artistKey, forceRefresh = true) },
                     onAlbumClick = { album ->
                         navController.navigate(Routes.albumTracks(album.ratingKey, album.title))
+                    },
+                    onShuffleCollection = { _ ->
+                        viewModel.playArtistTracks(artistKey, shuffle = true) {
+                            navController.navigate(Routes.PLAYER)
+                        }
+                    },
+                    onPlayCollection = { _ ->
+                        viewModel.playArtistTracks(artistKey, shuffle = false) {
+                            navController.navigate(Routes.PLAYER)
+                        }
                     }
                 )
             }
@@ -470,6 +494,8 @@ fun WristTunesNavHost(
                 val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
                 val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
                 val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+                val albumCollectionKey = io.github.wristtunes.data.offline.OfflineCollectionEntity.albumKey(albumKey)
+                val isAlbumSynced = offlineCollectionsForDialogs.any { it.collectionKey == albumCollectionKey }
                 LaunchedEffect(albumKey) { viewModel.loadAlbumTracks(albumKey) }
                 TrackListScreen(
                     title = albumTitle.ifBlank { "Album" },
@@ -493,6 +519,7 @@ fun WristTunesNavHost(
                         val artist = tracks.firstOrNull()?.artist ?: "Album"
                         viewModel.downloadAlbum(albumKey, albumTitle, artist, tracks)
                     },
+                    isCollectionSynced = isAlbumSynced,
                     onSyncChanges = if (settingsForDialogs.hasServerCredentials) {
                         { tracks ->
                             val artist = tracks.firstOrNull()?.artist ?: "Album"
@@ -502,6 +529,7 @@ fun WristTunesNavHost(
                     onDownloadTrack = { track -> viewModel.downloadTrack(track) },
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = false
+                        actionTrackFormatBadge = ""
                         actionTrack = track
                     },
                     favoriteOverrides = favoriteOverrides
@@ -521,7 +549,12 @@ fun WristTunesNavHost(
                 val trackPagination by viewModel.trackPagination.collectAsStateWithLifecycle()
                 val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
                 val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
-                LaunchedEffect(playlistKey) { viewModel.loadPlaylistTracks(playlistKey) }
+                val playlistCollectionKey = io.github.wristtunes.data.offline.OfflineCollectionEntity.playlistKey(playlistKey)
+                val isPlaylistSynced = offlineCollectionsForDialogs.any { it.collectionKey == playlistCollectionKey }
+                LaunchedEffect(playlistKey) {
+                    viewModel.loadPlaylistTracks(playlistKey)
+                    viewModel.maybeAutoSyncPlaylistInBackground(playlistKey, playlistTitle)
+                }
                 TrackListScreen(
                     title = playlistTitle.ifBlank { "Playlist" },
                     state = tracksState,
@@ -554,12 +587,14 @@ fun WristTunesNavHost(
                     onDownloadAll = { tracks ->
                         viewModel.downloadPlaylist(playlistKey, playlistTitle, tracks)
                     },
+                    isCollectionSynced = isPlaylistSynced,
                     onSyncChanges = if (settingsForDialogs.hasServerCredentials) {
                         { _ -> viewModel.syncPlaylistChanges(playlistKey, playlistTitle) }
                     } else null,
                     onDownloadTrack = { track -> viewModel.downloadTrack(track) },
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = false
+                        actionTrackFormatBadge = ""
                         actionTrack = track
                     },
                     favoriteOverrides = favoriteOverrides
@@ -633,9 +668,16 @@ fun WristTunesNavHost(
                     onDownloadCurrent = { viewModel.downloadCurrentTrack() },
                     onOpenOutputPicker = { viewModel.openBluetoothOutputPicker() },
                     onJumpToQueueIndex = { index -> viewModel.jumpToQueueIndex(index) },
+                    onToggleFavorite = {
+                        if (playbackState.hasActiveItem && playbackState.ratingKey.isNotBlank()) {
+                            val isFav = favoriteOverrides[playbackState.ratingKey] ?: playbackState.isFavorited
+                            viewModel.toggleFavoriteTrack(playbackState.ratingKey, isFav)
+                        }
+                    },
                     onOpenTrackActions = {
                         if (playbackState.hasActiveItem && playbackState.ratingKey.isNotBlank()) {
                             actionTrackOfflineMode = playbackState.isOfflineTrack
+                            actionTrackFormatBadge = playbackState.formatBadge
                             actionTrack = MediaTrack(
                                 ratingKey = playbackState.ratingKey,
                                 title = playbackState.title,
@@ -679,6 +721,7 @@ fun WristTunesNavHost(
                     availableUpdate = availableUpdate,
                     onOpenStreamQuality = { navController.navigate(Routes.STREAM_QUALITY) },
                     onOpenDownloadQuality = { navController.navigate(Routes.DOWNLOAD_QUALITY) },
+                    onOpenAccentColor = { navController.navigate(Routes.ACCENT_COLOR) },
                     onSelectStorageLimit = { viewModel.setOfflineStorageLimit(it) },
                     onToggleWarnLargeLteDownloads = { viewModel.toggleWarnLargeLteDownloads() },
                     onClearStreamCache = { viewModel.clearStreamCache() },
@@ -732,6 +775,17 @@ fun WristTunesNavHost(
                 )
             }
 
+            composable(Routes.ACCENT_COLOR) {
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
+                AccentColorScreen(
+                    selected = settings.accentColor,
+                    onSelect = { accent ->
+                        viewModel.setAccentColor(accent)
+                        navController.popBackStack()
+                    }
+                )
+            }
+
             composable(Routes.MUSIC_LIBRARY) {
                 val settings by viewModel.settings.collectAsStateWithLifecycle()
                 val sectionsState by viewModel.musicSectionsState.collectAsStateWithLifecycle()
@@ -776,6 +830,9 @@ fun WristTunesNavHost(
         TrackActionsDialog(
             show = true,
             title = selectedActionTrack.title,
+            artist = selectedActionTrack.artist,
+            album = selectedActionTrack.album,
+            formatBadge = actionTrackFormatBadge,
             isFavorited = isFav,
             hasServerCredentials = settingsForDialogs.hasServerCredentials,
             hasAlbumKey = !selectedActionTrack.albumRatingKey.isNullOrBlank(),

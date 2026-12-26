@@ -59,8 +59,13 @@ object MediaUrlBuilder {
 
     const val DEFAULT_ARTWORK_SIZE_PX = 256
     private const val DEFAULT_FALLBACK_BITRATE_KBPS = 192
-    private const val DIRECT_PLAY_BITRATE_MULTIPLIER = 1.25
-    private const val HIGH_TIER_DIRECT_PLAY_CEILING_KBPS = 256
+    private const val DIRECT_PLAY_BITRATE_TOLERANCE_KBPS = 16
+
+    fun deterministicSessionId(ratingKey: String, maxBitrateKbps: Int?): String {
+        val safeKey = ratingKey.trim().ifBlank { "unknown" }
+        val tier = maxBitrateKbps?.toString() ?: "orig"
+        return "wt-$safeKey-$tier"
+    }
 
     val NATIVE_LOSSY_CODECS: Set<String> = setOf("opus", "aac", "mp3", "ogg", "vorbis")
     val LOSSLESS_CODECS: Set<String> = setOf(
@@ -124,9 +129,9 @@ object MediaUrlBuilder {
     /**
      * Returns true when [track] should Direct Play its raw part file instead of transcoding:
      * - Always true for [ORIGINAL] (`maxBitrateKbps == null`) when `partKey` is present.
-     * - True for ExoPlayer-native lossy sources (`opus`, `aac`, `mp3`, `ogg`/`vorbis`) whose
-     *   bitrate is within the tier's headroom (`160 kbps` on 128k Efficient, `256 kbps` on 192k High)
-     *   to eliminate lossy-to-lossy generation loss and unnecessary server CPU.
+     * - True for ExoPlayer-native lossy sources (`opus`, `aac`, `mp3`, `ogg`/`vorbis`) only when
+     *   `bitrateKbps > 0 && bitrateKbps <= (maxBitrateKbps + 16)` so 128k/192k sources avoid
+     *   generation loss while 256k/320k sources still transcode down to the selected Opus tier.
      */
     fun shouldDirectPlay(track: MediaTrack, maxBitrateKbps: Int?): Boolean {
         if (track.partKey.isBlank()) return false
@@ -135,13 +140,7 @@ object MediaUrlBuilder {
         if (codec !in NATIVE_LOSSY_CODECS) return false
         val bitrate = track.bitrateKbps ?: return false
         if (bitrate <= 0) return false
-        val multipliedCeiling = (maxBitrateKbps * DIRECT_PLAY_BITRATE_MULTIPLIER).toInt()
-        val ceilingKbps = if (maxBitrateKbps >= 192) {
-            maxOf(multipliedCeiling, HIGH_TIER_DIRECT_PLAY_CEILING_KBPS)
-        } else {
-            multipliedCeiling
-        }
-        return bitrate <= ceilingKbps
+        return bitrate <= (maxBitrateKbps + DIRECT_PLAY_BITRATE_TOLERANCE_KBPS)
     }
 
     fun formatDirectBadge(track: MediaTrack): String {

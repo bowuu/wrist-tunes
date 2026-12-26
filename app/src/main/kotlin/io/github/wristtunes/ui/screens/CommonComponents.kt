@@ -4,7 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,10 +34,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.AutoCenteringParams
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
@@ -43,6 +49,7 @@ import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.dialog.Alert
 import androidx.wear.compose.material.dialog.Dialog
@@ -228,6 +235,9 @@ fun SpeakerGuardDialog(
 fun TrackActionsDialog(
     show: Boolean,
     title: String,
+    artist: String = "",
+    album: String = "",
+    formatBadge: String = "",
     isFavorited: Boolean,
     hasServerCredentials: Boolean,
     hasAlbumKey: Boolean,
@@ -241,113 +251,166 @@ fun TrackActionsDialog(
     onDismiss: () -> Unit
 ) {
     Dialog(showDialog = show, onDismissRequest = onDismiss) {
-        Alert(
-            title = {
-                Text(
-                    text = title.ifBlank { "Track Actions" },
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(WristTunesPalette.Background)
         ) {
-            item {
-                Chip(
-                    onClick = {
-                        onToggleFavorite()
-                        onDismiss()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(if (isFavorited) "Unfavorite" else "Favorite", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    icon = {
-                        Icon(
-                            imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = null,
-                            tint = if (isFavorited) WristTunesPalette.Error else WristTunesPalette.OnSurface
+            ScalingLazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                autoCentering = AutoCenteringParams(itemIndex = 0),
+                contentPadding = PaddingValues(top = 28.dp, bottom = 44.dp, start = 14.dp, end = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                item(key = "header") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = title.ifBlank { "Track Actions" },
+                            style = MaterialTheme.typography.title3,
+                            fontWeight = FontWeight.Bold,
+                            color = WristTunesPalette.OnBackground,
+                            textAlign = TextAlign.Center
                         )
-                    },
-                    colors = ChipDefaults.secondaryChipColors()
-                )
-            }
-            if (hasServerCredentials) {
-                item {
+                        if (artist.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = artist,
+                                style = MaterialTheme.typography.caption1,
+                                color = WristTunesPalette.Primary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        val metaLine = buildString {
+                            if (album.isNotBlank()) append(album)
+                            if (formatBadge.isNotBlank()) {
+                                if (isNotEmpty()) append(" · ")
+                                append(formatBadge)
+                            }
+                        }
+                        if (metaLine.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(1.dp))
+                            Text(
+                                text = metaLine,
+                                style = MaterialTheme.typography.caption2,
+                                color = WristTunesPalette.OnSurfaceMuted,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+                item(key = "favorite") {
                     Chip(
                         onClick = {
+                            onToggleFavorite()
                             onDismiss()
-                            onStartTrackRadio()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Track Radio", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = if (isFavorited) "Unfavorite" else "Favorite",
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         icon = {
                             Icon(
-                                imageVector = Icons.Rounded.Radio,
+                                imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                 contentDescription = null,
-                                tint = WristTunesPalette.Primary
+                                tint = if (isFavorited) WristTunesPalette.Error else WristTunesPalette.OnSurface
                             )
                         },
                         colors = ChipDefaults.secondaryChipColors()
                     )
                 }
-                item {
-                    Chip(
-                        onClick = {
-                            onDismiss()
-                            onOpenSimilarTracks()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Sonically Similar", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = WristTunesPalette.Secondary
-                            )
-                        },
-                        colors = ChipDefaults.secondaryChipColors()
-                    )
-                }
-                if (hasAlbumKey) {
-                    item {
+                if (hasServerCredentials) {
+                    item(key = "radio") {
                         Chip(
                             onClick = {
                                 onDismiss()
-                                onOpenSimilarAlbums()
+                                onStartTrackRadio()
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Similar Albums", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                            icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
+                            label = { Text("Track Radio", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Radio,
+                                    contentDescription = null,
+                                    tint = WristTunesPalette.Primary
+                                )
+                            },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+                    item(key = "similar_tracks") {
+                        Chip(
+                            onClick = {
+                                onDismiss()
+                                onOpenSimilarTracks()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Sonically Similar", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = WristTunesPalette.Primary
+                                )
+                            },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+                    if (hasAlbumKey) {
+                        item(key = "similar_albums") {
+                            Chip(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenSimilarAlbums()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Similar Albums", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
+                                colors = ChipDefaults.secondaryChipColors()
+                            )
+                        }
+                    }
+                }
+                if (onDownloadOrDelete != null && (isOfflineMode || !isDownloaded)) {
+                    item(key = "download_or_delete") {
+                        Chip(
+                            onClick = {
+                                onDismiss()
+                                onDownloadOrDelete()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = {
+                                Text(
+                                    text = if (isOfflineMode) "Remove Offline" else "Download",
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.OnSurface
+                                )
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (isOfflineMode) Icons.Rounded.Delete else Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    tint = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.Primary
+                                )
+                            },
                             colors = ChipDefaults.secondaryChipColors()
                         )
                     }
                 }
             }
-            if (onDownloadOrDelete != null && (isOfflineMode || !isDownloaded)) {
-                item {
-                    Chip(
-                        onClick = {
-                            onDismiss()
-                            onDownloadOrDelete()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = {
-                            Text(
-                                text = if (isOfflineMode) "Remove Offline" else "Download",
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                color = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.OnSurface
-                            )
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (isOfflineMode) Icons.Rounded.Delete else Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.Primary
-                            )
-                        },
-                        colors = ChipDefaults.secondaryChipColors()
-                    )
-                }
-            }
+            PositionIndicator(scalingLazyListState = listState)
         }
     }
 }
