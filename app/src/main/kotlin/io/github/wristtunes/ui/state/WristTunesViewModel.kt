@@ -8,6 +8,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.WristTunesApp
+import io.github.wristtunes.data.api.ConnectionHealth
+import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.api.SonicRadioHelper
@@ -203,6 +205,24 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _serverScanBusy = MutableStateFlow(false)
     val serverScanBusy: StateFlow<Boolean> = _serverScanBusy.asStateFlow()
+
+    private val _retestingDirect = MutableStateFlow(false)
+    val retestingDirect: StateFlow<Boolean> = _retestingDirect.asStateFlow()
+
+    val endpointHealth: StateFlow<EndpointHealth> = settings
+        .map { current ->
+            ConnectionHealth.classify(
+                activeBaseUrl = current.activeBaseUrl,
+                hasCredentials = current.hasServerCredentials,
+                savedServers = current.savedServers,
+                activeServerId = current.activeServerId
+            )
+        }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            ConnectionHealth.classify("", false, emptyList(), "")
+        )
 
     private val _showSpeakerGuardDialog = MutableStateFlow(false)
     val showSpeakerGuardDialog: StateFlow<Boolean> = _showSpeakerGuardDialog.asStateFlow()
@@ -1581,6 +1601,20 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             streamCacheManager.clear()
             _toastMessage.value = "Cleared stream cache"
+        }
+    }
+
+    fun retestDirectConnections() {
+        if (_retestingDirect.value) return
+        viewModelScope.launch {
+            _retestingDirect.value = true
+            val health = runCatching { authRepository.retestDirectConnections() }.getOrNull()
+            _retestingDirect.value = false
+            _toastMessage.value = when {
+                health == null -> "Retest failed"
+                health.isRelay -> "Still on Relay — check port-forwarding"
+                else -> "Connected: ${health.type.label}"
+            }
         }
     }
 

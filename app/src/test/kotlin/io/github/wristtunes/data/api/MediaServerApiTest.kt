@@ -206,7 +206,7 @@ class MediaServerApiTest {
     }
 
     @Test
-    fun `connection comparator prefers remote plex access then relay then local backup`() {
+    fun `connection comparator prefers direct remote then lan then throttled relay`() {
         val unreachable = SavedServerConnection(
             uri = "https://down.example.test:32400", local = false, relay = false, reachable = false, latencyMs = 1
         )
@@ -230,9 +230,9 @@ class MediaServerApiTest {
             .sortedWith(MediaServerApi.ConnectionComparator)
         assertEquals(remoteHttps.uri, sorted[0].uri)
         assertEquals(remoteHttp.uri, sorted[1].uri)
-        assertEquals(relay.uri, sorted[2].uri)
-        assertEquals(lanHttps.uri, sorted[3].uri)
-        assertEquals(lanHttp.uri, sorted[4].uri)
+        assertEquals(lanHttps.uri, sorted[2].uri)
+        assertEquals(lanHttp.uri, sorted[3].uri)
+        assertEquals(relay.uri, sorted[4].uri)
         assertEquals(unreachable.uri, sorted[5].uri)
     }
 
@@ -304,7 +304,7 @@ class MediaServerApiTest {
     }
 
     @Test
-    fun `findBestReachableCandidate prefers remote over faster local backup`() = runTest {
+    fun `findBestReachableCandidate prefers direct remote over faster local and local over relay`() = runTest {
         val backupServer = MockWebServer()
         backupServer.start()
         try {
@@ -316,18 +316,33 @@ class MediaServerApiTest {
                 local = true,
                 relay = false
             )
-            val remotePrimary = SavedServerConnection(
+            val remoteDirect = SavedServerConnection(
                 uri = server.url("/").toString().trimEnd('/'),
                 local = false,
-                relay = true
+                relay = false
             )
             val winner = ServerAuthRepository.findBestReachableCandidate(
-                candidates = listOf(localBackup, remotePrimary),
+                candidates = listOf(localBackup, remoteDirect),
                 token = "srv-token",
                 api = api
             )
             assertNotNull(winner)
-            assertEquals(remotePrimary.uri, winner!!.uri)
+            assertEquals(remoteDirect.uri, winner!!.uri)
+
+            server.enqueue(MockResponse().setBody(readFixture("sections.json")).setResponseCode(200))
+            backupServer.enqueue(MockResponse().setBody(readFixture("sections.json")).setResponseCode(200))
+            val relayFallback = SavedServerConnection(
+                uri = server.url("/").toString().trimEnd('/'),
+                local = false,
+                relay = true
+            )
+            val directVsRelay = ServerAuthRepository.findBestReachableCandidate(
+                candidates = listOf(relayFallback, localBackup),
+                token = "srv-token",
+                api = api
+            )
+            assertNotNull(directVsRelay)
+            assertEquals(localBackup.uri, directVsRelay!!.uri)
         } finally {
             backupServer.shutdown()
         }

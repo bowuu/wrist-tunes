@@ -1,5 +1,7 @@
 package io.github.wristtunes.data.repository
 
+import io.github.wristtunes.data.api.ConnectionHealth
+import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaServerApiException
 import io.github.wristtunes.data.api.MediaUrlBuilder
@@ -268,6 +270,41 @@ class ServerAuthRepository(
         } else {
             null
         }
+    }
+
+    suspend fun retestDirectConnections(): EndpointHealth {
+        ensureInitialized()
+        val settings = settingsRepository.settingsFlow.first()
+        if (!settings.hasServerCredentials) {
+            return EndpointHealth(io.github.wristtunes.data.api.EndpointType.OFFLINE, "")
+        }
+        val directCandidates = orderedFailoverCandidates(settings)
+            .filterNot { ConnectionHealth.isRelayConnection(it) }
+
+        if (directCandidates.isNotEmpty()) {
+            val winner = findBestReachableCandidate(directCandidates, settings.activeToken, api)
+            if (winner != null) {
+                if (!MediaUrlBuilder.sameOrigin(winner.uri, settings.activeBaseUrl)) {
+                    settingsRepository.updateActiveBaseUrlIfMatches(
+                        expectedServerId = settings.activeServerId,
+                        expectedOldBaseUrl = settings.activeBaseUrl,
+                        newBaseUrl = winner.uri
+                    )
+                }
+                return ConnectionHealth.classify(
+                    activeBaseUrl = winner.uri,
+                    hasCredentials = true,
+                    savedServers = settings.savedServers,
+                    activeServerId = settings.activeServerId
+                )
+            }
+        }
+        return ConnectionHealth.classify(
+            activeBaseUrl = settings.activeBaseUrl,
+            hasCredentials = settings.hasServerCredentials,
+            savedServers = settings.savedServers,
+            activeServerId = settings.activeServerId
+        )
     }
 
     suspend fun logout() {

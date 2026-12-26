@@ -2,7 +2,9 @@ package io.github.wristtunes.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +59,7 @@ import com.google.android.horologist.compose.material.ListHeaderDefaults
 import com.google.android.horologist.compose.material.ResponsiveListHeader
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.R
+import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.OfflineStorageLimit
@@ -66,11 +70,23 @@ import io.github.wristtunes.ui.state.OfflineStorageUiState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
 
+data class DiagnosticsUiState(
+    val endpointHealth: EndpointHealth,
+    val streamCodecTier: String,
+    val streamCacheBytes: Long,
+    val offlineUsedBytes: Long,
+    val pendingScrobbles: Int,
+    val pendingRatings: Int,
+    val appVersion: String = BuildConfig.VERSION_NAME
+)
+
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
     storage: OfflineStorageUiState,
     streamCacheBytes: Long,
+    diagnostics: DiagnosticsUiState,
+    isRetestingDirect: Boolean,
     updateState: UpdateState,
     availableUpdate: AvailableUpdate?,
     onSelectStreamQuality: (StreamQuality) -> Unit,
@@ -78,6 +94,7 @@ fun SettingsScreen(
     onSelectStorageLimit: (OfflineStorageLimit) -> Unit,
     onToggleWarnLargeLteDownloads: () -> Unit,
     onClearStreamCache: () -> Unit,
+    onRetestDirectConnections: () -> Unit,
     onToggleLoudnessLeveling: () -> Unit,
     onToggleRequireBluetooth: () -> Unit,
     onCheckForUpdates: () -> Unit,
@@ -494,6 +511,58 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            item {
+                ResponsiveListHeader {
+                    Text("Connection Diagnostics")
+                }
+            }
+
+            if (diagnostics.endpointHealth.isRelay) {
+                item {
+                    UpdateHelperCard(
+                        title = "Plex Relay Active",
+                        body = diagnostics.endpointHealth.warningMessage
+                            ?: "Warning: Connected via Plex Relay (throttled). Check remote port-forwarding.",
+                        command = "2 Mbps Relay limit"
+                    )
+                }
+                item {
+                    Chip(
+                        onClick = onRetestDirectConnections,
+                        enabled = !isRetestingDirect,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text(
+                                text = if (isRetestingDirect) "Testing…" else "Re-test Direct Connections",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        icon = {
+                            if (isRetestingDirect) {
+                                CircularProgressIndicator(
+                                    indicatorColor = WristTunesPalette.Secondary,
+                                    trackColor = WristTunesPalette.SurfaceElevated,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = WristTunesPalette.Secondary
+                                )
+                            }
+                        },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
+            }
+
+            item {
+                DiagnosticsCard(diagnostics = diagnostics)
+            }
         }
     }
 
@@ -651,6 +720,62 @@ private fun UpdateHelperCard(
             color = WristTunesPalette.OnSurface,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticsCard(diagnostics: DiagnosticsUiState) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(WristTunesPalette.Surface, RoundedCornerShape(14.dp))
+            .border(
+                1.dp,
+                if (diagnostics.endpointHealth.isRelay) {
+                    WristTunesPalette.Secondary.copy(alpha = 0.6f)
+                } else {
+                    WristTunesPalette.SurfaceElevated
+                },
+                RoundedCornerShape(14.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        DiagnosticsRow("Endpoint", diagnostics.endpointHealth.type.label, highlightWarning = diagnostics.endpointHealth.isRelay)
+        DiagnosticsRow("Codec/Tier", diagnostics.streamCodecTier)
+        DiagnosticsRow("Stream Cache", FormatUtils.formatBytes(diagnostics.streamCacheBytes))
+        DiagnosticsRow("Offline Used", FormatUtils.formatBytes(diagnostics.offlineUsedBytes))
+        DiagnosticsRow("Pending Scrobbles", diagnostics.pendingScrobbles.toString())
+        if (diagnostics.pendingRatings > 0) {
+            DiagnosticsRow("Pending Ratings", diagnostics.pendingRatings.toString())
+        }
+        DiagnosticsRow("Version", "v${diagnostics.appVersion}")
+    }
+}
+
+@Composable
+private fun DiagnosticsRow(
+    label: String,
+    value: String,
+    highlightWarning: Boolean = false
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.caption3,
+            color = WristTunesPalette.OnSurfaceMuted,
+            maxLines = 1
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.caption3,
+            color = if (highlightWarning) WristTunesPalette.Secondary else WristTunesPalette.Primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

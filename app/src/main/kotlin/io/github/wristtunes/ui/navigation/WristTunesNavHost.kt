@@ -22,6 +22,7 @@ import com.google.android.horologist.compose.layout.AppScaffold
 import io.github.wristtunes.ui.screens.AboutScreen
 import io.github.wristtunes.ui.screens.AlbumsScreen
 import io.github.wristtunes.ui.screens.ArtistsScreen
+import io.github.wristtunes.ui.screens.DiagnosticsUiState
 import io.github.wristtunes.ui.screens.DownloadedScreen
 import io.github.wristtunes.ui.screens.HomeScreen
 import io.github.wristtunes.ui.screens.LteDownloadConfirmDialog
@@ -646,12 +647,28 @@ fun WristTunesNavHost(
                 val settings by viewModel.settings.collectAsStateWithLifecycle()
                 val storage by viewModel.offlineStorage.collectAsStateWithLifecycle()
                 val streamCacheBytes by viewModel.streamCacheUsedBytes.collectAsStateWithLifecycle()
+                val endpointHealth by viewModel.endpointHealth.collectAsStateWithLifecycle()
+                val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+                val pendingScrobbles by viewModel.pendingScrobbleCount.collectAsStateWithLifecycle()
+                val pendingRatings by viewModel.pendingRatingCount.collectAsStateWithLifecycle()
+                val isRetestingDirect by viewModel.retestingDirect.collectAsStateWithLifecycle()
                 val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                 val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+                val diagnostics = DiagnosticsUiState(
+                    endpointHealth = endpointHealth,
+                    streamCodecTier = playbackState.formatBadge.takeIf { playbackState.hasActiveItem && it.isNotBlank() }
+                        ?: settings.streamQuality.compactLabel,
+                    streamCacheBytes = streamCacheBytes,
+                    offlineUsedBytes = storage.usedBytes,
+                    pendingScrobbles = pendingScrobbles,
+                    pendingRatings = pendingRatings
+                )
                 SettingsScreen(
                     settings = settings,
                     storage = storage,
                     streamCacheBytes = streamCacheBytes,
+                    diagnostics = diagnostics,
+                    isRetestingDirect = isRetestingDirect,
                     updateState = updateState,
                     availableUpdate = availableUpdate,
                     onSelectStreamQuality = { viewModel.setStreamQuality(it) },
@@ -659,6 +676,7 @@ fun WristTunesNavHost(
                     onSelectStorageLimit = { viewModel.setOfflineStorageLimit(it) },
                     onToggleWarnLargeLteDownloads = { viewModel.toggleWarnLargeLteDownloads() },
                     onClearStreamCache = { viewModel.clearStreamCache() },
+                    onRetestDirectConnections = { viewModel.retestDirectConnections() },
                     onToggleLoudnessLeveling = { viewModel.toggleLoudnessLeveling() },
                     onToggleRequireBluetooth = { viewModel.toggleRequireBluetooth() },
                     onCheckForUpdates = { viewModel.checkForUpdates() },

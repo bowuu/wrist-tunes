@@ -623,12 +623,11 @@ class MediaServerApi(
 
         /**
          * Ordering used during failover (ignores stale reachability flags from prior networks):
-         * main Plex remote access (direct HTTPS → direct HTTP → relay) first, local LAN as backup.
+         * direct remote HTTPS (`plex.direct`) first, then direct remote HTTP, LAN HTTPS/HTTP,
+         * with throttled Plex Relay strictly last.
          */
         val FailoverConnectionComparator: Comparator<SavedServerConnection> = compareBy<SavedServerConnection>(
-            { it.local && !it.relay },
-            { it.relay },
-            { !it.uri.startsWith("https://", ignoreCase = true) },
+            { ConnectionHealth.priorityRank(it) },
             { !it.reachable },
             { it.latencyMs }
         )
