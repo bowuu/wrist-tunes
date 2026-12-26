@@ -7,9 +7,13 @@ import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.offline.OfflineTrackLookup
 import io.github.wristtunes.data.offline.OfflineTrackResolver
 import io.github.wristtunes.data.offline.ResolvedPlaybackSource
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -129,5 +133,73 @@ class StreamCacheTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `debounced head pre-warm cancels on rapid skips and schedules full lookahead near track end`() = runTest {
+        val headCalls = mutableListOf<String>()
+        val fullCalls = mutableListOf<String>()
+        val controller = DebouncedHeadPreWarmController(
+            scope = this,
+            debounceMs = LookaheadPreCachePolicy.HEAD_DEBOUNCE_MS,
+            preWarmHead = { headCalls.add(it) },
+            preCacheFull = { fullCalls.add(it) }
+        )
+
+        assertEquals(256L * 1024L, LookaheadPreCachePolicy.HEAD_PRECACHE_MAX_BYTES)
+        assertEquals(
+            40_000L,
+            LookaheadPreCachePolicy.delayBeforeFullLookaheadMs(
+                positionMs = 0L,
+                playerDurationMs = 60_000L,
+                metadataDurationMs = 0L
+            )
+        )
+        assertNull(
+            LookaheadPreCachePolicy.delayBeforeFullLookaheadMs(
+                positionMs = 0L,
+                playerDurationMs = 0L,
+                metadataDurationMs = 0L
+            )
+        )
+
+        // Rapid skips before 3.0s must produce ZERO pre-warm or full lookahead requests.
+        controller.schedule(mediaId = "track-1", delayToFullLookaheadMs = 40_000L)
+        advanceTimeBy(1_200L)
+        controller.schedule(mediaId = "track-2", delayToFullLookaheadMs = 40_000L)
+        advanceTimeBy(2_000L)
+        controller.schedule(mediaId = "track-3", delayToFullLookaheadMs = 40_000L)
+        advanceTimeBy(2_999L)
+        runCurrent()
+        assertTrue(headCalls.isEmpty())
+        assertTrue(fullCalls.isEmpty())
+
+        // 1ms later (3.0s continuous play on track-3), Stage 1 head pre-warm fires exactly once.
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(listOf("track-3"), headCalls)
+        assertTrue(fullCalls.isEmpty())
+
+        // Pause cancels Stage 2 before the end-of-track window arrives.
+        controller.cancel()
+        advanceTimeBy(60_000L)
+        runCurrent()
+        assertTrue(fullCalls.isEmpty())
+
+        // Resuming schedules head pre-warm at +3s and Stage 2 full lookahead at +40s total.
+        controller.schedule(mediaId = "track-3", delayToFullLookaheadMs = 40_000L)
+        advanceTimeBy(3_000L)
+        runCurrent()
+        assertEquals(listOf("track-3", "track-3"), headCalls)
+        assertTrue(fullCalls.isEmpty())
+
+        advanceTimeBy(36_999L)
+        runCurrent()
+        assertTrue(fullCalls.isEmpty())
+
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(listOf("track-3"), fullCalls)
     }
 }

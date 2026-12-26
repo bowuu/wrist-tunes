@@ -58,6 +58,7 @@ data class StreamUrlPlan(
 object MediaUrlBuilder {
 
     const val DEFAULT_ARTWORK_SIZE_PX = 256
+    const val BACKDROP_ARTWORK_SIZE_PX = 300
     private const val DEFAULT_FALLBACK_BITRATE_KBPS = 192
     private const val DIRECT_PLAY_BITRATE_TOLERANCE_KBPS = 16
 
@@ -328,13 +329,15 @@ object MediaUrlBuilder {
         sizePx: Int = DEFAULT_ARTWORK_SIZE_PX
     ): String? {
         if (baseUrl.isBlank() || thumbPath.isNullOrBlank()) return null
-        if (thumbPath.startsWith("http://", ignoreCase = true) ||
-            thumbPath.startsWith("https://", ignoreCase = true)
+        val trimmedThumb = thumbPath.trim()
+        if (trimmedThumb.isEmpty()) return null
+        if (trimmedThumb.startsWith("http://", ignoreCase = true) ||
+            trimmedThumb.startsWith("https://", ignoreCase = true)
         ) {
-            return thumbPath
+            return trimmedThumb
         }
         val base = normalizeBaseUrl(baseUrl)
-        val normalizedThumb = if (thumbPath.startsWith('/')) thumbPath else "/$thumbPath"
+        val normalizedThumb = if (trimmedThumb.startsWith('/')) trimmedThumb else "/$trimmedThumb"
         val encodedThumb = encode(normalizedThumb)
         return "$base/photo/:/transcode?width=$sizePx&height=$sizePx&minSize=1&upscale=1&url=$encodedThumb"
     }

@@ -18,6 +18,9 @@ import io.github.wristtunes.playback.StreamCacheManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -42,6 +45,9 @@ class AppContainer(context: Context) {
     @Volatile
     private var cachedAuth = CachedAuth(clientId = "", baseUrl = "", token = "")
 
+    private val _isInitialized = MutableStateFlow(false)
+    val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
+
     @Volatile
     private var initialized = false
 
@@ -63,6 +69,7 @@ class AppContainer(context: Context) {
                     token = initial.activeToken
                 )
                 initialized = true
+                _isInitialized.value = true
             }
         }
     }

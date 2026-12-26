@@ -242,11 +242,6 @@ class OfflineRepository(
         orderedKeys: List<Pair<String, Int>>,
         toRemoveKeys: List<String>
     ) = withContext(Dispatchers.IO) {
-        if (toRemoveKeys.isNotEmpty()) {
-            toRemoveKeys.chunked(SQL_IN_CLAUSE_CHUNK_SIZE).forEach { chunk ->
-                dao.deleteCollectionTracks(collectionKey, chunk)
-            }
-        }
         val crossRefs = orderedKeys.map { (ratingKey, pos) ->
             OfflineCollectionTrackCrossRef(
                 collectionKey = collectionKey,
@@ -254,15 +249,13 @@ class OfflineRepository(
                 position = pos
             )
         }
-        if (crossRefs.isNotEmpty()) {
-            dao.upsertCollectionTracks(crossRefs)
-        }
-        val count = dao.countTracksInCollection(collectionKey)
-        dao.updateCollectionMetadata(
+        dao.syncCollectionCrossRefsAtomically(
             collectionKey = collectionKey,
-            title = newTitle,
-            subtitle = newSubtitle,
-            trackCount = count
+            newTitle = newTitle,
+            newSubtitle = newSubtitle,
+            crossRefs = crossRefs,
+            toRemoveKeys = toRemoveKeys,
+            chunkSize = SQL_IN_CLAUSE_CHUNK_SIZE
         )
         cleanupOrphanFiles()
     }

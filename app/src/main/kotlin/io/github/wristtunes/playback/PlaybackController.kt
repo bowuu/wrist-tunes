@@ -19,6 +19,7 @@ import io.github.wristtunes.data.offline.OfflineTrackLookup
 import io.github.wristtunes.data.offline.OfflineTrackResolver
 import io.github.wristtunes.data.offline.ResolvedPlaybackSource
 import io.github.wristtunes.data.settings.SettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -138,10 +139,15 @@ class PlaybackController(
     private suspend fun requireController(): MediaController = controllerMutex.withLock {
         controller?.let { return it }
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val built = MediaController.Builder(context, token)
+        val future = MediaController.Builder(context, token)
             .setListener(controllerListener)
             .buildAsync()
-            .await()
+        val built = try {
+            future.await()
+        } catch (cancelled: CancellationException) {
+            MediaController.releaseFuture(future)
+            throw cancelled
+        }
         controller = built
         built.addListener(playerListener)
         built
@@ -314,6 +320,9 @@ class PlaybackController(
         if (player.isPlaying) {
             player.pause()
         } else {
+            if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+                player.prepare()
+            }
             player.play()
         }
     }
@@ -413,21 +422,7 @@ class PlaybackController(
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
-            if (events.containsAny(
-                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
-                    Player.EVENT_TIMELINE_CHANGED,
-                    Player.EVENT_MEDIA_ITEM_TRANSITION,
-                    Player.EVENT_AVAILABLE_COMMANDS_CHANGED,
-                    Player.EVENT_REPEAT_MODE_CHANGED,
-                    Player.EVENT_MEDIA_METADATA_CHANGED,
-                    Player.EVENT_PLAYBACK_STATE_CHANGED,
-                    Player.EVENT_IS_PLAYING_CHANGED
-                )
-            ) {
-                syncStateFromPlayer(player)
-            } else {
-                syncStateFromPlayer(player)
-            }
+            syncStateFromPlayer(player)
             if (events.containsAny(
                     Player.EVENT_TIMELINE_CHANGED,
                     Player.EVENT_MEDIA_ITEM_TRANSITION

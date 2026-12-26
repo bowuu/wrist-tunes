@@ -26,10 +26,12 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -39,9 +41,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.AutoCenteringParams
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
+import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
@@ -251,7 +254,16 @@ fun TrackActionsDialog(
     onDismiss: () -> Unit
 ) {
     Dialog(showDialog = show, onDismissRequest = onDismiss) {
-        val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
+        val listState = rememberScalingLazyListState(
+            initialCenterItemIndex = 0,
+            initialCenterItemScrollOffset = 0
+        )
+        val focusRequester = remember { FocusRequester() }
+        LaunchedEffect(show) {
+            if (show) {
+                focusRequester.requestFocus()
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -259,9 +271,15 @@ fun TrackActionsDialog(
         ) {
             ScalingLazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
-                autoCentering = AutoCenteringParams(itemIndex = 0),
-                contentPadding = PaddingValues(top = 28.dp, bottom = 44.dp, start = 14.dp, end = 14.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .rotaryScrollable(
+                        behavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
+                        focusRequester = focusRequester
+                    ),
+                autoCentering = null,
+                rotaryScrollableBehavior = null,
+                contentPadding = PaddingValues(top = 26.dp, bottom = 32.dp, start = 14.dp, end = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {

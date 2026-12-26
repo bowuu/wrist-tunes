@@ -181,6 +181,32 @@ interface OfflineDao {
     suspend fun upsertCollectionTracks(crossRefs: List<OfflineCollectionTrackCrossRef>)
 
     @Transaction
+    suspend fun syncCollectionCrossRefsAtomically(
+        collectionKey: String,
+        newTitle: String,
+        newSubtitle: String,
+        crossRefs: List<OfflineCollectionTrackCrossRef>,
+        toRemoveKeys: List<String>,
+        chunkSize: Int = 500
+    ) {
+        if (toRemoveKeys.isNotEmpty()) {
+            toRemoveKeys.chunked(chunkSize).forEach { chunk ->
+                deleteCollectionTracks(collectionKey, chunk)
+            }
+        }
+        if (crossRefs.isNotEmpty()) {
+            upsertCollectionTracks(crossRefs)
+        }
+        val count = countTracksInCollection(collectionKey)
+        updateCollectionMetadata(
+            collectionKey = collectionKey,
+            title = newTitle,
+            subtitle = newSubtitle,
+            trackCount = count
+        )
+    }
+
+    @Transaction
     suspend fun saveTrackAndSyncCollection(
         entity: OfflineTrackEntity,
         collection: OfflineCollectionEntity?,

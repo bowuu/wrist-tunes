@@ -92,6 +92,7 @@ import com.google.android.horologist.compose.layout.ScreenScaffold
 import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
 import com.google.android.horologist.compose.material.ListHeaderDefaults
 import com.google.android.horologist.compose.material.ResponsiveListHeader
+import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.playback.AudioRoutingGuard
 import io.github.wristtunes.playback.PlaybackPositionState
 import io.github.wristtunes.playback.PlaybackUiState
@@ -110,6 +111,7 @@ fun PlayerWatchScreen(
     downloadedKeys: Set<String>,
     isCurrentDownloaded: Boolean,
     audioRoutingGuard: AudioRoutingGuard,
+    isAuthReady: Boolean = true,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -149,6 +151,7 @@ fun PlayerWatchScreen(
                     isCurrentDownloaded = isCurrentDownloaded,
                     isPageActive = isUiActive && pagerState.currentPage == 0,
                     isUiActive = isUiActive,
+                    isAuthReady = isAuthReady,
                     audioRoutingGuard = audioRoutingGuard,
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipPrevious = onSkipPrevious,
@@ -194,6 +197,7 @@ private fun NowPlayingPage(
     isCurrentDownloaded: Boolean,
     isPageActive: Boolean,
     isUiActive: Boolean,
+    isAuthReady: Boolean,
     audioRoutingGuard: AudioRoutingGuard,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -213,14 +217,15 @@ private fun NowPlayingPage(
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
 
     val isLargeWatch = screenWidthDp >= 210
-    val ringSize = if (isLargeWatch) 52.dp else 48.dp
-    val playButtonSize = if (isLargeWatch) 44.dp else 40.dp
-    val skipButtonSize = if (isLargeWatch) 42.dp else 38.dp
+    val ringSize = if (isLargeWatch) 58.dp else 54.dp
+    val playButtonSize = if (isLargeWatch) 48.dp else 44.dp
+    val playIconSize = if (isLargeWatch) 26.dp else 24.dp
+    val skipButtonSize = if (isLargeWatch) 38.dp else 36.dp
     val skipIconSize = if (isLargeWatch) 26.dp else 24.dp
-    val sideGap = if (isLargeWatch) 10.dp else 6.dp
-    val actionCircleSize = if (isLargeWatch) 34.dp else 32.dp
-    val actionIconSize = if (isLargeWatch) 18.dp else 17.dp
-    val actionGap = if (isLargeWatch) 10.dp else 8.dp
+    val sideGap = if (isLargeWatch) 12.dp else 10.dp
+    val actionCircleSize = if (isLargeWatch) 36.dp else 34.dp
+    val actionIconSize = if (isLargeWatch) 20.dp else 18.dp
+    val actionGap = if (isLargeWatch) 8.dp else 6.dp
 
     LaunchedEffect(isPageActive) {
         if (isPageActive) {
@@ -232,7 +237,11 @@ private fun NowPlayingPage(
         modifier = Modifier
             .fillMaxSize()
             .onRotaryScrollEvent { event ->
-                rotaryAccumulator += event.verticalScrollPixels
+                val delta = event.verticalScrollPixels
+                if ((delta > 0f && rotaryAccumulator < 0f) || (delta < 0f && rotaryAccumulator > 0f)) {
+                    rotaryAccumulator = 0f
+                }
+                rotaryAccumulator += delta
                 val threshold = 18f
                 if (rotaryAccumulator >= threshold) {
                     audioRoutingGuard.increaseVolume()
@@ -248,16 +257,16 @@ private fun NowPlayingPage(
             .focusRequester(focusRequester)
             .focusable()
     ) {
-        PlayerBackdrop(artworkModel = playbackState.artworkModel)
+        PlayerBackdrop(artworkModel = playbackState.artworkModel, isAuthReady = isAuthReady)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    top = if (isLargeWatch) 24.dp else 20.dp,
-                    bottom = 11.dp,
-                    start = 12.dp,
-                    end = 12.dp
+                    top = if (isLargeWatch) 22.dp else 18.dp,
+                    bottom = 12.dp,
+                    start = 10.dp,
+                    end = 10.dp
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
@@ -355,7 +364,7 @@ private fun NowPlayingPage(
                                 Icons.Rounded.PlayArrow
                             },
                             contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(if (isLargeWatch) 24.dp else 22.dp)
+                            modifier = Modifier.size(playIconSize)
                         )
                     }
                 }
@@ -688,25 +697,28 @@ private fun AudioFormatBadge(
 }
 
 @Composable
-private fun PlayerBackdrop(artworkModel: Any?) {
+private fun PlayerBackdrop(
+    artworkModel: Any?,
+    isAuthReady: Boolean
+) {
     val context = LocalContext.current
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        if (artworkModel != null) {
-            val backdropRequest = remember(context, artworkModel) {
+        if (artworkModel != null && isAuthReady) {
+            val backdropRequest = remember(context, artworkModel, isAuthReady) {
                 ImageRequest.Builder(context)
                     .data(artworkModel)
-                    .size(128)
+                    .size(MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX)
                     .build()
             }
             val artMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Modifier
                     .fillMaxSize()
-                    .blur(20.dp)
-                    .alpha(0.42f)
+                    .blur(16.dp)
+                    .alpha(0.92f)
             } else {
                 Modifier
                     .fillMaxSize()
-                    .alpha(0.24f)
+                    .alpha(0.68f)
             }
             AsyncImage(
                 model = backdropRequest,
@@ -715,15 +727,30 @@ private fun PlayerBackdrop(artworkModel: Any?) {
                 modifier = artMod
             )
         }
-        // Smooth radial dark scrim (>= 75% opacity across center/bottom, pure #000000 bezel vignette).
+        // Balanced radial dark scrim (~0.52-0.64 across center so album colors glow vividly
+        // around the controls while preserving bezel OLED black fade).
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        0f to Color.Black.copy(alpha = 0.75f),
-                        0.65f to Color.Black.copy(alpha = 0.86f),
-                        1f to Color.Black
+                        0f to Color.Black.copy(alpha = 0.52f),
+                        0.60f to Color.Black.copy(alpha = 0.64f),
+                        0.88f to Color.Black.copy(alpha = 0.84f),
+                        1f to Color.Black.copy(alpha = 0.95f)
+                    )
+                )
+        )
+        // Subtle vertical top/bottom contrast scrim behind title text and bottom chin pills.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.56f),
+                        0.26f to Color.Transparent,
+                        0.74f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.64f)
                     )
                 )
         )
@@ -782,7 +809,7 @@ private fun PlayerBottomIconButton(
 ) {
     Box(
         modifier = modifier
-            .size(circleSize + 4.dp)
+            .size(circleSize + 2.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center

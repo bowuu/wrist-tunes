@@ -465,6 +465,7 @@ class MediaServerApi(
                 queryParams = listOf(
                     "type" to "10",
                     "sort" to "random",
+                    "X-Plex-Container-Start" to "0",
                     "X-Plex-Container-Size" to limit.coerceAtLeast(1).toString()
                 )
             ),

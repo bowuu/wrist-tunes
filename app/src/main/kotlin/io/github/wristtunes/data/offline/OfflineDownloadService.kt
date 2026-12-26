@@ -660,7 +660,7 @@ class OfflineDownloadService : Service() {
         val artUrl = MediaUrlBuilder.buildArtworkUrl(
             baseUrl = baseUrl,
             thumbPath = track.thumbPath,
-            sizePx = MediaUrlBuilder.DEFAULT_ARTWORK_SIZE_PX
+            sizePx = MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX
         )
             ?: return null
         val key = track.albumRatingKey?.takeIf { it.isNotBlank() } ?: track.ratingKey

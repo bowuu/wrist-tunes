@@ -2,66 +2,63 @@ package io.github.wristtunes.complication
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NowPlayingComplicationFormatterTest {
 
-    private fun countOccurrences(haystack: String, needle: String): Int =
-        haystack.windowed(needle.length).count { it == needle }
-
     @Test
-    fun `paused complication formats long text with single glyph and artist and short text without duplicate glyph`() {
+    fun `paused complication uses text-presentation play glyph without slash or emoji`() {
         val payload = ComplicationTextFormatter.format(
-            title = "veil",
+            title = "Latin Track",
             artist = "Keina Suda",
             isPlaying = false
         )
 
-        assertEquals("veil ⏸ Keina Suda", payload.longText)
-        assertEquals(1, countOccurrences(payload.longText, ComplicationTextFormatter.PAUSED_GLYPH))
-        assertEquals(0, countOccurrences(payload.longText, ComplicationTextFormatter.PLAYING_GLYPH))
-
-        assertEquals("veil", payload.shortText)
-        assertEquals(ComplicationTextFormatter.PAUSED_GLYPH, payload.shortTitle)
-        assertFalse(payload.shortText.contains(ComplicationTextFormatter.PAUSED_GLYPH))
-        assertFalse(payload.shortText.contains(ComplicationTextFormatter.PLAYING_GLYPH))
-
-        assertEquals("Paused veil by Keina Suda", payload.contentDescription)
+        assertEquals("▶\uFE0E Latin Track", payload.shortText)
+        assertNull(payload.shortTitle)
+        assertEquals("▶\uFE0E Latin Track • Keina Suda", payload.longText)
+        assertFalse(payload.shortText.contains('\u23F8'))
+        assertFalse(payload.longText.contains('\u23F8'))
+        assertFalse(payload.shortText.contains(" / "))
+        assertFalse(payload.longText.contains(" / "))
+        assertEquals("Paused Latin Track by Keina Suda", payload.contentDescription)
     }
 
     @Test
-    fun `playing complication formats long text with play glyph and artist`() {
+    fun `playing complication uses monochrome double-bar glyph and preserves full title`() {
         val payload = ComplicationTextFormatter.format(
             title = "Signal Dawn",
             artist = "Echo Harbor",
             isPlaying = true
         )
 
-        assertEquals("Signal Dawn ▶ Echo Harbor", payload.longText)
-        assertEquals(1, countOccurrences(payload.longText, ComplicationTextFormatter.PLAYING_GLYPH))
-        assertEquals(0, countOccurrences(payload.longText, ComplicationTextFormatter.PAUSED_GLYPH))
-
-        assertEquals("Signal", payload.shortText)
-        assertTrue(payload.shortText.length <= 7)
-        assertEquals(ComplicationTextFormatter.PLAYING_GLYPH, payload.shortTitle)
-        assertFalse(payload.shortText.contains(ComplicationTextFormatter.PLAYING_GLYPH))
-
+        assertEquals("❚❚ Signal Dawn", payload.shortText)
+        assertNull(payload.shortTitle)
+        assertEquals("❚❚ Signal Dawn • Echo Harbor", payload.longText)
+        assertTrue(payload.shortText.startsWith(ComplicationTextFormatter.PLAYING_GLYPH))
+        assertFalse(payload.shortText.contains('\u23F8'))
+        assertFalse(payload.longText.contains('\u23F8'))
+        assertFalse(payload.shortText.contains(" / "))
+        assertFalse(payload.longText.contains(" / "))
         assertEquals("Playing Signal Dawn by Echo Harbor", payload.contentDescription)
     }
 
     @Test
-    fun `blank title and artist fall back cleanly without trailing spaces`() {
+    fun `blank title and artist fall back cleanly to WristTunes with paused glyph`() {
         val payload = ComplicationTextFormatter.format(
             title = "   ",
             artist = "",
             isPlaying = false
         )
 
-        assertEquals("WristTunes ⏸", payload.longText)
-        assertEquals(1, countOccurrences(payload.longText, ComplicationTextFormatter.PAUSED_GLYPH))
-        assertEquals("WristTu", payload.shortText)
-        assertEquals(ComplicationTextFormatter.PAUSED_GLYPH, payload.shortTitle)
+        assertEquals("▶\uFE0E WristTunes", payload.shortText)
+        assertNull(payload.shortTitle)
+        assertEquals("▶\uFE0E WristTunes", payload.longText)
+        assertFalse(payload.shortText.contains('\u23F8'))
+        assertFalse(payload.longText.contains('\u23F8'))
+        assertFalse(payload.longText.contains("•"))
         assertEquals("Paused WristTunes", payload.contentDescription)
     }
 }

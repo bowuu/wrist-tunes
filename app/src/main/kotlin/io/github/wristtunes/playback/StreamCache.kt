@@ -24,10 +24,14 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.StreamQuality
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 import okhttp3.OkHttpClient
@@ -376,8 +380,79 @@ class StreamCacheManager(
     companion object {
         const val CACHE_DIR_NAME = "media3_stream_cache"
         const val MAX_CACHE_BYTES = 64L * 1024L * 1024L
+        const val HEAD_PRECACHE_MAX_BYTES = 256L * 1024L
         const val DEFAULT_PRECACHE_MAX_BYTES = 8L * 1024L * 1024L
         private const val CACHE_FRAGMENT_BYTES = 2L * 1024L * 1024L
         private const val COPY_BUFFER_BYTES = 16 * 1024
+    }
+}
+
+object LookaheadPreCachePolicy {
+    const val HEAD_DEBOUNCE_MS = 3_000L
+    const val HEAD_PRECACHE_MAX_BYTES = StreamCacheManager.HEAD_PRECACHE_MAX_BYTES
+    const val END_LOOKAHEAD_WINDOW_MS = 20_000L
+
+    fun delayBeforeFullLookaheadMs(
+        positionMs: Long,
+        playerDurationMs: Long,
+        metadataDurationMs: Long
+    ): Long? {
+        val effectiveDuration = PlaybackDurationResolver.resolveDurationMs(playerDurationMs, metadataDurationMs)
+        if (effectiveDuration <= 0L) return null
+        val safePos = positionMs.coerceAtLeast(0L)
+        return (effectiveDuration - safePos - END_LOOKAHEAD_WINDOW_MS).coerceAtLeast(0L)
+    }
+}
+
+/**
+ * Two-stage lookahead pre-cache scheduler:
+ * 1. After [debounceMs] (3.0s) of continuous playback on Track N, triggers a lightweight
+ *    256 KB head pre-warm of Track N+1 while the LTE modem is still awake from starting Track N.
+ *    Rapid skips cancel before [debounceMs] elapses so zero transcodes or bytes are wasted.
+ * 2. Near the end of Track N (~20s remaining), triggers full lookahead caching for Track N+1.
+ */
+class DebouncedHeadPreWarmController(
+    private val scope: CoroutineScope,
+    private val debounceMs: Long = LookaheadPreCachePolicy.HEAD_DEBOUNCE_MS,
+    private val preWarmHead: suspend (mediaId: String) -> Unit,
+    private val preCacheFull: suspend (mediaId: String) -> Unit
+) {
+    private var activeJob: Job? = null
+    private var activeMediaId: String? = null
+
+    fun schedule(
+        mediaId: String,
+        delayToFullLookaheadMs: Long?,
+        forceReschedule: Boolean = false
+    ) {
+        if (!forceReschedule && activeJob?.isActive == true && activeMediaId == mediaId) {
+            return
+        }
+        cancel()
+        activeMediaId = mediaId
+        activeJob = scope.launch {
+            delay(debounceMs)
+            preWarmHead(mediaId)
+
+            val remainingToEndWindow = delayToFullLookaheadMs
+                ?.let { (it - debounceMs).coerceAtLeast(0L) }
+                ?: return@launch
+            if (remainingToEndWindow > 0L) {
+                delay(remainingToEndWindow)
+            }
+            preCacheFull(mediaId)
+        }
+    }
+
+    fun cancelIfDifferent(mediaId: String?) {
+        if (mediaId != activeMediaId) {
+            cancel()
+        }
+    }
+
+    fun cancel() {
+        activeJob?.cancel()
+        activeJob = null
+        activeMediaId = null
     }
 }

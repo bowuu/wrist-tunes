@@ -167,21 +167,25 @@ fun AlbumsScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (onShuffleCollection != null) {
-                                        Button(
+                                        Chip(
                                             onClick = { onShuffleCollection(state.data) },
-                                            colors = ButtonDefaults.primaryButtonColors(),
-                                            modifier = Modifier.size(46.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Shuffle,
-                                                contentDescription = "Shuffle",
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
+                                            label = {
+                                                Text("Shuffle", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Shuffle,
+                                                    contentDescription = "Shuffle",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            colors = ChipDefaults.primaryChipColors(),
+                                            modifier = Modifier.heightIn(min = 42.dp)
+                                        )
                                     }
                                     if (onPlayCollection != null) {
                                         Button(
@@ -236,7 +240,8 @@ fun ArtistsScreen(
     state: UiLoadState<List<MediaArtist>>,
     artworkUrlProvider: (String?) -> String?,
     onRetry: () -> Unit,
-    onArtistClick: (MediaArtist) -> Unit
+    onArtistClick: (MediaArtist) -> Unit,
+    onShuffleAllLibrary: () -> Unit = {}
 ) {
     val columnState = rememberResponsiveColumnState()
     ScreenScaffold(scrollState = columnState) {
@@ -245,6 +250,25 @@ fun ArtistsScreen(
                 ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
                     Text("Artists")
                 }
+            }
+            item(key = "shuffle_all_library") {
+                Chip(
+                    onClick = onShuffleAllLibrary,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                    label = {
+                        Text("Shuffle All", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    secondaryLabel = {
+                        Text("Full library mix", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Shuffle,
+                            contentDescription = "Shuffle all library tracks"
+                        )
+                    },
+                    colors = ChipDefaults.primaryChipColors()
+                )
             }
             when (state) {
                 UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem() }

@@ -206,7 +206,9 @@ fun WristTunesNavHost(
                     downloadState = downloadState,
                     offlineTrackCount = offlineTrackCount,
                     availableUpdate = availableUpdate,
-                    onOpenPlayer = { navController.navigate(Routes.PLAYER) },
+                    onOpenPlayer = {
+                        navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                    },
                     onOpenDownloaded = { navController.navigate(Routes.DOWNLOADED) },
                     onOpenRadios = { navController.navigate(Routes.RADIOS) },
                     onOpenPlaylists = { navController.navigate(Routes.PLAYLISTS) },
@@ -446,6 +448,11 @@ fun WristTunesNavHost(
                     onRetry = { viewModel.loadArtists(forceRefresh = true) },
                     onArtistClick = { artist ->
                         navController.navigate(Routes.artistAlbums(artist.ratingKey, artist.title))
+                    },
+                    onShuffleAllLibrary = {
+                        viewModel.shuffleAllLibrary {
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                        }
                     }
                 )
             }
@@ -471,12 +478,12 @@ fun WristTunesNavHost(
                     },
                     onShuffleCollection = { _ ->
                         viewModel.playArtistTracks(artistKey, shuffle = true) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onPlayCollection = { _ ->
                         viewModel.playArtistTracks(artistKey, shuffle = false) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     }
                 )
@@ -646,6 +653,7 @@ fun WristTunesNavHost(
                 val queueItems by viewModel.queueState.collectAsStateWithLifecycle()
                 val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
                 val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+                val isAuthInitialized by viewModel.isAuthInitialized.collectAsStateWithLifecycle()
                 DisposableEffect(Unit) {
                     viewModel.playbackController.setPlayerVisible(true)
                     onDispose {
@@ -660,6 +668,7 @@ fun WristTunesNavHost(
                     downloadedKeys = downloadedKeys,
                     isCurrentDownloaded = playbackState.ratingKey in downloadedKeys,
                     audioRoutingGuard = viewModel.audioRoutingGuard,
+                    isAuthReady = isAuthInitialized || playbackState.isOfflineTrack,
                     onTogglePlayPause = { viewModel.togglePlayPauseGuarded() },
                     onSkipPrevious = { viewModel.playbackController.seekToPrevious() },
                     onSkipNext = { viewModel.playbackController.seekToNext() },

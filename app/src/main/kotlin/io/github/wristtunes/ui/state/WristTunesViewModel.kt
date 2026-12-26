@@ -111,6 +111,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
+    val isAuthInitialized: StateFlow<Boolean> = container.isInitialized
+
     val updateState: StateFlow<UpdateState> = appSelfUpdater.state
 
     val availableUpdate: StateFlow<AvailableUpdate?> = combine(
@@ -570,6 +572,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             stationsJob?.cancel()
             musicSectionsJob?.cancel()
             tracksJob?.cancel()
+            similarTracksJob?.cancel()
+            similarAlbumsJob?.cancel()
+            radioStartJob?.cancel()
+            collectionActionJob?.cancel()
+            silentSyncJob?.cancel()
             loadMoreTracksJob?.cancel()
             playlistExpandJob?.cancel()
             playlistDownloadJob?.cancel()
@@ -580,12 +587,16 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             artistsCacheKey = null
             artistAlbumsCacheKey = null
             stationsCacheKey = null
+            autoSyncedCollectionKeys.clear()
+            _favoriteOverrides.value = emptyMap()
             _playlistsState.value = UiLoadState.Idle
             _recentAlbumsState.value = UiLoadState.Idle
             _artistsState.value = UiLoadState.Idle
             _artistAlbumsState.value = UiLoadState.Idle
             _stationsState.value = UiLoadState.Idle
             _musicSectionsState.value = UiLoadState.Idle
+            _similarTracksState.value = UiLoadState.Idle
+            _similarAlbumsState.value = UiLoadState.Idle
             _tracksState.value = UiLoadState.Idle
             _trackPagination.value = TrackListPaginationState()
             onComplete()
@@ -1330,6 +1341,46 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
             requestShuffleTracks(tracks, offlineOnly = true, onStarted = onStarted)
+        }
+    }
+
+    fun shuffleAllLibrary(onStarted: () -> Unit = {}) {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            requestShuffleAllOffline(onStarted)
+            return
+        }
+        runWithSpeakerGuard {
+            collectionActionJob?.cancel()
+            collectionActionJob = viewModelScope.launch {
+                val remoteTracks = runCatching {
+                    authRepository.executeWithFailover { url, token ->
+                        val sectionId = ensureMusicSectionId(current, url, token)
+                        api.getRandomLibraryTracks(url, token, sectionId, limit = 100)
+                    }
+                }.getOrDefault(emptyList())
+
+                val useOfflineFallback = remoteTracks.isEmpty()
+                val tracks = if (useOfflineFallback) {
+                    offlineRepository.getAllOfflineTracks().shuffled()
+                } else {
+                    remoteTracks.shuffled()
+                }
+                if (tracks.isEmpty()) {
+                    _toastMessage.value = "No tracks found"
+                    return@launch
+                }
+                if (useOfflineFallback) {
+                    _toastMessage.value = "Offline shuffle"
+                }
+                playbackController.playTracks(
+                    tracks = tracks,
+                    startIndex = 0,
+                    offlineOnly = useOfflineFallback,
+                    enableShuffle = true
+                ).onSuccess { onStarted() }
+                    .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
+            }
         }
     }
 

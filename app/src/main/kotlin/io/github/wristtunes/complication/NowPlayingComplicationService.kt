@@ -41,18 +41,21 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val live = app.container.playbackController.uiState.value
         val settings = app.container.settingsRepository.settingsFlow.first()
+        val hasTrack = (live.hasActiveItem && live.title.isNotBlank()) || settings.lastPlayedTitle.isNotBlank()
         val title = live.title
             .takeIf { live.hasActiveItem && it.isNotBlank() }
             ?: settings.lastPlayedTitle.ifBlank { "WristTunes" }
-        val artist = live.artist
-            .takeIf { live.hasActiveItem && it.isNotBlank() }
-            ?: settings.lastPlayedArtist.ifBlank {
-                if (settings.lastPlayedOfflineOnly) "Offline" else "Tap to listen"
-            }
+        val artist = if (hasTrack) {
+            live.artist
+                .takeIf { live.hasActiveItem && it.isNotBlank() }
+                ?: settings.lastPlayedArtist
+        } else {
+            ""
+        }
 
         val tapIntent = Intent(this, MainActivity::class.java).apply {
             action = PlaybackService.ACTION_OPEN_PLAYER
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(PlaybackService.EXTRA_OPEN_PLAYER, true)
         }
         val tapPendingIntent = PendingIntent.getActivity(
@@ -92,8 +95,6 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
                 text = PlainComplicationText.Builder(payload.shortText).build(),
                 contentDescription = contentDesc
             )
-                .setTitle(PlainComplicationText.Builder(payload.shortTitle).build())
-                .setMonochromaticImage(monoImage)
                 .setTapAction(tapAction)
                 .build()
 
@@ -101,7 +102,6 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
                 text = PlainComplicationText.Builder(payload.longText).build(),
                 contentDescription = contentDesc
             )
-                .setMonochromaticImage(monoImage)
                 .setTapAction(tapAction)
                 .build()
 
@@ -130,15 +130,14 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
 
 internal data class ComplicationTextPayload(
     val shortText: String,
-    val shortTitle: String,
+    val shortTitle: String?,
     val longText: String,
     val contentDescription: String
 )
 
 internal object ComplicationTextFormatter {
-    const val PLAYING_GLYPH = "▶"
-    const val PAUSED_GLYPH = "⏸"
-    private const val SHORT_TEXT_MAX_CHARS = 7
+    const val PAUSED_GLYPH = "▶\uFE0E"
+    const val PLAYING_GLYPH = "❚❚"
 
     fun format(
         title: String,
@@ -148,15 +147,11 @@ internal object ComplicationTextFormatter {
         val cleanTitle = title.trim().ifBlank { "WristTunes" }
         val cleanArtist = artist.trim()
         val glyph = if (isPlaying) PLAYING_GLYPH else PAUSED_GLYPH
+        val shortText = "$glyph $cleanTitle"
         val longText = if (cleanArtist.isNotEmpty()) {
-            "$cleanTitle $glyph $cleanArtist"
+            "$glyph $cleanTitle • $cleanArtist"
         } else {
-            "$cleanTitle $glyph"
-        }
-        val shortText = if (cleanTitle.length > SHORT_TEXT_MAX_CHARS) {
-            cleanTitle.take(SHORT_TEXT_MAX_CHARS).trimEnd()
-        } else {
-            cleanTitle
+            "$glyph $cleanTitle"
         }
         val contentDescription = buildString {
             append(if (isPlaying) "Playing " else "Paused ")
@@ -168,7 +163,7 @@ internal object ComplicationTextFormatter {
         }
         return ComplicationTextPayload(
             shortText = shortText,
-            shortTitle = glyph,
+            shortTitle = null,
             longText = longText,
             contentDescription = contentDescription
         )

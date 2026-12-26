@@ -202,6 +202,23 @@ class MediaServerApiTest {
         assertTrue(artUrl!!.contains("/photo/:/transcode"))
         assertTrue(artUrl.contains("width=${MediaUrlBuilder.DEFAULT_ARTWORK_SIZE_PX}"))
         assertTrue(artUrl.contains("height=${MediaUrlBuilder.DEFAULT_ARTWORK_SIZE_PX}"))
+        assertFalse(artUrl.contains("X-Plex-Token"))
+
+        val backdropUrl = MediaUrlBuilder.buildArtworkUrl(
+            baseUrl = "https://1-2-3-4.abc.plex.direct:32400/",
+            thumbPath = "  library/metadata/99/thumb/456  ",
+            sizePx = MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX
+        )
+        assertEquals(
+            "https://1-2-3-4.abc.plex.direct:32400/photo/:/transcode?width=300&height=300&minSize=1&upscale=1&url=%2Flibrary%2Fmetadata%2F99%2Fthumb%2F456",
+            backdropUrl
+        )
+        assertFalse(backdropUrl!!.contains("X-Plex-Token"))
+        assertEquals(
+            "https://cdn.example.test/cover.jpg",
+            MediaUrlBuilder.buildArtworkUrl("https://1-2-3-4.abc.plex.direct:32400", " https://cdn.example.test/cover.jpg ")
+        )
+        assertNull(MediaUrlBuilder.buildArtworkUrl("http://192.168.1.50:32400", "   "))
         assertNull(MediaUrlBuilder.buildArtworkUrl("http://192.168.1.50:32400", null))
     }
 

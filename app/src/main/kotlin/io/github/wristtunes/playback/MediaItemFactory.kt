@@ -72,7 +72,7 @@ object MediaItemFactory {
             val artworkUrl = MediaUrlBuilder.buildArtworkUrl(
                 baseUrl = baseUrl,
                 thumbPath = track.thumbPath,
-                sizePx = MediaUrlBuilder.DEFAULT_ARTWORK_SIZE_PX
+                sizePx = MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX
             )
             val artUri = artworkUrl?.toUri()
             MediaItem.Builder()

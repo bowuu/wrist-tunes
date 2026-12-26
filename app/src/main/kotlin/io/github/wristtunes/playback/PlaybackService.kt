@@ -64,6 +64,7 @@ internal object PlaybackServiceHelpers {
     const val NEAR_EOF_TOLERANCE_MS = 5_000L
     const val NEAR_EOF_RATIO = 0.96f
 
+    @OptIn(UnstableApi::class)
     fun createShuffleOrderWithFirst(
         size: Int,
         firstIndex: Int,
@@ -96,15 +97,15 @@ internal object PlaybackServiceHelpers {
 /**
  * Standalone foreground [MediaLibraryService] backed by Media3 [ExoPlayer].
  *
- * - Uses [C.WAKE_MODE_NETWORK] only for remote streams while on Wi-Fi, dropping to
- *   [C.WAKE_MODE_LOCAL] for offline `file://` tracks, cellular (LTE), and Wi-Fi → LTE transitions
- *   so the watch is never trapped holding a dying Wi-Fi lock.
- * - Monitors [ConnectivityManager] default network switches to evict stale pooled sockets and
- *   automatically recover a remote stream that errored during a Wi-Fi → LTE driveway handoff.
+ * - Uses [C.WAKE_MODE_NETWORK] for active remote HTTP(S) streams and switches dynamically to
+ *   [C.WAKE_MODE_LOCAL] for offline `file://` items inside mixed queues, dropping to
+ *   [C.WAKE_MODE_NONE] immediately when paused/idle.
+ * - Monitors [ConnectivityManager] default network switches and validated-internet recovery to
+ *   evict stale pooled sockets and recover remote streams stalled after mid-walk LTE drops.
  * - Handles audio focus and becoming-noisy pauses automatically.
- * - Uses [DefaultDataSource.Factory] wrapping [OkHttpDataSource.Factory] so local `file://` URIs
- *   read straight from watch flash with zero network usage, while remote HTTP(S) streams receive
- *   auth headers via `AuthHeaderInterceptor`.
+ * - Uses [StreamCacheManager.playbackDataSourceFactory] so local `file://` URIs read straight
+ *   from watch flash with zero network usage, while remote HTTP(S) streams flow through the
+ *   rolling 64 MB cache with auth headers injected via `AuthHeaderInterceptor`.
  */
 class PlaybackService : MediaLibraryService() {
 
@@ -112,8 +113,26 @@ class PlaybackService : MediaLibraryService() {
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var failoverJob: Job? = null
     private var failoverMediaId: String? = null
-    private var preCacheJob: Job? = null
-    private var preCacheForMediaId: String? = null
+    private val preCacheController = DebouncedHeadPreWarmController(
+        scope = serviceScope,
+        debounceMs = LookaheadPreCachePolicy.HEAD_DEBOUNCE_MS,
+        preWarmHead = { expectedMediaId ->
+            val target = resolveNextLookaheadTargetIfActive(expectedMediaId) ?: return@DebouncedHeadPreWarmController
+            streamCacheManager.preCacheTrack(
+                uri = target.first,
+                cacheKey = target.second,
+                maxBytes = LookaheadPreCachePolicy.HEAD_PRECACHE_MAX_BYTES
+            )
+        },
+        preCacheFull = { expectedMediaId ->
+            val target = resolveNextLookaheadTargetIfActive(expectedMediaId) ?: return@DebouncedHeadPreWarmController
+            streamCacheManager.preCacheTrack(
+                uri = target.first,
+                cacheKey = target.second,
+                maxBytes = StreamCacheManager.DEFAULT_PRECACHE_MAX_BYTES
+            )
+        }
+    )
     private var persistQueueJob: Job? = null
     private var timelineReportJob: Job? = null
     private var scrobbleCheckJob: Job? = null
@@ -124,6 +143,8 @@ class PlaybackService : MediaLibraryService() {
     private var activeNetwork: Network? = null
     @Volatile
     private var isOnWifi: Boolean = false
+    @Volatile
+    private var lastNetworkWasValidated: Boolean = false
     @Volatile
     private var loudnessLevelingEnabled: Boolean = true
     private var pendingNetworkRetryMediaId: String? = null
@@ -146,20 +167,23 @@ class PlaybackService : MediaLibraryService() {
             val previous = activeNetwork
             val switched = previous != null && previous != network
             activeNetwork = network
-            isOnWifi = hasWifiTransport(network)
-            if (switched) {
-                serviceScope.launch {
+            val caps = runCatching { connectivityManager.getNetworkCapabilities(network) }.getOrNull()
+            isOnWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            val isValidated = caps?.let {
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } ?: false
+            lastNetworkWasValidated = isValidated
+            serviceScope.launch {
+                if (switched) {
                     app.container.httpClient.connectionPool.evictAll()
-                    withContext(Dispatchers.Main.immediate) {
-                        if (!::player.isInitialized) return@withContext
-                        updateWakeModeFor(player.currentMediaItem)
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    if (!::player.isInitialized) return@withContext
+                    updateWakeModeFor(player.currentMediaItem)
+                    if (switched || isValidated) {
                         retryPendingStreamAfterNetworkSwitch(network)
                     }
-                }
-            } else {
-                serviceScope.launch(Dispatchers.Main.immediate) {
-                    if (!::player.isInitialized) return@launch
-                    updateWakeModeFor(player.currentMediaItem)
                 }
             }
         }
@@ -167,9 +191,24 @@ class PlaybackService : MediaLibraryService() {
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             if (network != activeNetwork) return
             isOnWifi = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-            serviceScope.launch(Dispatchers.Main.immediate) {
-                if (::player.isInitialized) {
-                    updateWakeModeFor(player.currentMediaItem)
+            val isValidated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            val regainedInternet = isValidated && !lastNetworkWasValidated
+            lastNetworkWasValidated = isValidated
+            serviceScope.launch {
+                if (regainedInternet) {
+                    app.container.httpClient.connectionPool.evictAll()
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    if (!isValidated) {
+                        retriedOnNetwork = null
+                    }
+                    if (::player.isInitialized) {
+                        updateWakeModeFor(player.currentMediaItem)
+                        if (regainedInternet) {
+                            retryPendingStreamAfterNetworkSwitch(network)
+                        }
+                    }
                 }
             }
         }
@@ -178,9 +217,10 @@ class PlaybackService : MediaLibraryService() {
             if (network != activeNetwork) return
             activeNetwork = null
             isOnWifi = false
+            lastNetworkWasValidated = false
             serviceScope.launch(Dispatchers.Main.immediate) {
+                retriedOnNetwork = null
                 if (::player.isInitialized) {
-                    // Release WifiLock immediately while LTE attaches.
                     updateWakeModeFor(player.currentMediaItem)
                 }
             }
@@ -194,6 +234,7 @@ class PlaybackService : MediaLibraryService() {
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         activeNetwork = connectivityManager.activeNetwork
         isOnWifi = activeNetwork?.let(::hasWifiTransport) ?: false
+        lastNetworkWasValidated = hasValidatedInternet()
 
         val mediaSourceFactory = DefaultMediaSourceFactory(streamCacheManager.playbackDataSourceFactory)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(MIN_LOADABLE_RETRY_COUNT))
@@ -203,8 +244,8 @@ class PlaybackService : MediaLibraryService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        // Burst-friendly LoadControl: starts playback quickly (~2s), then buffers up to
-        // 180s / 6 MB so a 128 kbps MP3 pulls in one burst and lets the LTE modem drop to idle.
+        // Fast-start, burst-friendly LoadControl: starts playback in <1s of Opus audio (750ms)
+        // while keeping a 180s / 6 MB max buffer so the LTE modem drops to idle between bursts.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 MIN_BUFFER_MS,
@@ -267,11 +308,26 @@ class PlaybackService : MediaLibraryService() {
                 if (shuffleModeEnabled && player.mediaItemCount > 1) {
                     applyFreshShuffleOrder(player)
                 }
+                scheduleLookaheadPreCacheIfReady(forceReschedule = true)
                 persistActiveQueueSnapshot(immediate = false)
             }
 
             override fun onRepeatModeChanged(repeatMode: Int) {
+                scheduleLookaheadPreCacheIfReady(forceReschedule = true)
                 persistActiveQueueSnapshot(immediate = false)
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK &&
+                    player.playbackState == Player.STATE_READY &&
+                    player.isPlaying
+                ) {
+                    scheduleLookaheadPreCacheIfReady(forceReschedule = true)
+                }
             }
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
@@ -327,14 +383,15 @@ class PlaybackService : MediaLibraryService() {
                     failoverJob = null
                     failoverMediaId = null
                 }
-                if (mediaItem?.mediaId != preCacheForMediaId) {
-                    cancelLookaheadPreCache()
-                }
+                preCacheController.cancelIfDifferent(mediaItem?.mediaId)
                 if (mediaItem?.mediaId != pendingNetworkRetryMediaId) {
                     clearPendingNetworkRetry()
                 }
                 scrobbledMediaKey = null
                 cancelScrobbleThresholdCheck()
+                if (!StreamCacheKeys.isRemoteScheme(mediaItem?.localConfiguration?.uri?.scheme)) {
+                    stopOnlineTimelineReporting()
+                }
                 updateWakeModeFor(mediaItem)
                 applyLoudnessLeveling(mediaItem)
                 if (player.playbackState == Player.STATE_READY && player.isPlaying) {
@@ -364,7 +421,7 @@ class PlaybackService : MediaLibraryService() {
                 val current = player.currentMediaItem ?: return
                 val extras = current.mediaMetadata.extras
                 val currentUri = current.localConfiguration?.uri?.toString().orEmpty()
-                val isLocal = current.localConfiguration?.uri?.scheme == "file"
+                val isLocal = StreamCacheKeys.isLocalScheme(current.localConfiguration?.uri?.scheme)
                 if (isLocal || currentUri.isBlank()) return
 
                 // If a Plex live-transcode stream errors near EOF, advance cleanly instead of
@@ -437,7 +494,7 @@ class PlaybackService : MediaLibraryService() {
 
         val openPlayerIntent = Intent(this, MainActivity::class.java).apply {
             action = ACTION_OPEN_PLAYER
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_PLAYER, true)
         }
         val sessionActivity = PendingIntent.getActivity(
@@ -608,7 +665,7 @@ class PlaybackService : MediaLibraryService() {
         val current = player.currentMediaItem ?: return
         val currentError = player.playerError ?: return
         if (current.mediaId != targetMediaId ||
-            current.localConfiguration?.uri?.scheme == "file" ||
+            StreamCacheKeys.isLocalScheme(current.localConfiguration?.uri?.scheme) ||
             !isPlaybackFailoverEligible(currentError) ||
             retriedOnNetwork == newNetwork
         ) {
@@ -687,68 +744,69 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun cancelLookaheadPreCache() {
-        preCacheJob?.cancel()
-        preCacheJob = null
-        preCacheForMediaId = null
+        preCacheController.cancel()
     }
 
-    private fun scheduleLookaheadPreCacheIfReady() {
+    private fun scheduleLookaheadPreCacheIfReady(forceReschedule: Boolean = false) {
         if (!::player.isInitialized || player.playbackState != Player.STATE_READY || !player.isPlaying) {
             return
         }
         val current = player.currentMediaItem ?: return
-        val currentScheme = current.localConfiguration?.uri?.scheme
-        if (!StreamCacheKeys.isRemoteScheme(currentScheme)) return
-        if (preCacheJob?.isActive == true && preCacheForMediaId == current.mediaId) return
-
-        val targets = collectLookaheadTargets()
-        if (targets.isEmpty()) return
-
-        cancelLookaheadPreCache()
-        preCacheForMediaId = current.mediaId
-        preCacheJob = serviceScope.launch {
-            for ((uri, cacheKey) in targets) {
-                streamCacheManager.preCacheTrack(
-                    uri = uri,
-                    cacheKey = cacheKey,
-                    maxBytes = StreamCacheManager.DEFAULT_PRECACHE_MAX_BYTES
-                )
-            }
+        if (!StreamCacheKeys.isRemoteScheme(current.localConfiguration?.uri?.scheme)) {
+            cancelLookaheadPreCache()
+            return
         }
+        if (resolveNextLookaheadTarget() == null) {
+            cancelLookaheadPreCache()
+            return
+        }
+        val metaDurationMs = current.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
+        val delayToFullMs = LookaheadPreCachePolicy.delayBeforeFullLookaheadMs(
+            positionMs = player.currentPosition,
+            playerDurationMs = player.duration,
+            metadataDurationMs = metaDurationMs
+        )
+        preCacheController.schedule(
+            mediaId = current.mediaId,
+            delayToFullLookaheadMs = delayToFullMs,
+            forceReschedule = forceReschedule
+        )
+    }
+
+    private suspend fun resolveNextLookaheadTargetIfActive(
+        expectedMediaId: String
+    ): Pair<android.net.Uri, String>? = withContext(Dispatchers.Main.immediate) {
+        if (!::player.isInitialized ||
+            !player.isPlaying ||
+            player.playbackState != Player.STATE_READY ||
+            player.currentMediaItem?.mediaId != expectedMediaId
+        ) {
+            return@withContext null
+        }
+        val currentScheme = player.currentMediaItem?.localConfiguration?.uri?.scheme
+        if (!StreamCacheKeys.isRemoteScheme(currentScheme)) return@withContext null
+        resolveNextLookaheadTarget()
     }
 
     @OptIn(UnstableApi::class)
-    private fun collectLookaheadTargets(): List<Pair<android.net.Uri, String>> {
+    private fun resolveNextLookaheadTarget(): Pair<android.net.Uri, String>? {
         val count = player.mediaItemCount
-        if (count <= 1) return emptyList()
-        val result = ArrayList<Pair<android.net.Uri, String>>(PRECACHE_LOOKAHEAD_COUNT)
-        val candidateIndices = LinkedHashSet<Int>()
+        if (count <= 1) return null
         val nextIdx = player.nextMediaItemIndex
-        if (nextIdx != C.INDEX_UNSET && nextIdx in 0 until count) {
-            candidateIndices.add(nextIdx)
+        if (nextIdx == C.INDEX_UNSET || nextIdx !in 0 until count || nextIdx == player.currentMediaItemIndex) {
+            return null
         }
-        val seqNext = player.currentMediaItemIndex + 1
-        if (seqNext in 0 until count && candidateIndices.size < PRECACHE_LOOKAHEAD_COUNT) {
-            candidateIndices.add(seqNext)
-        }
-        val seqNext2 = player.currentMediaItemIndex + 2
-        if (!player.shuffleModeEnabled && seqNext2 in 0 until count && candidateIndices.size < PRECACHE_LOOKAHEAD_COUNT) {
-            candidateIndices.add(seqNext2)
-        }
-        for (idx in candidateIndices) {
-            val item = player.getMediaItemAt(idx)
-            val uri = item.localConfiguration?.uri ?: continue
-            if (!StreamCacheKeys.isRemoteScheme(uri.scheme)) continue
-            val isOffline = item.mediaMetadata.extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false
-            if (isOffline) continue
-            val cacheKey = item.mediaMetadata.extras?.getString(EXTRA_CACHE_KEY)
-                ?.takeIf { it.isNotBlank() }
-                ?: item.localConfiguration?.customCacheKey
-                ?.takeIf { it.isNotBlank() }
-                ?: continue
-            result.add(uri to cacheKey)
-        }
-        return result
+        val item = player.getMediaItemAt(nextIdx)
+        val uri = item.localConfiguration?.uri ?: return null
+        if (!StreamCacheKeys.isRemoteScheme(uri.scheme)) return null
+        val isOffline = item.mediaMetadata.extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false
+        if (isOffline) return null
+        val cacheKey = item.mediaMetadata.extras?.getString(EXTRA_CACHE_KEY)
+            ?.takeIf { it.isNotBlank() }
+            ?: item.localConfiguration?.customCacheKey
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+        return uri to cacheKey
     }
 
     private fun capturePlaybackSnapshot(): SavedPlaybackSnapshot? {
@@ -1186,13 +1244,12 @@ class PlaybackService : MediaLibraryService() {
         private const val MIN_LOADABLE_RETRY_COUNT = 4
         private const val MIN_BUFFER_MS = 30_000
         private const val MAX_BUFFER_MS = 180_000
-        private const val BUFFER_FOR_PLAYBACK_MS = 2_000
-        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 4_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 750
+        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_500
         private const val TARGET_BUFFER_BYTES = 6 * 1024 * 1024
         private const val IDLE_STOP_DELAY_MS = 5 * 60 * 1_000L
         private const val PERSIST_DEBOUNCE_MS = 750L
         private const val TIMELINE_REPORT_INTERVAL_MS = 30_000L
-        private const val PRECACHE_LOOKAHEAD_COUNT = 2
         private val FAILOVER_HTTP_STATUS_CODES = setOf(502, 503, 504)
     }
 }
