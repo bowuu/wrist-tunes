@@ -51,17 +51,10 @@ class AppSelfUpdater(
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
     fun checkForUpdates(installedVersion: String = BuildConfig.VERSION_NAME) {
-        val current = _state.value
-        if (current is UpdateState.Checking ||
-            current is UpdateState.Downloading ||
-            current is UpdateState.Committing
-        ) {
-            return
-        }
+        if (!tryBeginCheck()) return
         autoCheckJob?.cancel()
         autoCheckJob = null
         scope.launch {
-            _state.value = UpdateState.Checking
             when (val result = releaseChecker.checkForUpdate(installedVersion)) {
                 is ReleaseCheckResult.UpdateAvailable -> {
                     settingsRepository.setCachedAvailableUpdate(result.update)
@@ -78,6 +71,21 @@ class AppSelfUpdater(
                 is ReleaseCheckResult.Failed -> {
                     _state.value = UpdateState.Error(result.message)
                 }
+            }
+        }
+    }
+
+    private fun tryBeginCheck(): Boolean {
+        while (true) {
+            val current = _state.value
+            if (current is UpdateState.Checking ||
+                current is UpdateState.Downloading ||
+                current is UpdateState.Committing
+            ) {
+                return false
+            }
+            if (_state.compareAndSet(current, UpdateState.Checking)) {
+                return true
             }
         }
     }

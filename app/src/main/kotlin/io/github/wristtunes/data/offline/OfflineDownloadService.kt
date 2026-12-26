@@ -265,7 +265,16 @@ class OfflineDownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
-        startForegroundSafe(buildNotification("Preparing downloads...", 0, 100, indeterminate = true))
+        val activeState = controller.state.value
+        val notification = if (workerJob?.isActive == true && activeState.activeTrackTitle.isNotBlank()) {
+            val total = activeState.totalCount.coerceAtLeast(1)
+            val index = (activeState.completedCount + 1).coerceAtMost(total)
+            val pct = (activeState.activeProgress * 100f).toInt().coerceIn(0, 100)
+            buildNotification("$index/$total: ${activeState.activeTrackTitle}", pct, 100, indeterminate = false)
+        } else {
+            buildNotification("Preparing downloads...", 0, 100, indeterminate = true)
+        }
+        startForegroundSafe(notification)
         val runGeneration = controller.acquireWorkerGeneration()
         if (runGeneration != null) {
             workerJob = scope.launch { processQueue(runGeneration) }
@@ -562,7 +571,11 @@ class OfflineDownloadService : Service() {
         token: String,
         track: MediaTrack
     ): String? {
-        val artUrl = MediaUrlBuilder.buildArtworkUrl(baseUrl, track.thumbPath, sizePx = 280)
+        val artUrl = MediaUrlBuilder.buildArtworkUrl(
+            baseUrl = baseUrl,
+            thumbPath = track.thumbPath,
+            sizePx = MediaUrlBuilder.DEFAULT_ARTWORK_SIZE_PX
+        )
             ?: return null
         val key = track.albumRatingKey?.takeIf { it.isNotBlank() } ?: track.ratingKey
         val dest = OfflineFilePaths.resolveContainedFile(offlineRepository.artDir, key, "jpg")

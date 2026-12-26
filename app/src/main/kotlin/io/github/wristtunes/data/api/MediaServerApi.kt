@@ -128,7 +128,9 @@ class MediaServerApi(
             resources.map { resource ->
                 async(Dispatchers.IO) {
                     val token = resource.accessToken?.takeIf { it.isNotBlank() } ?: accountToken
-                    val probedConnections = resource.connections.map { connection ->
+                    val probedConnections = resource.connections
+                        .distinctBy { MediaUrlBuilder.normalizeBaseUrl(it.uri) }
+                        .map { connection ->
                         async(Dispatchers.IO) {
                             val isRemote = !connection.local || connection.relay
                             val startNanos = System.nanoTime()
@@ -211,18 +213,6 @@ class MediaServerApi(
         return envelope.mediaContainer.metadata
             .filter { it.playlistType == null || it.playlistType == "audio" }
             .map { it.toMediaPlaylist() }
-    }
-
-    suspend fun getPlaylistTracks(
-        baseUrl: String,
-        token: String,
-        playlistRatingKey: String
-    ): List<MediaTrack> {
-        val envelope = getContainer(
-            url = buildEndpointUrl(baseUrl, listOf("playlists", playlistRatingKey, "items")),
-            token = token
-        )
-        return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
     }
 
     suspend fun getPlaylistTracksPage(

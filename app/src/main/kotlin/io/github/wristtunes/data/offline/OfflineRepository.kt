@@ -89,6 +89,21 @@ class OfflineRepository(
     suspend fun getTrack(ratingKey: String): OfflineTrackEntity? =
         dao.getTrack(ratingKey)
 
+    suspend fun getLocalTrackRecords(ratingKeys: Collection<String>): Map<String, LocalTrackRecord> {
+        if (ratingKeys.isEmpty()) return emptyMap()
+        val unique = ratingKeys.distinct()
+        val result = HashMap<String, LocalTrackRecord>(unique.size)
+        unique.chunked(SQL_IN_CLAUSE_CHUNK_SIZE).forEach { chunk ->
+            dao.getTracksByKeys(chunk).forEach { entity ->
+                result[entity.ratingKey] = LocalTrackRecord(
+                    localFilePath = entity.localFilePath,
+                    localThumbPath = entity.localThumbPath
+                )
+            }
+        }
+        return result
+    }
+
     suspend fun readAvailableBytes(): Long = withContext(Dispatchers.IO) {
         runCatching {
             StatFs(context.filesDir.absolutePath).availableBytes
@@ -170,5 +185,9 @@ class OfflineRepository(
 
     private fun deleteQuietly(path: String) {
         runCatching { File(path).delete() }
+    }
+
+    companion object {
+        private const val SQL_IN_CLAUSE_CHUNK_SIZE = 500
     }
 }

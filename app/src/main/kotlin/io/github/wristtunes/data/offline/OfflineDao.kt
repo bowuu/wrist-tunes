@@ -22,6 +22,9 @@ interface OfflineDao {
     @Query("SELECT * FROM offline_tracks WHERE rating_key = :ratingKey LIMIT 1")
     suspend fun getTrack(ratingKey: String): OfflineTrackEntity?
 
+    @Query("SELECT * FROM offline_tracks WHERE rating_key IN (:ratingKeys)")
+    suspend fun getTracksByKeys(ratingKeys: List<String>): List<OfflineTrackEntity>
+
     @Query("SELECT * FROM offline_collections ORDER BY created_at_epoch_ms DESC")
     fun observeAllCollections(): Flow<List<OfflineCollectionEntity>>
 

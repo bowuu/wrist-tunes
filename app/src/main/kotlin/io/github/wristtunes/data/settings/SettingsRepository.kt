@@ -32,20 +32,45 @@ class SettingsRepository(
 ) {
 
     private val json = MediaServerApi.DefaultJson
+    private val cacheLock = Any()
+    private var cachedServersRaw: String? = null
+    private var cachedServersParsed: List<SavedServer> = emptyList()
+    private var cachedUpdateRaw: String? = null
+    private var cachedUpdateParsed: AvailableUpdate? = null
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val serversJson = prefs[KEY_SAVED_SERVERS]
         val savedServers = if (!serversJson.isNullOrBlank()) {
-            runCatching { json.decodeFromString<List<SavedServer>>(serversJson) }
-                .getOrDefault(emptyList())
+            synchronized(cacheLock) {
+                if (serversJson == cachedServersRaw) {
+                    cachedServersParsed
+                } else {
+                    runCatching { json.decodeFromString<List<SavedServer>>(serversJson) }
+                        .getOrDefault(emptyList())
+                        .also {
+                            cachedServersRaw = serversJson
+                            cachedServersParsed = it
+                        }
+                }
+            }
         } else {
             emptyList()
         }
 
         val cachedUpdateJson = prefs[KEY_CACHED_UPDATE_JSON]
         val cachedUpdate = if (!cachedUpdateJson.isNullOrBlank()) {
-            runCatching { json.decodeFromString<AvailableUpdate>(cachedUpdateJson) }
-                .getOrNull()
+            synchronized(cacheLock) {
+                if (cachedUpdateJson == cachedUpdateRaw) {
+                    cachedUpdateParsed
+                } else {
+                    runCatching { json.decodeFromString<AvailableUpdate>(cachedUpdateJson) }
+                        .getOrNull()
+                        .also {
+                            cachedUpdateRaw = cachedUpdateJson
+                            cachedUpdateParsed = it
+                        }
+                }
+            }
         } else {
             null
         }
@@ -79,22 +104,37 @@ class SettingsRepository(
      * `BuildConfig.MEDIA_SERVER_URL` / `MEDIA_SERVER_TOKEN` for the dev fast path.
      */
     suspend fun ensureInitialized(): AppSettings {
-        val prefs = context.settingsDataStore.edit { prefs ->
-            if (prefs[KEY_CLIENT_ID].isNullOrBlank()) {
-                prefs[KEY_CLIENT_ID] = UUID.randomUUID().toString()
-            }
+        val current = context.settingsDataStore.data.first()
+        val needsClientId = current[KEY_CLIENT_ID].isNullOrBlank()
+        val signedOut = current[KEY_MANUAL_SIGN_OUT] ?: false
+        val hasCreds = !current[KEY_ACTIVE_BASE_URL].isNullOrBlank() &&
+            !current[KEY_ACTIVE_TOKEN].isNullOrBlank()
+        val devUrl = BuildConfig.MEDIA_SERVER_URL
+        val devToken = BuildConfig.MEDIA_SERVER_TOKEN
+        val needsDevSeed = BuildConfig.DEBUG &&
+            !signedOut &&
+            !hasCreds &&
+            devUrl.isNotBlank() &&
+            devToken.isNotBlank()
 
-            val signedOut = prefs[KEY_MANUAL_SIGN_OUT] ?: false
-            val hasCreds = !prefs[KEY_ACTIVE_BASE_URL].isNullOrBlank() &&
-                !prefs[KEY_ACTIVE_TOKEN].isNullOrBlank()
-            val devUrl = BuildConfig.MEDIA_SERVER_URL
-            val devToken = BuildConfig.MEDIA_SERVER_TOKEN
-
-            if (BuildConfig.DEBUG && !signedOut && !hasCreds && devUrl.isNotBlank() && devToken.isNotBlank()) {
-                prefs[KEY_ACTIVE_BASE_URL] = MediaUrlBuilder.normalizeBaseUrl(devUrl)
-                prefs[KEY_ACTIVE_TOKEN] = devToken.trim()
-                prefs[KEY_ACTIVE_SERVER_NAME] = "Dev Server"
+        val prefs = if (needsClientId || needsDevSeed) {
+            context.settingsDataStore.edit { mutablePrefs ->
+                if (mutablePrefs[KEY_CLIENT_ID].isNullOrBlank()) {
+                    mutablePrefs[KEY_CLIENT_ID] = UUID.randomUUID().toString()
+                }
+                val stillSignedOut = mutablePrefs[KEY_MANUAL_SIGN_OUT] ?: false
+                val stillHasCreds = !mutablePrefs[KEY_ACTIVE_BASE_URL].isNullOrBlank() &&
+                    !mutablePrefs[KEY_ACTIVE_TOKEN].isNullOrBlank()
+                if (BuildConfig.DEBUG && !stillSignedOut && !stillHasCreds &&
+                    devUrl.isNotBlank() && devToken.isNotBlank()
+                ) {
+                    mutablePrefs[KEY_ACTIVE_BASE_URL] = MediaUrlBuilder.normalizeBaseUrl(devUrl)
+                    mutablePrefs[KEY_ACTIVE_TOKEN] = devToken.trim()
+                    mutablePrefs[KEY_ACTIVE_SERVER_NAME] = "Dev Server"
+                }
             }
+        } else {
+            current
         }
         onAuthChanged(
             prefs[KEY_CLIENT_ID].orEmpty(),
