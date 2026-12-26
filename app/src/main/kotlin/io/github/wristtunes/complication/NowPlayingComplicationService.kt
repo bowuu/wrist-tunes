@@ -2,15 +2,8 @@ package io.github.wristtunes.complication
 
 import android.app.PendingIntent
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.drawable.Icon
 import android.util.Log
-import androidx.core.graphics.createBitmap
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.LongTextComplicationData
@@ -89,7 +82,8 @@ class ComplicationUpdateDeduplicator {
 
 /**
  * Lightweight push-updated Watchface Complication showing the active or last-played track
- * (`Track | Artist`) + full-color state icon, deep-linking straight into the watch Player screen.
+ * (`Track • Artist`) + packaged green Play / coral-red Pause state icons, deep-linking straight
+ * into the watch Player screen.
  */
 class NowPlayingComplicationService : SuspendingComplicationDataSourceService() {
 
@@ -175,10 +169,12 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
             artist = artist,
             isPlaying = isPlaying
         ) ?: return null
-        val colorBitmap = if (isPlaying) playColorBitmap else pauseColorBitmap
-        val colorIcon = Icon.createWithBitmap(colorBitmap)
+        val colorIcon = Icon.createWithResource(this, spec.colorIconRes)
         val monoIcon = Icon.createWithResource(this, spec.monoIconRes)
-        val monoImage = MonochromaticImage.Builder(monoIcon).build()
+        val monoSlotIcon = Icon.createWithResource(this, spec.monochromaticIconRes)
+        val monoImage = MonochromaticImage.Builder(monoSlotIcon)
+            .setAmbientImage(monoIcon)
+            .build()
         val smallImage = SmallImage.Builder(colorIcon, SmallImageType.ICON)
             .setAmbientImage(monoIcon)
             .build()
@@ -190,7 +186,6 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
                 contentDescription = contentDesc
             )
                 .apply {
-                    // Omit monochromaticImage so Samsung One UI Watch renders full-color SmallImage.
                     if (spec.includeMonochromaticImage) setMonochromaticImage(monoImage)
                     if (spec.includeSmallImage) setSmallImage(smallImage)
                 }
@@ -202,7 +197,6 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
                 contentDescription = contentDesc
             )
                 .apply {
-                    // Omit monochromaticImage on LONG_TEXT so Samsung One UI Watch renders full-color SmallImage.
                     if (spec.includeMonochromaticImage) setMonochromaticImage(monoImage)
                     if (spec.includeSmallImage) setSmallImage(smallImage)
                 }
@@ -230,51 +224,8 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
     companion object {
         private const val TAG = "WristTunesComplication"
         private const val REQUEST_CODE_OPEN_PLAYER = 3001
-        private const val ICON_BITMAP_SIZE_PX = 64
         const val PLAY_ICON_COLOR_HEX = 0xFF4ADE80.toInt()
         const val PAUSE_ICON_COLOR_HEX = 0xFFFF6B57.toInt()
-
-        // Cache explicit ARGB_8888 Bitmaps in memory so Watch Face Format cannot treat a
-        // single-path vector drawable as a monochrome tint mask.
-        private val playColorBitmap: Bitmap by lazy {
-            renderPlayBitmap(ICON_BITMAP_SIZE_PX, PLAY_ICON_COLOR_HEX)
-        }
-        private val pauseColorBitmap: Bitmap by lazy {
-            renderPauseBitmap(ICON_BITMAP_SIZE_PX, PAUSE_ICON_COLOR_HEX)
-        }
-
-        private fun renderPlayBitmap(sizePx: Int, color: Int): Bitmap {
-            val bitmap = createBitmap(sizePx, sizePx)
-            val canvas = Canvas(bitmap)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color
-                style = Paint.Style.FILL
-            }
-            val s = sizePx / 24f
-            val path = Path().apply {
-                moveTo(7.5f * s, 5.2f * s)
-                lineTo(19.0f * s, 12.0f * s)
-                lineTo(7.5f * s, 18.8f * s)
-                close()
-            }
-            canvas.drawPath(path, paint)
-            return bitmap
-        }
-
-        private fun renderPauseBitmap(sizePx: Int, color: Int): Bitmap {
-            val bitmap = createBitmap(sizePx, sizePx)
-            val canvas = Canvas(bitmap)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color
-                style = Paint.Style.FILL
-            }
-            val s = sizePx / 24f
-            // Slim 3.5dp bars with a 6dp gap matching ic_complication_pause_color.xml (viewport 24x24).
-            val radius = 1.5f * s
-            canvas.drawRoundRect(RectF(5.5f * s, 5f * s, 9.0f * s, 19f * s), radius, radius, paint)
-            canvas.drawRoundRect(RectF(15.0f * s, 5f * s, 18.5f * s, 19f * s), radius, radius, paint)
-            return bitmap
-        }
     }
 }
 
@@ -292,6 +243,7 @@ internal data class ComplicationVisualSpec(
     val contentDescription: String,
     val colorIconRes: Int,
     val monoIconRes: Int,
+    val monochromaticIconRes: Int,
     val includeSmallImage: Boolean,
     val includeMonochromaticImage: Boolean
 )
@@ -300,6 +252,8 @@ internal data class ComplicationVisualSpec(
  * Pure mapper used by [NowPlayingComplicationService].
  * Tap action opens the Player screen (status display, not a play/pause toggle), so icons
  * reflect current playback state: vibrant green Play when playing, coral-red Pause when paused.
+ * Both `SmallImage` and `MonochromaticImage` are always populated on text slots using packaged
+ * drawable resources so watchfaces that bind either slot never drop the icon.
  */
 internal object ComplicationMapper {
     fun map(
@@ -309,8 +263,8 @@ internal object ComplicationMapper {
         isPlaying: Boolean
     ): ComplicationVisualSpec? {
         val (includeSmallImage, includeMonochromaticImage) = when (type) {
-            ComplicationType.LONG_TEXT -> true to false
-            ComplicationType.SHORT_TEXT -> true to false
+            ComplicationType.LONG_TEXT -> true to true
+            ComplicationType.SHORT_TEXT -> true to true
             ComplicationType.SMALL_IMAGE -> true to false
             ComplicationType.MONOCHROMATIC_IMAGE -> false to true
             else -> return null
@@ -330,6 +284,14 @@ internal object ComplicationMapper {
         } else {
             R.drawable.ic_complication_pause_mono
         }
+        // Supply the colored vector resource in MonochromaticImage on text slots so untinted
+        // One UI Watch curved slots render color directly, while tinted slots fall back cleanly
+        // to the same crisp silhouette (and ambient mode always uses monoIconRes).
+        val monochromaticIconRes = if (type == ComplicationType.MONOCHROMATIC_IMAGE) {
+            monoIconRes
+        } else {
+            colorIconRes
+        }
         return ComplicationVisualSpec(
             type = type,
             shortText = payload.shortText,
@@ -337,6 +299,7 @@ internal object ComplicationMapper {
             contentDescription = payload.contentDescription,
             colorIconRes = colorIconRes,
             monoIconRes = monoIconRes,
+            monochromaticIconRes = monochromaticIconRes,
             includeSmallImage = includeSmallImage,
             includeMonochromaticImage = includeMonochromaticImage
         )
@@ -344,6 +307,8 @@ internal object ComplicationMapper {
 }
 
 internal object ComplicationTextFormatter {
+    const val SEPARATOR = " • "
+
     fun format(
         title: String,
         artist: String,
@@ -351,10 +316,11 @@ internal object ComplicationTextFormatter {
     ): ComplicationTextPayload {
         val cleanTitle = title.trim().ifBlank { "WristTunes" }
         val cleanArtist = artist.trim()
-        // Pass the full "Track | Artist" string with no early truncation so the watchface fills
-        // the entire curved slot and ellipsizes cleanly at its physical boundary.
+        // Pass the full "Track • Artist" string with no early truncation so the watchface fills
+        // the entire curved slot and ellipsizes cleanly at its physical boundary. The bullet
+        // separator avoids blending into 'I'/'l' on curved watchface fonts.
         val combined = if (cleanArtist.isNotEmpty()) {
-            "$cleanTitle | $cleanArtist"
+            "$cleanTitle$SEPARATOR$cleanArtist"
         } else {
             cleanTitle
         }

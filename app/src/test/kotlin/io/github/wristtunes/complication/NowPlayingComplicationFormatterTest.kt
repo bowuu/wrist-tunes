@@ -12,19 +12,21 @@ import org.junit.Test
 class NowPlayingComplicationFormatterTest {
 
     @Test
-    fun `paused complication uses pipe format coral pause color and omits mono on text slots`() {
+    fun `paused complication uses bullet format coral pause icon and populates both image slots`() {
         val payload = ComplicationTextFormatter.format(
             title = "Latin Track",
             artist = "Keina Suda",
             isPlaying = false
         )
 
-        assertEquals("Latin Track | Keina Suda", payload.shortText)
+        assertEquals("Latin Track • Keina Suda", payload.shortText)
         assertNull(payload.shortTitle)
-        assertEquals("Latin Track | Keina Suda", payload.longText)
+        assertEquals("Latin Track • Keina Suda", payload.longText)
+        assertFalse(payload.shortText.contains('|'))
         assertFalse(payload.shortText.contains('▶'))
         assertFalse(payload.shortText.contains('❚'))
         assertFalse(payload.shortText.contains('\u23F8'))
+        assertFalse(payload.longText.contains('|'))
         assertFalse(payload.longText.contains('▶'))
         assertFalse(payload.longText.contains('❚'))
         assertFalse(payload.longText.contains('\u23F8'))
@@ -40,8 +42,9 @@ class NowPlayingComplicationFormatterTest {
         )
         assertNotNull(longSpec)
         assertTrue(longSpec!!.includeSmallImage)
-        assertFalse(longSpec.includeMonochromaticImage)
+        assertTrue(longSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_pause_color, longSpec.colorIconRes)
+        assertEquals(R.drawable.ic_complication_pause_color, longSpec.monochromaticIconRes)
         assertEquals(R.drawable.ic_complication_pause_mono, longSpec.monoIconRes)
 
         val shortSpec = ComplicationMapper.map(
@@ -52,15 +55,17 @@ class NowPlayingComplicationFormatterTest {
         )
         assertNotNull(shortSpec)
         assertTrue(shortSpec!!.includeSmallImage)
-        assertFalse(shortSpec.includeMonochromaticImage)
-        assertEquals("Latin Track | Keina Suda", shortSpec.shortText)
+        assertTrue(shortSpec.includeMonochromaticImage)
+        assertEquals(R.drawable.ic_complication_pause_color, shortSpec.colorIconRes)
+        assertEquals(R.drawable.ic_complication_pause_color, shortSpec.monochromaticIconRes)
+        assertEquals("Latin Track • Keina Suda", shortSpec.shortText)
     }
 
     @Test
     fun `playing complication preserves full long title and artist without early truncation`() {
         val longTitle = "A Very Long Track Title That Must Not Be Truncated Early In Kotlin"
         val longArtist = "The Extremely Elaborate Orchestra & Ensemble"
-        val expected = "$longTitle | $longArtist"
+        val expected = "$longTitle • $longArtist"
 
         val payload = ComplicationTextFormatter.format(
             title = longTitle,
@@ -81,8 +86,9 @@ class NowPlayingComplicationFormatterTest {
         )
         assertNotNull(longSpec)
         assertTrue(longSpec!!.includeSmallImage)
-        assertFalse(longSpec.includeMonochromaticImage)
+        assertTrue(longSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_play_color, longSpec.colorIconRes)
+        assertEquals(R.drawable.ic_complication_play_color, longSpec.monochromaticIconRes)
         assertEquals(R.drawable.ic_complication_play_mono, longSpec.monoIconRes)
 
         val shortSpec = ComplicationMapper.map(
@@ -93,8 +99,9 @@ class NowPlayingComplicationFormatterTest {
         )
         assertNotNull(shortSpec)
         assertTrue(shortSpec!!.includeSmallImage)
-        assertFalse(shortSpec.includeMonochromaticImage)
+        assertTrue(shortSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_play_color, shortSpec.colorIconRes)
+        assertEquals(R.drawable.ic_complication_play_color, shortSpec.monochromaticIconRes)
 
         val smallImageSpec = ComplicationMapper.map(
             type = ComplicationType.SMALL_IMAGE,
@@ -116,10 +123,11 @@ class NowPlayingComplicationFormatterTest {
         assertFalse(monoSpec!!.includeSmallImage)
         assertTrue(monoSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_pause_mono, monoSpec.monoIconRes)
+        assertEquals(R.drawable.ic_complication_pause_mono, monoSpec.monochromaticIconRes)
     }
 
     @Test
-    fun `blank title and artist fall back cleanly to WristTunes without pipe`() {
+    fun `blank title and artist fall back cleanly to WristTunes without bullet`() {
         val payload = ComplicationTextFormatter.format(
             title = "   ",
             artist = "",
@@ -129,6 +137,7 @@ class NowPlayingComplicationFormatterTest {
         assertEquals("WristTunes", payload.shortText)
         assertNull(payload.shortTitle)
         assertEquals("WristTunes", payload.longText)
+        assertFalse(payload.longText.contains("•"))
         assertFalse(payload.longText.contains("|"))
         assertEquals("Paused WristTunes", payload.contentDescription)
     }
