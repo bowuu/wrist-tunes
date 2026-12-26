@@ -270,7 +270,12 @@ class PlaybackController(
                 streamQuality = streamQuality,
                 clientIdentifier = clientIdentifier
             )
-            val item = buildMediaItem(track, resolved, baseUrl)
+            val item = MediaItemFactory.buildMediaItem(
+                track = track,
+                resolved = resolved,
+                baseUrl = baseUrl,
+                offlineOnlyQueue = offlineOnly
+            )
             if (item != null) {
                 if (resolvedStart == null && idx >= targetIdx) {
                     resolvedStart = items.size
@@ -279,90 +284,6 @@ class PlaybackController(
             }
         }
         items to (resolvedStart ?: 0)
-    }
-
-    private fun buildMediaItem(
-        track: MediaTrack,
-        resolved: ResolvedPlaybackSource,
-        baseUrl: String
-    ): MediaItem? {
-        return when (resolved) {
-            is ResolvedPlaybackSource.LocalFile -> {
-                val file = File(resolved.path)
-                val artUri = resolved.localThumbPath?.let { Uri.fromFile(File(it)) }
-                MediaItem.Builder()
-                    .setMediaId(track.ratingKey)
-                    .setUri(Uri.fromFile(file))
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(track.title)
-                            .setArtist(track.artist)
-                            .setAlbumTitle(track.album)
-                            .setTrackNumber(track.trackNumber)
-                            .setArtworkUri(artUri)
-                            .setIsPlayable(true)
-                            .setIsBrowsable(false)
-                            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                            .setExtras(
-                                bundleOf(
-                                    PlaybackService.EXTRA_IS_OFFLINE to true,
-                                    PlaybackService.EXTRA_LOCAL_THUMB_PATH to resolved.localThumbPath,
-                                    PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL to resolved.formatBadge,
-                                    PlaybackService.EXTRA_DURATION_MS to track.durationMs
-                                ).apply {
-                                    resolved.gainDb?.let { putFloat(PlaybackService.EXTRA_GAIN_DB, it) }
-                                }
-                            )
-                            .build()
-                    )
-                    .build()
-            }
-
-            is ResolvedPlaybackSource.RemoteStream -> {
-                val artworkUrl = MediaUrlBuilder.buildArtworkUrl(
-                    baseUrl = baseUrl,
-                    thumbPath = track.thumbPath,
-                    sizePx = MediaUrlBuilder.DEFAULT_ARTWORK_SIZE_PX
-                )
-                val artUri = artworkUrl?.toUri()
-                MediaItem.Builder()
-                    .setMediaId(track.ratingKey)
-                    .setUri(resolved.url.toUri())
-                    .setCustomCacheKey(resolved.cacheKey)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(track.title)
-                            .setArtist(track.artist)
-                            .setAlbumTitle(track.album)
-                            .setTrackNumber(track.trackNumber)
-                            .setArtworkUri(artUri)
-                            .setIsPlayable(true)
-                            .setIsBrowsable(false)
-                            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                            .setExtras(
-                                bundleOf(
-                                    PlaybackService.EXTRA_IS_OFFLINE to false,
-                                    PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL to resolved.formatBadge,
-                                    PlaybackService.EXTRA_CACHE_KEY to resolved.cacheKey,
-                                    PlaybackService.EXTRA_TRANSCODE_FALLBACK_URL to resolved.transcodeFallbackUrl,
-                                    PlaybackService.EXTRA_TRANSCODE_FALLBACK_BADGE to resolved.transcodeFallbackBadge,
-                                    PlaybackService.EXTRA_TRANSCODE_FALLBACK_CACHE_KEY to resolved.transcodeFallbackCacheKey,
-                                    PlaybackService.EXTRA_DIRECT_FALLBACK_URL to resolved.directFallbackUrl,
-                                    PlaybackService.EXTRA_DIRECT_FALLBACK_BADGE to resolved.directFallbackBadge,
-                                    PlaybackService.EXTRA_DIRECT_FALLBACK_CACHE_KEY to resolved.directFallbackCacheKey,
-                                    PlaybackService.EXTRA_ARTWORK_URL to artworkUrl,
-                                    PlaybackService.EXTRA_DURATION_MS to track.durationMs
-                                ).apply {
-                                    resolved.gainDb?.let { putFloat(PlaybackService.EXTRA_GAIN_DB, it) }
-                                }
-                            )
-                            .build()
-                    )
-                    .build()
-            }
-
-            is ResolvedPlaybackSource.UnavailableOffline -> null
-        }
     }
 
     fun togglePlayPause() {

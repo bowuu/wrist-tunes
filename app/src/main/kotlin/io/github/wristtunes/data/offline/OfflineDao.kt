@@ -110,6 +110,76 @@ interface OfflineDao {
     @Query("DELETE FROM offline_tracks")
     suspend fun deleteAllTracks()
 
+    @Query("UPDATE offline_tracks SET user_rating = :rating WHERE rating_key = :ratingKey")
+    suspend fun updateTrackUserRating(ratingKey: String, rating: Float?)
+
+    // --- Saved Queue & Playback Resumption ---
+
+    @Query("SELECT * FROM saved_queue_items ORDER BY position ASC")
+    suspend fun getSavedQueueItems(): List<SavedQueueItemEntity>
+
+    @Query("DELETE FROM saved_queue_items")
+    suspend fun clearSavedQueueItems()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSavedQueueItems(items: List<SavedQueueItemEntity>)
+
+    @Query("SELECT * FROM saved_playback_state WHERE id = 1 LIMIT 1")
+    suspend fun getSavedPlaybackState(): SavedPlaybackStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSavedPlaybackState(state: SavedPlaybackStateEntity)
+
+    @Transaction
+    suspend fun savePlaybackSnapshot(
+        items: List<SavedQueueItemEntity>,
+        state: SavedPlaybackStateEntity
+    ) {
+        clearSavedQueueItems()
+        if (items.isNotEmpty()) {
+            insertSavedQueueItems(items)
+        }
+        upsertSavedPlaybackState(state)
+    }
+
+    // --- Offline Scrobble & Rating Mutation Queue ---
+
+    @Query("SELECT * FROM pending_scrobbles ORDER BY played_at_epoch_ms ASC")
+    suspend fun getPendingScrobbles(): List<PendingScrobbleEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_scrobbles")
+    fun observePendingScrobbleCount(): Flow<Int>
+
+    @Query("SELECT * FROM pending_scrobbles WHERE rating_key = :ratingKey ORDER BY played_at_epoch_ms DESC LIMIT 1")
+    suspend fun getLatestScrobbleForTrack(ratingKey: String): PendingScrobbleEntity?
+
+    @Insert
+    suspend fun insertPendingScrobble(entity: PendingScrobbleEntity)
+
+    @Query("DELETE FROM pending_scrobbles WHERE id = :id")
+    suspend fun deletePendingScrobble(id: Long)
+
+    @Query("SELECT * FROM pending_ratings ORDER BY updated_at_epoch_ms ASC")
+    suspend fun getPendingRatings(): List<PendingRatingEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_ratings")
+    fun observePendingRatingCount(): Flow<Int>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPendingRating(entity: PendingRatingEntity)
+
+    @Query("DELETE FROM pending_ratings WHERE rating_key = :ratingKey AND updated_at_epoch_ms <= :expectedTimestamp")
+    suspend fun deletePendingRatingIfUnchanged(ratingKey: String, expectedTimestamp: Long)
+
+    @Query("DELETE FROM offline_collection_tracks WHERE collection_key = :collectionKey AND rating_key IN (:ratingKeys)")
+    suspend fun deleteCollectionTracks(collectionKey: String, ratingKeys: List<String>)
+
+    @Query("UPDATE offline_collections SET title = :title, subtitle = :subtitle, track_count = :trackCount WHERE collection_key = :collectionKey")
+    suspend fun updateCollectionMetadata(collectionKey: String, title: String, subtitle: String, trackCount: Int)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCollectionTracks(crossRefs: List<OfflineCollectionTrackCrossRef>)
+
     @Transaction
     suspend fun saveTrackAndSyncCollection(
         entity: OfflineTrackEntity,

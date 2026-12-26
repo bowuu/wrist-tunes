@@ -35,7 +35,7 @@ class AppContainer(context: Context) {
     )
 
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val initMutex = Mutex()
 
     @Volatile
@@ -67,7 +67,7 @@ class AppContainer(context: Context) {
     }
 
     init {
-        scope.launch {
+        appScope.launch {
             ensureInitialized()
             settingsRepository.settingsFlow.collectLatest { settings ->
                 cachedAuth = CachedAuth(

@@ -90,11 +90,21 @@ data class MediaTrack(
     val sizeBytes: Long? = null,
     val bitrateKbps: Int? = null,
     val gainDb: Float? = null,
+    val userRating: Float? = null,
     val localFilePath: String? = null,
     val localThumbPath: String? = null
 ) {
     val isOfflineAvailable: Boolean
         get() = !localFilePath.isNullOrBlank()
+
+    val isFavorited: Boolean
+        get() = (userRating ?: 0f) >= FAVORITE_RATING_THRESHOLD
+
+    companion object {
+        const val FAVORITE_RATING_VALUE = 10f
+        const val CLEAR_RATING_VALUE = -1f
+        const val FAVORITE_RATING_THRESHOLD = 8f
+    }
 }
 
 @Serializable

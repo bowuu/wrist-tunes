@@ -34,6 +34,8 @@ data class OfflineTrackEntity(
     val bitrateKbps: Int? = null,
     @ColumnInfo(name = "gain_db")
     val gainDb: Float? = null,
+    @ColumnInfo(name = "user_rating")
+    val userRating: Float? = null,
     @ColumnInfo(name = "local_file_path")
     val localFilePath: String,
     @ColumnInfo(name = "local_thumb_path")
@@ -60,6 +62,7 @@ data class OfflineTrackEntity(
         sizeBytes = fileSizeBytes,
         bitrateKbps = bitrateKbps,
         gainDb = gainDb,
+        userRating = userRating,
         localFilePath = localFilePath,
         localThumbPath = localThumbPath
     )
@@ -112,4 +115,126 @@ data class OfflineCollectionTrackCrossRef(
     @ColumnInfo(name = "rating_key")
     val ratingKey: String,
     val position: Int
+)
+
+@Entity(tableName = "saved_queue_items")
+data class SavedQueueItemEntity(
+    @PrimaryKey
+    val position: Int,
+    @ColumnInfo(name = "rating_key")
+    val ratingKey: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    @ColumnInfo(name = "album_rating_key")
+    val albumRatingKey: String? = null,
+    @ColumnInfo(name = "artist_rating_key")
+    val artistRatingKey: String? = null,
+    @ColumnInfo(name = "duration_ms")
+    val durationMs: Long = 0L,
+    @ColumnInfo(name = "track_number")
+    val trackNumber: Int? = null,
+    @ColumnInfo(name = "thumb_path")
+    val thumbPath: String? = null,
+    @ColumnInfo(name = "part_key")
+    val partKey: String = "",
+    val container: String? = null,
+    @ColumnInfo(name = "audio_codec")
+    val audioCodec: String? = null,
+    @ColumnInfo(name = "bitrate_kbps")
+    val bitrateKbps: Int? = null,
+    @ColumnInfo(name = "gain_db")
+    val gainDb: Float? = null,
+    @ColumnInfo(name = "user_rating")
+    val userRating: Float? = null,
+    @ColumnInfo(name = "local_file_path")
+    val localFilePath: String? = null,
+    @ColumnInfo(name = "local_thumb_path")
+    val localThumbPath: String? = null
+) {
+    fun toMediaTrack(): MediaTrack = MediaTrack(
+        ratingKey = ratingKey,
+        title = title,
+        artist = artist,
+        album = album,
+        albumRatingKey = albumRatingKey,
+        artistRatingKey = artistRatingKey,
+        durationMs = durationMs,
+        trackNumber = trackNumber,
+        thumbPath = thumbPath,
+        partKey = partKey,
+        container = container,
+        audioCodec = audioCodec,
+        bitrateKbps = bitrateKbps,
+        gainDb = gainDb,
+        userRating = userRating,
+        localFilePath = localFilePath,
+        localThumbPath = localThumbPath
+    )
+
+    companion object {
+        fun fromMediaTrack(position: Int, track: MediaTrack): SavedQueueItemEntity =
+            SavedQueueItemEntity(
+                position = position,
+                ratingKey = track.ratingKey,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                albumRatingKey = track.albumRatingKey,
+                artistRatingKey = track.artistRatingKey,
+                durationMs = track.durationMs,
+                trackNumber = track.trackNumber,
+                thumbPath = track.thumbPath,
+                partKey = track.partKey,
+                container = track.container,
+                audioCodec = track.audioCodec,
+                bitrateKbps = track.bitrateKbps,
+                gainDb = track.gainDb,
+                userRating = track.userRating,
+                localFilePath = track.localFilePath,
+                localThumbPath = track.localThumbPath
+            )
+    }
+}
+
+@Entity(tableName = "saved_playback_state")
+data class SavedPlaybackStateEntity(
+    @PrimaryKey
+    val id: Int = SINGLETON_ID,
+    @ColumnInfo(name = "current_index")
+    val currentIndex: Int = 0,
+    @ColumnInfo(name = "position_ms")
+    val positionMs: Long = 0L,
+    @ColumnInfo(name = "shuffle_mode")
+    val shuffleMode: Boolean = false,
+    @ColumnInfo(name = "repeat_mode")
+    val repeatMode: Int = 0,
+    @ColumnInfo(name = "offline_only")
+    val offlineOnly: Boolean = false,
+    @ColumnInfo(name = "updated_at_epoch_ms")
+    val updatedAtEpochMs: Long = 0L
+) {
+    companion object {
+        const val SINGLETON_ID = 1
+    }
+}
+
+@Entity(tableName = "pending_scrobbles")
+data class PendingScrobbleEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    @ColumnInfo(name = "rating_key")
+    val ratingKey: String,
+    @ColumnInfo(name = "played_at_epoch_ms")
+    val playedAtEpochMs: Long
+)
+
+@Entity(tableName = "pending_ratings")
+data class PendingRatingEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "rating_key")
+    val ratingKey: String,
+    val rating: Float,
+    @ColumnInfo(name = "updated_at_epoch_ms")
+    val updatedAtEpochMs: Long
 )

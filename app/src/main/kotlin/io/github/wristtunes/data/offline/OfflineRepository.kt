@@ -3,6 +3,7 @@ package io.github.wristtunes.data.offline
 import android.content.Context
 import android.os.StatFs
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.playback.SavedPlaybackSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -158,6 +159,114 @@ class OfflineRepository(
         candidateThumbs.forEach { deleteThumbIfUnreferenced(it) }
     }
 
+    suspend fun savePlaybackSnapshot(snapshot: SavedPlaybackSnapshot) = withContext(Dispatchers.IO) {
+        val entities = snapshot.items.mapIndexed { index, track ->
+            SavedQueueItemEntity.fromMediaTrack(index, track)
+        }
+        val stateEntity = SavedPlaybackStateEntity(
+            id = SavedPlaybackStateEntity.SINGLETON_ID,
+            currentIndex = snapshot.currentIndex.coerceAtLeast(0),
+            positionMs = snapshot.positionMs.coerceAtLeast(0L),
+            shuffleMode = snapshot.shuffleMode,
+            repeatMode = snapshot.repeatMode,
+            offlineOnly = snapshot.offlineOnly,
+            updatedAtEpochMs = System.currentTimeMillis()
+        )
+        dao.savePlaybackSnapshot(entities, stateEntity)
+    }
+
+    suspend fun loadPlaybackSnapshot(): SavedPlaybackSnapshot? = withContext(Dispatchers.IO) {
+        val state = dao.getSavedPlaybackState() ?: return@withContext null
+        val items = dao.getSavedQueueItems().map { it.toMediaTrack() }
+        if (items.isEmpty()) return@withContext null
+        SavedPlaybackSnapshot(
+            items = items,
+            currentIndex = state.currentIndex,
+            positionMs = state.positionMs,
+            shuffleMode = state.shuffleMode,
+            repeatMode = state.repeatMode,
+            offlineOnly = state.offlineOnly
+        )
+    }
+
+    suspend fun updateTrackUserRating(ratingKey: String, rating: Float?) = withContext(Dispatchers.IO) {
+        dao.updateTrackUserRating(ratingKey, rating)
+    }
+
+    val pendingScrobbleCountFlow: Flow<Int> = dao.observePendingScrobbleCount()
+    val pendingRatingCountFlow: Flow<Int> = dao.observePendingRatingCount()
+
+    suspend fun enqueuePendingScrobble(ratingKey: String, playedAtEpochMs: Long, dedupWindowMs: Long = SCROBBLE_DEDUP_WINDOW_MS) =
+        withContext(Dispatchers.IO) {
+            val latest = dao.getLatestScrobbleForTrack(ratingKey)
+            if (latest != null && kotlin.math.abs(playedAtEpochMs - latest.playedAtEpochMs) < dedupWindowMs) {
+                return@withContext
+            }
+            dao.insertPendingScrobble(
+                PendingScrobbleEntity(ratingKey = ratingKey, playedAtEpochMs = playedAtEpochMs)
+            )
+        }
+
+    suspend fun getPendingScrobbles(): List<PendingScrobbleEntity> = withContext(Dispatchers.IO) {
+        dao.getPendingScrobbles()
+    }
+
+    suspend fun deletePendingScrobble(id: Long) = withContext(Dispatchers.IO) {
+        dao.deletePendingScrobble(id)
+    }
+
+    suspend fun upsertPendingRating(ratingKey: String, rating: Float, updatedAtEpochMs: Long = System.currentTimeMillis()) =
+        withContext(Dispatchers.IO) {
+            dao.upsertPendingRating(
+                PendingRatingEntity(
+                    ratingKey = ratingKey,
+                    rating = rating,
+                    updatedAtEpochMs = updatedAtEpochMs
+                )
+            )
+        }
+
+    suspend fun getPendingRatings(): List<PendingRatingEntity> = withContext(Dispatchers.IO) {
+        dao.getPendingRatings()
+    }
+
+    suspend fun deletePendingRatingIfUnchanged(ratingKey: String, expectedTimestamp: Long) =
+        withContext(Dispatchers.IO) {
+            dao.deletePendingRatingIfUnchanged(ratingKey, expectedTimestamp)
+        }
+
+    suspend fun syncCollectionCrossRefsAndPrune(
+        collectionKey: String,
+        newTitle: String,
+        newSubtitle: String,
+        orderedKeys: List<Pair<String, Int>>,
+        toRemoveKeys: List<String>
+    ) = withContext(Dispatchers.IO) {
+        if (toRemoveKeys.isNotEmpty()) {
+            toRemoveKeys.chunked(SQL_IN_CLAUSE_CHUNK_SIZE).forEach { chunk ->
+                dao.deleteCollectionTracks(collectionKey, chunk)
+            }
+        }
+        val crossRefs = orderedKeys.map { (ratingKey, pos) ->
+            OfflineCollectionTrackCrossRef(
+                collectionKey = collectionKey,
+                ratingKey = ratingKey,
+                position = pos
+            )
+        }
+        if (crossRefs.isNotEmpty()) {
+            dao.upsertCollectionTracks(crossRefs)
+        }
+        val count = dao.countTracksInCollection(collectionKey)
+        dao.updateCollectionMetadata(
+            collectionKey = collectionKey,
+            title = newTitle,
+            subtitle = newSubtitle,
+            trackCount = count
+        )
+        cleanupOrphanFiles()
+    }
+
     suspend fun deleteAllDownloads() = withContext(Dispatchers.IO) {
         dao.deleteAllCollections()
         dao.deleteAllTracks()
@@ -190,5 +299,6 @@ class OfflineRepository(
 
     companion object {
         private const val SQL_IN_CLAUSE_CHUNK_SIZE = 500
+        const val SCROBBLE_DEDUP_WINDOW_MS = 60_000L
     }
 }

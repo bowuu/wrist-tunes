@@ -35,10 +35,14 @@ import io.github.wristtunes.MainActivity
 import io.github.wristtunes.R
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.offline.LocalTrackRecord
 import io.github.wristtunes.data.offline.OfflineRepository
+import io.github.wristtunes.data.offline.OfflineTrackLookup
+import io.github.wristtunes.data.offline.OfflineTrackResolver
 import io.github.wristtunes.playback.StreamCacheKeys
 import io.github.wristtunes.playback.StreamCacheManager
 import io.github.wristtunes.tile.QuickResumeTileService
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +79,7 @@ class PlaybackService : MediaLibraryService() {
     private var failoverMediaId: String? = null
     private var preCacheJob: Job? = null
     private var preCacheForMediaId: String? = null
+    private var persistQueueJob: Job? = null
     private var idleStopJob: Job? = null
     private var networkCallbackRegistered = false
     @Volatile
@@ -204,9 +209,24 @@ class PlaybackService : MediaLibraryService() {
                     scheduleLookaheadPreCacheIfReady()
                 } else {
                     cancelLookaheadPreCache()
+                    persistActiveQueueSnapshot(immediate = true)
                 }
                 updateWakeModeFor(player.currentMediaItem)
                 updateIdleStopSchedule()
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                persistActiveQueueSnapshot(immediate = false)
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                persistActiveQueueSnapshot(immediate = false)
+            }
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (player.mediaItemCount > 0) {
+                    persistActiveQueueSnapshot(immediate = false)
+                }
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -241,6 +261,7 @@ class PlaybackService : MediaLibraryService() {
                 if (player.playbackState == Player.STATE_READY && player.isPlaying) {
                     scheduleLookaheadPreCacheIfReady()
                 }
+                persistActiveQueueSnapshot(immediate = false)
                 if (mediaItem != null) {
                     val extras = mediaItem.mediaMetadata.extras
                     val offlineOnly = extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false
@@ -619,6 +640,46 @@ class PlaybackService : MediaLibraryService() {
         return result
     }
 
+    private fun capturePlaybackSnapshot(): SavedPlaybackSnapshot? {
+        if (!::player.isInitialized || player.mediaItemCount == 0) return null
+        val count = player.mediaItemCount
+        val items = ArrayList<io.github.wristtunes.data.model.MediaTrack>(count)
+        var offlineOnly = false
+        for (i in 0 until count) {
+            val item = player.getMediaItemAt(i)
+            if (i == 0) {
+                offlineOnly = item.mediaMetadata.extras?.getBoolean(EXTRA_OFFLINE_ONLY_QUEUE, false) ?: false
+            }
+            items.add(MediaItemFactory.toMediaTrack(item))
+        }
+        return SavedPlaybackSnapshot(
+            items = items,
+            currentIndex = player.currentMediaItemIndex.coerceIn(0, (count - 1).coerceAtLeast(0)),
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            shuffleMode = player.shuffleModeEnabled,
+            repeatMode = player.repeatMode,
+            offlineOnly = offlineOnly
+        )
+    }
+
+    private fun persistActiveQueueSnapshot(immediate: Boolean) {
+        val snapshot = capturePlaybackSnapshot() ?: return
+        if (immediate) {
+            persistQueueJob?.cancel()
+            persistQueueJob = null
+            app.container.appScope.launch {
+                runCatching { offlineRepository.savePlaybackSnapshot(snapshot) }
+            }
+        } else {
+            persistQueueJob?.cancel()
+            persistQueueJob = serviceScope.launch {
+                delay(PERSIST_DEBOUNCE_MS)
+                val latest = withContext(Dispatchers.Main.immediate) { capturePlaybackSnapshot() } ?: snapshot
+                runCatching { offlineRepository.savePlaybackSnapshot(latest) }
+            }
+        }
+    }
+
     private fun updateIdleStopSchedule() {
         val active = ::player.isInitialized &&
             (player.isPlaying ||
@@ -646,6 +707,79 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private val libraryCallback = object : MediaLibrarySession.Callback {
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val future = com.google.common.util.concurrent.SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            serviceScope.launch {
+                try {
+                    app.container.ensureInitialized()
+                    val settings = settingsRepository.settingsFlow.first()
+                    val snapshot = offlineRepository.loadPlaybackSnapshot()
+                    val fallbackOffline = if (snapshot == null || snapshot.items.isEmpty()) {
+                        offlineRepository.getAllOfflineTracks()
+                    } else {
+                        emptyList()
+                    }
+                    val allKeys = buildList {
+                        snapshot?.items?.forEach { if (it.localFilePath.isNullOrBlank()) add(it.ratingKey) }
+                        fallbackOffline.forEach { if (it.localFilePath.isNullOrBlank()) add(it.ratingKey) }
+                    }
+                    val batchResolver = if (allKeys.isEmpty()) {
+                        offlineRepository.resolver
+                    } else {
+                        val localMap: Map<String, LocalTrackRecord> = offlineRepository.getLocalTrackRecords(allKeys)
+                        OfflineTrackResolver(lookup = OfflineTrackLookup { key -> localMap[key] })
+                    }
+                    val plan = PlaybackResumptionPlanner.buildPlan(
+                        snapshot = snapshot,
+                        fallbackOfflineTracks = fallbackOffline,
+                        resolver = batchResolver,
+                        baseUrl = settings.activeBaseUrl,
+                        streamQuality = settings.streamQuality,
+                        clientIdentifier = settings.clientIdentifier
+                    )
+                    if (plan == null || plan.resolvedItems.isEmpty()) {
+                        future.setException(IllegalStateException("No saved queue available to resume."))
+                        return@launch
+                    }
+                    val mediaItems = plan.resolvedItems.mapNotNull { (track, resolved) ->
+                        MediaItemFactory.buildMediaItem(
+                            track = track,
+                            resolved = resolved,
+                            baseUrl = settings.activeBaseUrl,
+                            offlineOnlyQueue = plan.offlineOnly
+                        )
+                    }
+                    if (mediaItems.isEmpty()) {
+                        future.setException(IllegalStateException("No playable items found for resumption."))
+                        return@launch
+                    }
+                    withContext(Dispatchers.Main.immediate) {
+                        if (::player.isInitialized) {
+                            player.shuffleModeEnabled = plan.shuffleMode
+                            player.repeatMode = plan.repeatMode
+                        }
+                    }
+                    future.set(
+                        MediaSession.MediaItemsWithStartPosition(
+                            mediaItems,
+                            plan.startIndex.coerceIn(0, mediaItems.lastIndex),
+                            plan.positionMs.coerceAtLeast(0L)
+                        )
+                    )
+                } catch (cancelled: CancellationException) {
+                    future.cancel(false)
+                    throw cancelled
+                } catch (err: Exception) {
+                    future.setException(err)
+                }
+            }
+            return future
+        }
+
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
@@ -764,6 +898,7 @@ class PlaybackService : MediaLibraryService() {
         mediaLibrarySession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        persistActiveQueueSnapshot(immediate = true)
         val currentPlayer = mediaLibrarySession?.player
         if (currentPlayer == null ||
             !currentPlayer.playWhenReady ||
@@ -775,6 +910,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        persistActiveQueueSnapshot(immediate = true)
         if (networkCallbackRegistered) {
             runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
             networkCallbackRegistered = false
@@ -782,6 +918,8 @@ class PlaybackService : MediaLibraryService() {
         failoverJob?.cancel()
         failoverJob = null
         cancelLookaheadPreCache()
+        persistQueueJob?.cancel()
+        persistQueueJob = null
         idleStopJob?.cancel()
         idleStopJob = null
         mediaLibrarySession?.run {
@@ -811,7 +949,17 @@ class PlaybackService : MediaLibraryService() {
         const val EXTRA_DURATION_MS = "extra_duration_ms"
         const val EXTRA_TRIED_BASE_URLS = "extra_tried_base_urls"
         const val EXTRA_IS_OFFLINE = "extra_is_offline"
+        const val EXTRA_OFFLINE_ONLY_QUEUE = "extra_offline_only_queue"
+        const val EXTRA_LOCAL_FILE_PATH = "extra_local_file_path"
         const val EXTRA_LOCAL_THUMB_PATH = "extra_local_thumb_path"
+        const val EXTRA_THUMB_PATH = "extra_thumb_path"
+        const val EXTRA_PART_KEY = "extra_part_key"
+        const val EXTRA_CONTAINER = "extra_container"
+        const val EXTRA_AUDIO_CODEC = "extra_audio_codec"
+        const val EXTRA_BITRATE_KBPS = "extra_bitrate_kbps"
+        const val EXTRA_ALBUM_RATING_KEY = "extra_album_rating_key"
+        const val EXTRA_ARTIST_RATING_KEY = "extra_artist_rating_key"
+        const val EXTRA_USER_RATING = "extra_user_rating"
         const val EXTRA_ARTWORK_URL = "extra_artwork_url"
         const val EXTRA_OPEN_PLAYER = "extra_open_player"
         private const val MIN_LOADABLE_RETRY_COUNT = 4
@@ -821,6 +969,7 @@ class PlaybackService : MediaLibraryService() {
         private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 4_000
         private const val TARGET_BUFFER_BYTES = 6 * 1024 * 1024
         private const val IDLE_STOP_DELAY_MS = 5 * 60 * 1_000L
+        private const val PERSIST_DEBOUNCE_MS = 750L
         private const val PRECACHE_LOOKAHEAD_COUNT = 2
         private val FAILOVER_HTTP_STATUS_CODES = setOf(502, 503, 504)
     }
