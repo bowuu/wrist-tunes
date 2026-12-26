@@ -20,6 +20,7 @@ import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.repository.ServerAuthRepository
 import io.github.wristtunes.playback.StreamCacheKeys
+import io.github.wristtunes.tile.WristTunesSurfaceUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -355,6 +356,7 @@ class OfflineDownloadService : Service() {
             }
         } finally {
             controller.releaseWorker(runGeneration)
+            WristTunesSurfaceUpdater.requestTileUpdate(this@OfflineDownloadService)
             if (!controller.isCancelRequested(runGeneration)) {
                 val idToStop = latestStartId
                 if (idToStop > 0 && !controller.state.value.isDownloading) {

@@ -27,7 +27,6 @@ import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionError
-import androidx.wear.tiles.TileService
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -42,7 +41,7 @@ import io.github.wristtunes.data.offline.OfflineTrackResolver
 import io.github.wristtunes.data.offline.ScrobbleCompletionTracker
 import io.github.wristtunes.playback.StreamCacheKeys
 import io.github.wristtunes.playback.StreamCacheManager
-import io.github.wristtunes.tile.QuickResumeTileService
+import io.github.wristtunes.tile.WristTunesSurfaceUpdater
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -223,6 +222,7 @@ class PlaybackService : MediaLibraryService() {
                     reportCurrentTimelineState("paused")
                     persistActiveQueueSnapshot(immediate = true)
                 }
+                WristTunesSurfaceUpdater.requestComplicationUpdate(this@PlaybackService)
                 updateWakeModeFor(player.currentMediaItem)
                 updateIdleStopSchedule()
             }
@@ -297,10 +297,7 @@ class PlaybackService : MediaLibraryService() {
                             album = mediaItem.mediaMetadata.albumTitle?.toString().orEmpty(),
                             offlineOnly = offlineOnly
                         )
-                        runCatching {
-                            TileService.getUpdater(this@PlaybackService)
-                                .requestUpdate(QuickResumeTileService::class.java)
-                        }
+                        WristTunesSurfaceUpdater.requestAllUpdates(this@PlaybackService)
                     }
                 }
             }

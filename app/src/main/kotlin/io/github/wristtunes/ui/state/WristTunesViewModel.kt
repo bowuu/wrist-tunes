@@ -1199,6 +1199,51 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun requestShuffleAllOffline(onStarted: () -> Unit) {
+        viewModelScope.launch {
+            val tracks = offlineRepository.getAllOfflineTracks()
+            if (tracks.isEmpty()) {
+                _toastMessage.value = "No offline tracks"
+                return@launch
+            }
+            requestShuffleTracks(tracks, offlineOnly = true, onStarted = onStarted)
+        }
+    }
+
+    fun resumeSavedOrPlayOffline(onStarted: () -> Unit) {
+        if (playbackState.value.hasActiveItem) {
+            onStarted()
+            if (!playbackState.value.isPlaying) {
+                togglePlayPauseGuarded()
+            }
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = offlineRepository.loadPlaybackSnapshot()
+            if (snapshot != null && snapshot.items.isNotEmpty()) {
+                runWithSpeakerGuard {
+                    viewModelScope.launch {
+                        playbackController.playTracks(
+                            tracks = snapshot.items,
+                            startIndex = snapshot.currentIndex.coerceIn(0, snapshot.items.lastIndex),
+                            offlineOnly = snapshot.offlineOnly,
+                            enableShuffle = snapshot.shuffleMode
+                        ).onSuccess {
+                            if (snapshot.positionMs > 0L) {
+                                playbackController.seekTo(snapshot.positionMs)
+                            }
+                            onStarted()
+                        }.onFailure { err ->
+                            _toastMessage.value = err.message ?: "Unable to resume"
+                        }
+                    }
+                }
+            } else {
+                requestPlayAllOffline(onStarted)
+            }
+        }
+    }
+
     fun togglePlayPauseGuarded() {
         if (playbackState.value.isPlaying) {
             playbackController.togglePlayPause()

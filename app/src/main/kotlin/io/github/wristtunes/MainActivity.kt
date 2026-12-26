@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.wristtunes.playback.PlaybackService
+import io.github.wristtunes.tile.WristTunesTileService
+import io.github.wristtunes.ui.navigation.TileLaunchRequest
 import io.github.wristtunes.ui.navigation.WristTunesNavHost
 import io.github.wristtunes.ui.state.WristTunesViewModel
 import io.github.wristtunes.ui.theme.WristTunesTheme
@@ -18,18 +20,22 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: WristTunesViewModel by viewModels()
     private var openPlayerOnStart by mutableStateOf(false)
+    private var tileLaunchRequest by mutableStateOf<TileLaunchRequest?>(null)
+    private var launchNonce = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        openPlayerOnStart = intent?.getBooleanExtra(PlaybackService.EXTRA_OPEN_PLAYER, false) == true
+        consumeLaunchIntent(intent)
 
         setContent {
             WristTunesTheme {
                 WristTunesNavHost(
                     viewModel = viewModel,
                     openPlayerOnStart = openPlayerOnStart,
-                    onPlayerIntentHandled = { openPlayerOnStart = false }
+                    onPlayerIntentHandled = { openPlayerOnStart = false },
+                    tileLaunchRequest = tileLaunchRequest,
+                    onTileLaunchHandled = { tileLaunchRequest = null }
                 )
             }
         }
@@ -38,8 +44,25 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        consumeLaunchIntent(intent)
+    }
+
+    private fun consumeLaunchIntent(intent: Intent?) {
+        if (intent == null) return
+        val tileAction = intent.getStringExtra(WristTunesTileService.EXTRA_TILE_ACTION)
+        if (!tileAction.isNullOrBlank()) {
+            val playlistKey = intent.getStringExtra(WristTunesTileService.EXTRA_TILE_PLAYLIST_KEY)
+            tileLaunchRequest = TileLaunchRequest(
+                action = tileAction,
+                playlistKey = playlistKey,
+                nonce = ++launchNonce
+            )
+            intent.removeExtra(WristTunesTileService.EXTRA_TILE_ACTION)
+            intent.removeExtra(WristTunesTileService.EXTRA_TILE_PLAYLIST_KEY)
+        }
         if (intent.getBooleanExtra(PlaybackService.EXTRA_OPEN_PLAYER, false)) {
             openPlayerOnStart = true
+            intent.removeExtra(PlaybackService.EXTRA_OPEN_PLAYER)
         }
     }
 }

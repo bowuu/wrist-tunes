@@ -36,6 +36,7 @@ import io.github.wristtunes.ui.screens.SpeakerGuardDialog
 import io.github.wristtunes.ui.screens.TrackActionsDialog
 import io.github.wristtunes.ui.screens.TrackListScreen
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.tile.WristTunesTileService
 import io.github.wristtunes.ui.state.WristTunesViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -79,11 +80,19 @@ private object Routes {
         "sonic_albums/${Uri.encode(key)}/${Uri.encode(title.ifBlank { "Similar Albums" })}"
 }
 
+data class TileLaunchRequest(
+    val action: String,
+    val playlistKey: String? = null,
+    val nonce: Long = 0L
+)
+
 @Composable
 fun WristTunesNavHost(
     viewModel: WristTunesViewModel,
     openPlayerOnStart: Boolean,
-    onPlayerIntentHandled: () -> Unit
+    onPlayerIntentHandled: () -> Unit,
+    tileLaunchRequest: TileLaunchRequest? = null,
+    onTileLaunchHandled: () -> Unit = {}
 ) {
     val navController = rememberSwipeDismissableNavController()
     val context = LocalContext.current
@@ -130,8 +139,38 @@ fun WristTunesNavHost(
         viewModel.downloadController.clearLastError()
     }
 
+    LaunchedEffect(tileLaunchRequest?.nonce) {
+        val req = tileLaunchRequest ?: return@LaunchedEffect
+        val openPlayer = {
+            navController.navigate(Routes.PLAYER) {
+                launchSingleTop = true
+            }
+        }
+        when (req.action) {
+            WristTunesTileService.TILE_ACTION_SHUFFLE_OFFLINE -> {
+                viewModel.requestShuffleAllOffline(onStarted = openPlayer)
+            }
+            WristTunesTileService.TILE_ACTION_LIBRARY_RADIO -> {
+                viewModel.startLibraryRadio(onStarted = openPlayer)
+            }
+            WristTunesTileService.TILE_ACTION_PLAY_PLAYLIST -> {
+                val key = req.playlistKey
+                if (!key.isNullOrBlank()) {
+                    viewModel.requestPlayOfflineCollection(key, onStarted = openPlayer)
+                } else {
+                    viewModel.requestShuffleAllOffline(onStarted = openPlayer)
+                }
+            }
+            else -> {
+                viewModel.resumeSavedOrPlayOffline(onStarted = openPlayer)
+            }
+        }
+        onTileLaunchHandled()
+        onPlayerIntentHandled()
+    }
+
     LaunchedEffect(openPlayerOnStart) {
-        if (openPlayerOnStart) {
+        if (openPlayerOnStart && tileLaunchRequest == null) {
             navController.navigate(Routes.PLAYER) {
                 launchSingleTop = true
             }

@@ -6,10 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import androidx.core.content.IntentCompat
-import androidx.wear.tiles.TileService
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.WristTunesApp
-import io.github.wristtunes.tile.QuickResumeTileService
+import io.github.wristtunes.tile.WristTunesSurfaceUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -125,10 +124,7 @@ class PackageReplacedReceiver : BroadcastReceiver() {
                         ?.filter { it.name.startsWith("androidx.work.workdb") }
                         ?.forEach { it.delete() }
                 }
-                runCatching {
-                    TileService.getUpdater(appContext)
-                        .requestUpdate(QuickResumeTileService::class.java)
-                }
+                WristTunesSurfaceUpdater.requestAllUpdates(appContext, force = true)
                 val settingsRepo = (appContext as? WristTunesApp)?.container?.settingsRepository
                 if (settingsRepo != null) {
                     val settings = settingsRepo.settingsFlow.first()

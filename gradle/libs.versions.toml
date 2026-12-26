@@ -16,8 +16,9 @@ coreKtx = "1.17.0"
 coreSplashscreen = "1.2.0"
 activityCompose = "1.12.4"
 lifecycle = "2.9.4"
-tiles = "1.5.0"
-protolayout = "1.3.0"
+tiles = "1.6.2"
+protolayout = "1.4.2"
+wearWatchface = "1.3.0"
 concurrentFutures = "1.3.0"
 junit = "4.13.2"
 
@@ -54,10 +55,13 @@ horologist-audio = { group = "com.google.android.horologist", name = "horologist
 horologist-audio-ui = { group = "com.google.android.horologist", name = "horologist-audio-ui", version.ref = "horologist" }
 horologist-tiles = { group = "com.google.android.horologist", name = "horologist-tiles", version.ref = "horologist" }
 
-# Watch Tiles & ProtoLayout
+# Watch Tiles, ProtoLayout & Watchface Complications
 wear-tiles = { group = "androidx.wear.tiles", name = "tiles", version.ref = "tiles" }
 wear-protolayout = { group = "androidx.wear.protolayout", name = "protolayout", version.ref = "protolayout" }
+wear-protolayout-expression = { group = "androidx.wear.protolayout", name = "protolayout-expression", version.ref = "protolayout" }
 wear-protolayout-material = { group = "androidx.wear.protolayout", name = "protolayout-material", version.ref = "protolayout" }
+wear-protolayout-material3 = { group = "androidx.wear.protolayout", name = "protolayout-material3", version.ref = "protolayout" }
+wear-watchface-complications-data-source-ktx = { group = "androidx.wear.watchface", name = "watchface-complications-data-source-ktx", version.ref = "wearWatchface" }
 
 # Jetpack Media3
 media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
