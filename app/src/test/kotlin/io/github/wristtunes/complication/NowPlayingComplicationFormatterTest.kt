@@ -12,7 +12,7 @@ import org.junit.Test
 class NowPlayingComplicationFormatterTest {
 
     @Test
-    fun `paused complication uses bullet format coral pause icon and populates both image slots`() {
+    fun `paused complication uses bullet format coral pause icon and omits monochromaticImage on text slots`() {
         val payload = ComplicationTextFormatter.format(
             title = "Latin Track",
             artist = "Keina Suda",
@@ -42,9 +42,9 @@ class NowPlayingComplicationFormatterTest {
         )
         assertNotNull(longSpec)
         assertTrue(longSpec!!.includeSmallImage)
-        assertTrue(longSpec.includeMonochromaticImage)
+        assertFalse(longSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_pause_color, longSpec.colorIconRes)
-        assertEquals(R.drawable.ic_complication_pause_color, longSpec.monochromaticIconRes)
+        assertEquals(R.drawable.ic_complication_pause_mono, longSpec.monochromaticIconRes)
         assertEquals(R.drawable.ic_complication_pause_mono, longSpec.monoIconRes)
 
         val shortSpec = ComplicationMapper.map(
@@ -55,9 +55,9 @@ class NowPlayingComplicationFormatterTest {
         )
         assertNotNull(shortSpec)
         assertTrue(shortSpec!!.includeSmallImage)
-        assertTrue(shortSpec.includeMonochromaticImage)
+        assertFalse(shortSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_pause_color, shortSpec.colorIconRes)
-        assertEquals(R.drawable.ic_complication_pause_color, shortSpec.monochromaticIconRes)
+        assertEquals(R.drawable.ic_complication_pause_mono, shortSpec.monochromaticIconRes)
         assertEquals("Latin Track • Keina Suda", shortSpec.shortText)
     }
 
@@ -86,9 +86,9 @@ class NowPlayingComplicationFormatterTest {
         )
         assertNotNull(longSpec)
         assertTrue(longSpec!!.includeSmallImage)
-        assertTrue(longSpec.includeMonochromaticImage)
+        assertFalse(longSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_play_color, longSpec.colorIconRes)
-        assertEquals(R.drawable.ic_complication_play_color, longSpec.monochromaticIconRes)
+        assertEquals(R.drawable.ic_complication_play_mono, longSpec.monochromaticIconRes)
         assertEquals(R.drawable.ic_complication_play_mono, longSpec.monoIconRes)
 
         val shortSpec = ComplicationMapper.map(
@@ -99,9 +99,9 @@ class NowPlayingComplicationFormatterTest {
         )
         assertNotNull(shortSpec)
         assertTrue(shortSpec!!.includeSmallImage)
-        assertTrue(shortSpec.includeMonochromaticImage)
+        assertFalse(shortSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_play_color, shortSpec.colorIconRes)
-        assertEquals(R.drawable.ic_complication_play_color, shortSpec.monochromaticIconRes)
+        assertEquals(R.drawable.ic_complication_play_mono, shortSpec.monochromaticIconRes)
 
         val smallImageSpec = ComplicationMapper.map(
             type = ComplicationType.SMALL_IMAGE,
