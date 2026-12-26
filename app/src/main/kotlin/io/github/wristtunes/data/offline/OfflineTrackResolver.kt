@@ -21,10 +21,13 @@ sealed interface ResolvedPlaybackSource {
     data class RemoteStream(
         val url: String,
         val formatBadge: String,
+        val cacheKey: String,
         val directFallbackUrl: String? = null,
         val directFallbackBadge: String? = null,
+        val directFallbackCacheKey: String? = null,
         val transcodeFallbackUrl: String? = null,
         val transcodeFallbackBadge: String? = null,
+        val transcodeFallbackCacheKey: String? = null,
         val gainDb: Float? = null
     ) : ResolvedPlaybackSource
 
@@ -96,13 +99,35 @@ class OfflineTrackResolver(
             sessionId = sessionId,
             clientIdentifier = clientIdentifier
         )
+        val tier = io.github.wristtunes.playback.StreamCacheKeys.qualityTierForStream(streamQuality)
+        val primaryCacheKey = io.github.wristtunes.playback.StreamCacheKeys.forTrack(
+            ratingKey = track.ratingKey,
+            qualityTier = tier
+        )
+        val transcodeFbCacheKey = plan.transcodeFallbackUrl?.let {
+            io.github.wristtunes.playback.StreamCacheKeys.forTrack(
+                ratingKey = track.ratingKey,
+                qualityTier = tier,
+                variant = io.github.wristtunes.playback.StreamCacheKeys.VARIANT_MP3_FALLBACK
+            )
+        }
+        val directFbCacheKey = plan.directFallbackUrl?.let {
+            io.github.wristtunes.playback.StreamCacheKeys.forTrack(
+                ratingKey = track.ratingKey,
+                qualityTier = tier,
+                variant = io.github.wristtunes.playback.StreamCacheKeys.VARIANT_DIRECT_FALLBACK
+            )
+        }
         return ResolvedPlaybackSource.RemoteStream(
             url = plan.primaryUrl,
             formatBadge = plan.formatBadge,
+            cacheKey = primaryCacheKey,
             directFallbackUrl = plan.directFallbackUrl,
             directFallbackBadge = plan.directFallbackBadge,
+            directFallbackCacheKey = directFbCacheKey,
             transcodeFallbackUrl = plan.transcodeFallbackUrl,
             transcodeFallbackBadge = plan.transcodeFallbackBadge,
+            transcodeFallbackCacheKey = transcodeFbCacheKey,
             gainDb = track.gainDb
         )
     }

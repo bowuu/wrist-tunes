@@ -19,6 +19,7 @@ import io.github.wristtunes.data.api.StreamUrlPlan
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.repository.ServerAuthRepository
+import io.github.wristtunes.playback.StreamCacheKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -253,6 +254,7 @@ class OfflineDownloadService : Service() {
     private val controller by lazy { app.container.downloadController }
     private val offlineRepository by lazy { app.container.offlineRepository }
     private val settingsRepository by lazy { app.container.settingsRepository }
+    private val streamCacheManager by lazy { app.container.streamCacheManager }
     private val httpClient: OkHttpClient by lazy { app.container.httpClient }
 
     private val notificationManager by lazy {
@@ -452,7 +454,7 @@ class OfflineDownloadService : Service() {
         )
     }
 
-    private fun downloadFileWithFallback(
+    private suspend fun downloadFileWithFallback(
         track: MediaTrack,
         plan: StreamUrlPlan,
         primaryQuality: DownloadQuality,
@@ -467,11 +469,22 @@ class OfflineDownloadService : Service() {
             primaryExt
         )
         val primaryTemp = File(primaryTarget.parentFile, "${primaryTarget.name}.part")
+        val primaryCacheKey = StreamCacheKeys.forTrack(
+            ratingKey = track.ratingKey,
+            qualityTier = StreamCacheKeys.qualityTierForDownload(primaryQuality)
+        )
+        val savedCodec = if (plan.isDirectPlay) MediaUrlBuilder.normalizeCodec(track) else "opus"
+        val savedBitrate = if (plan.isDirectPlay) track.bitrateKbps else primaryQuality.maxBitrateKbps
+        val savedQuality = if (plan.isDirectPlay) DownloadQuality.ORIGINAL else primaryQuality
+
+        // Zero-re-download promotion: copy directly from 64 MB SimpleCache when already fully cached.
+        if (streamCacheManager.tryPromoteToFile(primaryCacheKey, primaryTemp, primaryTarget)) {
+            controller.updateProgress(runGeneration, track.title, 1f)
+            return DownloadedAudioFile(primaryTarget, primaryExt, savedQuality, savedCodec, savedBitrate)
+        }
+
         return try {
             streamToFile(plan.primaryUrl, token, primaryTemp, primaryTarget, track.title, trackLabel, runGeneration)
-            val savedCodec = if (plan.isDirectPlay) MediaUrlBuilder.normalizeCodec(track) else "opus"
-            val savedBitrate = if (plan.isDirectPlay) track.bitrateKbps else primaryQuality.maxBitrateKbps
-            val savedQuality = if (plan.isDirectPlay) DownloadQuality.ORIGINAL else primaryQuality
             DownloadedAudioFile(primaryTarget, primaryExt, savedQuality, savedCodec, savedBitrate)
         } catch (cancelled: CancellationException) {
             throw cancelled

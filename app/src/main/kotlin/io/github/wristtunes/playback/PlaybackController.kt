@@ -328,6 +328,7 @@ class PlaybackController(
                 MediaItem.Builder()
                     .setMediaId(track.ratingKey)
                     .setUri(resolved.url.toUri())
+                    .setCustomCacheKey(resolved.cacheKey)
                     .setMediaMetadata(
                         MediaMetadata.Builder()
                             .setTitle(track.title)
@@ -342,10 +343,13 @@ class PlaybackController(
                                 bundleOf(
                                     PlaybackService.EXTRA_IS_OFFLINE to false,
                                     PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL to resolved.formatBadge,
+                                    PlaybackService.EXTRA_CACHE_KEY to resolved.cacheKey,
                                     PlaybackService.EXTRA_TRANSCODE_FALLBACK_URL to resolved.transcodeFallbackUrl,
                                     PlaybackService.EXTRA_TRANSCODE_FALLBACK_BADGE to resolved.transcodeFallbackBadge,
+                                    PlaybackService.EXTRA_TRANSCODE_FALLBACK_CACHE_KEY to resolved.transcodeFallbackCacheKey,
                                     PlaybackService.EXTRA_DIRECT_FALLBACK_URL to resolved.directFallbackUrl,
                                     PlaybackService.EXTRA_DIRECT_FALLBACK_BADGE to resolved.directFallbackBadge,
+                                    PlaybackService.EXTRA_DIRECT_FALLBACK_CACHE_KEY to resolved.directFallbackCacheKey,
                                     PlaybackService.EXTRA_ARTWORK_URL to artworkUrl,
                                     PlaybackService.EXTRA_DURATION_MS to track.durationMs
                                 ).apply {

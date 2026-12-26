@@ -17,9 +17,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -38,6 +36,8 @@ import io.github.wristtunes.R
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.offline.OfflineRepository
+import io.github.wristtunes.playback.StreamCacheKeys
+import io.github.wristtunes.playback.StreamCacheManager
 import io.github.wristtunes.tile.QuickResumeTileService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -73,6 +73,8 @@ class PlaybackService : MediaLibraryService() {
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var failoverJob: Job? = null
     private var failoverMediaId: String? = null
+    private var preCacheJob: Job? = null
+    private var preCacheForMediaId: String? = null
     private var idleStopJob: Job? = null
     private var networkCallbackRegistered = false
     @Volatile
@@ -91,6 +93,7 @@ class PlaybackService : MediaLibraryService() {
     private val authRepository by lazy { app.container.authRepository }
     private val offlineRepository: OfflineRepository by lazy { app.container.offlineRepository }
     private val settingsRepository by lazy { app.container.settingsRepository }
+    private val streamCacheManager by lazy { app.container.streamCacheManager }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -146,9 +149,7 @@ class PlaybackService : MediaLibraryService() {
         activeNetwork = connectivityManager.activeNetwork
         isOnWifi = activeNetwork?.let(::hasWifiTransport) ?: false
 
-        val httpDataSourceFactory = OkHttpDataSource.Factory(app.container.httpClient)
-        val schemeAwareDataSourceFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
-        val mediaSourceFactory = DefaultMediaSourceFactory(schemeAwareDataSourceFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(streamCacheManager.playbackDataSourceFactory)
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(MIN_LOADABLE_RETRY_COUNT))
 
         val audioAttributes = AudioAttributes.Builder()
@@ -200,6 +201,9 @@ class PlaybackService : MediaLibraryService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     clearPendingNetworkRetry()
+                    scheduleLookaheadPreCacheIfReady()
+                } else {
+                    cancelLookaheadPreCache()
                 }
                 updateWakeModeFor(player.currentMediaItem)
                 updateIdleStopSchedule()
@@ -211,6 +215,11 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && player.isPlaying) {
+                    scheduleLookaheadPreCacheIfReady()
+                } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+                    cancelLookaheadPreCache()
+                }
                 updateWakeModeFor(player.currentMediaItem)
                 updateIdleStopSchedule()
             }
@@ -221,11 +230,17 @@ class PlaybackService : MediaLibraryService() {
                     failoverJob = null
                     failoverMediaId = null
                 }
+                if (mediaItem?.mediaId != preCacheForMediaId) {
+                    cancelLookaheadPreCache()
+                }
                 if (mediaItem?.mediaId != pendingNetworkRetryMediaId) {
                     clearPendingNetworkRetry()
                 }
                 updateWakeModeFor(mediaItem)
                 applyLoudnessLeveling(mediaItem)
+                if (player.playbackState == Player.STATE_READY && player.isPlaying) {
+                    scheduleLookaheadPreCacheIfReady()
+                }
                 if (mediaItem != null) {
                     val extras = mediaItem.mediaMetadata.extras
                     val offlineOnly = extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false
@@ -355,13 +370,18 @@ class PlaybackService : MediaLibraryService() {
         val alreadyUsedTranscodeFallback = extras?.getBoolean(EXTRA_USED_TRANSCODE_FALLBACK, false) ?: false
         if (!alreadyUsedTranscodeFallback && !transcodeFallbackUrl.isNullOrBlank()) {
             val fallbackBadge = extras?.getString(EXTRA_TRANSCODE_FALLBACK_BADGE) ?: "MP3"
+            val fallbackCacheKey = extras?.getString(EXTRA_TRANSCODE_FALLBACK_CACHE_KEY)
             val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
                 remove(EXTRA_TRANSCODE_FALLBACK_URL)
                 putBoolean(EXTRA_USED_TRANSCODE_FALLBACK, true)
                 putString(EXTRA_PLAYBACK_FORMAT_LABEL, fallbackBadge)
+                if (!fallbackCacheKey.isNullOrBlank()) {
+                    putString(EXTRA_CACHE_KEY, fallbackCacheKey)
+                }
             }
             val updatedItem = current.buildUpon()
                 .setUri(transcodeFallbackUrl.toUri())
+                .setCustomCacheKey(fallbackCacheKey)
                 .setMediaMetadata(
                     current.mediaMetadata.buildUpon()
                         .setExtras(nextExtras)
@@ -377,13 +397,18 @@ class PlaybackService : MediaLibraryService() {
         val alreadyUsedFallback = extras?.getBoolean(EXTRA_USED_DIRECT_FALLBACK, false) ?: false
         if (alreadyUsedFallback || fallbackUrl.isNullOrBlank()) return false
         val directBadge = extras?.getString(EXTRA_DIRECT_FALLBACK_BADGE) ?: "DIRECT"
+        val directCacheKey = extras?.getString(EXTRA_DIRECT_FALLBACK_CACHE_KEY)
         val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
             remove(EXTRA_DIRECT_FALLBACK_URL)
             putBoolean(EXTRA_USED_DIRECT_FALLBACK, true)
             putString(EXTRA_PLAYBACK_FORMAT_LABEL, directBadge)
+            if (!directCacheKey.isNullOrBlank()) {
+                putString(EXTRA_CACHE_KEY, directCacheKey)
+            }
         }
         val updatedItem = current.buildUpon()
             .setUri(fallbackUrl.toUri())
+            .setCustomCacheKey(directCacheKey)
             .setMediaMetadata(
                 current.mediaMetadata.buildUpon()
                     .setExtras(nextExtras)
@@ -528,6 +553,70 @@ class PlaybackService : MediaLibraryService() {
             else -> C.WAKE_MODE_LOCAL
         }
         player.setWakeMode(targetMode)
+    }
+
+    private fun cancelLookaheadPreCache() {
+        preCacheJob?.cancel()
+        preCacheJob = null
+        preCacheForMediaId = null
+    }
+
+    private fun scheduleLookaheadPreCacheIfReady() {
+        if (!::player.isInitialized || player.playbackState != Player.STATE_READY || !player.isPlaying) {
+            return
+        }
+        val current = player.currentMediaItem ?: return
+        val currentScheme = current.localConfiguration?.uri?.scheme
+        if (!StreamCacheKeys.isRemoteScheme(currentScheme)) return
+        if (preCacheJob?.isActive == true && preCacheForMediaId == current.mediaId) return
+
+        val targets = collectLookaheadTargets()
+        if (targets.isEmpty()) return
+
+        cancelLookaheadPreCache()
+        preCacheForMediaId = current.mediaId
+        preCacheJob = serviceScope.launch {
+            for ((uri, cacheKey) in targets) {
+                streamCacheManager.preCacheTrack(
+                    uri = uri,
+                    cacheKey = cacheKey,
+                    maxBytes = StreamCacheManager.DEFAULT_PRECACHE_MAX_BYTES
+                )
+            }
+        }
+    }
+
+    private fun collectLookaheadTargets(): List<Pair<android.net.Uri, String>> {
+        val count = player.mediaItemCount
+        if (count <= 1) return emptyList()
+        val result = ArrayList<Pair<android.net.Uri, String>>(PRECACHE_LOOKAHEAD_COUNT)
+        val candidateIndices = LinkedHashSet<Int>()
+        val nextIdx = player.nextMediaItemIndex
+        if (nextIdx != C.INDEX_UNSET && nextIdx in 0 until count) {
+            candidateIndices.add(nextIdx)
+        }
+        val seqNext = player.currentMediaItemIndex + 1
+        if (seqNext in 0 until count && candidateIndices.size < PRECACHE_LOOKAHEAD_COUNT) {
+            candidateIndices.add(seqNext)
+        }
+        val seqNext2 = player.currentMediaItemIndex + 2
+        if (!player.shuffleModeEnabled && seqNext2 in 0 until count && candidateIndices.size < PRECACHE_LOOKAHEAD_COUNT) {
+            candidateIndices.add(seqNext2)
+        }
+        for (idx in candidateIndices) {
+            val item = player.getMediaItemAt(idx)
+            val uri = item.localConfiguration?.uri ?: continue
+            if (!StreamCacheKeys.isRemoteScheme(uri.scheme)) continue
+            val isOffline = item.mediaMetadata.extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false
+            if (isOffline) continue
+            val cacheKey = item.mediaMetadata.extras?.getString(EXTRA_CACHE_KEY)
+                ?.takeIf { it.isNotBlank() }
+                ?: item.localConfiguration?.customCacheKey
+                ?.takeIf { it.isNotBlank() }
+                ?: continue
+            result.add(uri to cacheKey)
+        }
+        return result
     }
 
     private fun updateIdleStopSchedule() {
@@ -692,6 +781,7 @@ class PlaybackService : MediaLibraryService() {
         }
         failoverJob?.cancel()
         failoverJob = null
+        cancelLookaheadPreCache()
         idleStopJob?.cancel()
         idleStopJob = null
         mediaLibrarySession?.run {
@@ -707,11 +797,14 @@ class PlaybackService : MediaLibraryService() {
         const val ROOT_ID = "root"
         const val DOWNLOADED_NODE_ID = "downloaded"
         const val ACTION_OPEN_PLAYER = "io.github.wristtunes.action.OPEN_PLAYER"
+        const val EXTRA_CACHE_KEY = "extra_cache_key"
         const val EXTRA_TRANSCODE_FALLBACK_URL = "extra_transcode_fallback_url"
         const val EXTRA_TRANSCODE_FALLBACK_BADGE = "extra_transcode_fallback_badge"
+        const val EXTRA_TRANSCODE_FALLBACK_CACHE_KEY = "extra_transcode_fallback_cache_key"
         const val EXTRA_USED_TRANSCODE_FALLBACK = "extra_used_transcode_fallback"
         const val EXTRA_DIRECT_FALLBACK_URL = "extra_direct_fallback_url"
         const val EXTRA_DIRECT_FALLBACK_BADGE = "extra_direct_fallback_badge"
+        const val EXTRA_DIRECT_FALLBACK_CACHE_KEY = "extra_direct_fallback_cache_key"
         const val EXTRA_USED_DIRECT_FALLBACK = "extra_used_direct_fallback"
         const val EXTRA_PLAYBACK_FORMAT_LABEL = "extra_playback_format_label"
         const val EXTRA_GAIN_DB = "extra_gain_db"
@@ -728,6 +821,7 @@ class PlaybackService : MediaLibraryService() {
         private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 4_000
         private const val TARGET_BUFFER_BYTES = 6 * 1024 * 1024
         private const val IDLE_STOP_DELAY_MS = 5 * 60 * 1_000L
+        private const val PRECACHE_LOOKAHEAD_COUNT = 2
         private val FAILOVER_HTTP_STATUS_CODES = setOf(502, 503, 504)
     }
 }

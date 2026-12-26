@@ -1,0 +1,382 @@
+package io.github.wristtunes.playback
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.FileDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSink
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.ContentMetadata
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import io.github.wristtunes.data.model.DownloadQuality
+import io.github.wristtunes.data.model.StreamQuality
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
+import okhttp3.OkHttpClient
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InterruptedIOException
+
+/**
+ * Produces stable, origin- and token-independent Media3 cache keys so rotating `X-Plex-Token`
+ * headers or changing `plex.direct` hosts still hit the rolling stream cache cleanly.
+ */
+object StreamCacheKeys {
+    const val PREFIX = "plex_stream_"
+    const val VARIANT_MP3_FALLBACK = "mp3fb"
+    const val VARIANT_DIRECT_FALLBACK = "directfb"
+
+    fun forTrack(
+        ratingKey: String,
+        qualityTier: String,
+        variant: String? = null
+    ): String {
+        val safeKey = ratingKey.trim()
+        val safeTier = qualityTier.trim().uppercase()
+        return if (variant.isNullOrBlank()) {
+            "${PREFIX}${safeKey}_${safeTier}"
+        } else {
+            "${PREFIX}${safeKey}_${safeTier}_${variant.trim().lowercase()}"
+        }
+    }
+
+    fun qualityTierForStream(quality: StreamQuality): String = quality.name
+
+    fun qualityTierForDownload(quality: DownloadQuality): String = quality.name
+
+    fun isLocalScheme(scheme: String?): Boolean = when (scheme?.lowercase()) {
+        "file", "content", "android.resource", "asset" -> true
+        else -> false
+    }
+
+    fun isRemoteScheme(scheme: String?): Boolean = when (scheme?.lowercase()) {
+        "http", "https" -> true
+        else -> false
+    }
+}
+
+/**
+ * Abstraction for reading fully-cached entries out of Media3 [SimpleCache], kept pure so
+ * cache-to-offline promotion logic is directly unit-testable on the JVM.
+ */
+interface CachePromotionSource {
+    fun cachedContentLength(cacheKey: String): Long?
+    fun isFullyCached(cacheKey: String, contentLength: Long): Boolean
+    fun copyCachedToFile(cacheKey: String, contentLength: Long, output: FileOutputStream): Long
+}
+
+object CachePromotionHelper {
+    /**
+     * Copies a fully cached entry into [targetFile] via [tempFile] without touching the network.
+     * Returns `true` only when the full known content length was written and atomically renamed.
+     */
+    fun promoteIfFullyCached(
+        source: CachePromotionSource,
+        cacheKey: String,
+        tempFile: File,
+        targetFile: File
+    ): Boolean {
+        if (cacheKey.isBlank()) return false
+        val contentLength = source.cachedContentLength(cacheKey) ?: return false
+        if (contentLength <= 0L || !source.isFullyCached(cacheKey, contentLength)) {
+            return false
+        }
+        tempFile.delete()
+        var finalized = false
+        return try {
+            val copied = FileOutputStream(tempFile).use { output ->
+                val count = source.copyCachedToFile(cacheKey, contentLength, output)
+                output.fd.sync()
+                count
+            }
+            if (copied != contentLength || tempFile.length() != contentLength) {
+                return false
+            }
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            finalized = tempFile.renameTo(targetFile)
+            finalized
+        } catch (_: Exception) {
+            false
+        } finally {
+            if (!finalized) {
+                tempFile.delete()
+            }
+        }
+    }
+}
+
+/**
+ * Routes local URIs (`file://`, `content://`, `asset://`, `android.resource://`) straight
+ * through [DefaultDataSource] so offline tracks NEVER touch [SimpleCache], while remote HTTP(S)
+ * streams flow through [CacheDataSource].
+ */
+@OptIn(UnstableApi::class)
+private class SchemeAwareCacheDataSource(
+    private val localDataSource: DataSource,
+    private val cachedRemoteDataSource: DataSource
+) : DataSource {
+
+    private var activeSource: DataSource? = null
+    private val listeners = ArrayList<TransferListener>()
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        listeners.add(transferListener)
+        localDataSource.addTransferListener(transferListener)
+        cachedRemoteDataSource.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val chosen = if (StreamCacheKeys.isRemoteScheme(dataSpec.uri.scheme)) {
+            cachedRemoteDataSource
+        } else {
+            localDataSource
+        }
+        activeSource = chosen
+        return chosen.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val source = activeSource ?: error("DataSource is not open")
+        return source.read(buffer, offset, length)
+    }
+
+    override fun getUri(): Uri? = activeSource?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        activeSource?.responseHeaders.orEmpty()
+
+    override fun close() {
+        try {
+            activeSource?.close()
+        } finally {
+            activeSource = null
+        }
+    }
+}
+
+/**
+ * Process-wide manager owning the singleton 64 MB LRU Media3 [SimpleCache], scheme-aware
+ * playback [DataSource.Factory], LTE lookahead pre-cacher, and cache-to-offline promoter.
+ *
+ * NEVER instantiate more than one [SimpleCache] on the same cache directory.
+ */
+@OptIn(UnstableApi::class)
+class StreamCacheManager(
+    context: Context,
+    private val okHttpClient: OkHttpClient
+) {
+    private val appContext = context.applicationContext
+    private val cacheDir = File(appContext.cacheDir, CACHE_DIR_NAME)
+    private val databaseProvider by lazy { StandaloneDatabaseProvider(appContext) }
+    private val cacheEvictor by lazy { LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES) }
+
+    val cache: SimpleCache by lazy {
+        cacheDir.mkdirs()
+        SimpleCache(cacheDir, cacheEvictor, databaseProvider)
+    }
+
+    private val cacheKeyFactory = CacheKeyFactory { dataSpec ->
+        dataSpec.key?.takeIf { it.isNotBlank() } ?: dataSpec.uri.toString()
+    }
+
+    private val _usedBytes = MutableStateFlow(0L)
+    val usedBytes: StateFlow<Long> = _usedBytes.asStateFlow()
+
+    private val upstreamHttpFactory: OkHttpDataSource.Factory by lazy {
+        OkHttpDataSource.Factory(okHttpClient)
+    }
+
+    private val cacheDataSourceFactory: CacheDataSource.Factory by lazy {
+        CacheDataSource.Factory()
+            .setCache(cache)
+            .setCacheKeyFactory(cacheKeyFactory)
+            .setUpstreamDataSourceFactory(upstreamHttpFactory)
+            .setCacheReadDataSourceFactory(FileDataSource.Factory())
+            .setCacheWriteDataSinkFactory(
+                CacheDataSink.Factory()
+                    .setCache(cache)
+                    .setFragmentSize(CACHE_FRAGMENT_BYTES)
+            )
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    private val cacheReadOnlyFactory: CacheDataSource.Factory by lazy {
+        CacheDataSource.Factory()
+            .setCache(cache)
+            .setCacheKeyFactory(cacheKeyFactory)
+            .setUpstreamDataSourceFactory(null)
+            .setCacheReadDataSourceFactory(FileDataSource.Factory())
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
+    }
+
+    private val localDataSourceFactory: DefaultDataSource.Factory by lazy {
+        DefaultDataSource.Factory(appContext, FileDataSource.Factory())
+    }
+
+    val playbackDataSourceFactory: DataSource.Factory = DataSource.Factory {
+        SchemeAwareCacheDataSource(
+            localDataSource = localDataSourceFactory.createDataSource(),
+            cachedRemoteDataSource = cacheDataSourceFactory.createDataSource()
+        )
+    }
+
+    private val promotionSource = object : CachePromotionSource {
+        override fun cachedContentLength(cacheKey: String): Long? {
+            val len = ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))
+            return len.takeIf { it != C.LENGTH_UNSET.toLong() && it > 0L }
+        }
+
+        override fun isFullyCached(cacheKey: String, contentLength: Long): Boolean =
+            cache.isCached(cacheKey, 0L, contentLength)
+
+        override fun copyCachedToFile(
+            cacheKey: String,
+            contentLength: Long,
+            output: FileOutputStream
+        ): Long {
+            val dataSource = cacheReadOnlyFactory.createDataSource()
+            val dataSpec = DataSpec.Builder()
+                .setUri(Uri.parse("cache:///$cacheKey"))
+                .setKey(cacheKey)
+                .setPosition(0L)
+                .setLength(contentLength)
+                .build()
+            var copied = 0L
+            val buffer = ByteArray(COPY_BUFFER_BYTES)
+            try {
+                dataSource.open(dataSpec)
+                while (copied < contentLength) {
+                    val toRead = minOf(buffer.size.toLong(), contentLength - copied).toInt()
+                    val read = dataSource.read(buffer, 0, toRead)
+                    if (read == C.RESULT_END_OF_INPUT) break
+                    output.write(buffer, 0, read)
+                    copied += read
+                }
+            } finally {
+                runCatching { dataSource.close() }
+            }
+            return copied
+        }
+    }
+
+    fun refreshUsedBytes(): Long {
+        val bytes = runCatching { cache.cacheSpace.coerceAtLeast(0L) }.getOrDefault(0L)
+        _usedBytes.value = bytes
+        return bytes
+    }
+
+    suspend fun clear(): Long = withContext(Dispatchers.IO) {
+        runCatching {
+            val keys = cache.keys.toList()
+            keys.forEach { key ->
+                runCatching { cache.removeResource(key) }
+            }
+        }
+        refreshUsedBytes()
+    }
+
+    suspend fun tryPromoteToFile(
+        cacheKey: String,
+        tempFile: File,
+        targetFile: File
+    ): Boolean = withContext(Dispatchers.IO) {
+        val promoted = runCatching {
+            CachePromotionHelper.promoteIfFullyCached(
+                source = promotionSource,
+                cacheKey = cacheKey,
+                tempFile = tempFile,
+                targetFile = targetFile
+            )
+        }.getOrDefault(false)
+        if (promoted) {
+            refreshUsedBytes()
+        }
+        promoted
+    }
+
+    /**
+     * Pre-fetches up to [maxBytes] (or full track when smaller) into [SimpleCache] using Media3
+     * [CacheWriter] while the LTE modem is already active. Cancels immediately when the caller's
+     * coroutine job is cancelled.
+     */
+    suspend fun preCacheTrack(
+        uri: Uri,
+        cacheKey: String,
+        maxBytes: Long = DEFAULT_PRECACHE_MAX_BYTES
+    ) = withContext(Dispatchers.IO) {
+        if (!StreamCacheKeys.isRemoteScheme(uri.scheme) || cacheKey.isBlank()) return@withContext
+
+        val knownLength = runCatching {
+            ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))
+                .takeIf { it != C.LENGTH_UNSET.toLong() && it > 0L }
+        }.getOrNull()
+
+        val targetLength = if (knownLength != null) minOf(knownLength, maxBytes) else maxBytes
+        if (runCatching { cache.isCached(cacheKey, 0L, targetLength) }.getOrDefault(false)) {
+            return@withContext
+        }
+
+        val dataSpec = DataSpec.Builder()
+            .setUri(uri)
+            .setKey(cacheKey)
+            .setPosition(0L)
+            .setLength(targetLength)
+            .build()
+
+        val cacheDataSource = cacheDataSourceFactory.createDataSource()
+        val writer = CacheWriter(
+            cacheDataSource,
+            dataSpec,
+            ByteArray(COPY_BUFFER_BYTES),
+            null
+        )
+
+        val job = coroutineContext[kotlinx.coroutines.Job]
+        val handle = job?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                writer.cancel()
+            }
+        }
+        try {
+            writer.cache()
+            refreshUsedBytes()
+        } catch (cancelled: CancellationException) {
+            writer.cancel()
+            throw cancelled
+        } catch (_: InterruptedIOException) {
+            // Cancelled mid-transfer by a newer track transition or pause.
+        } catch (_: Exception) {
+            // Best-effort pre-cache must never disrupt active playback.
+        } finally {
+            handle?.dispose()
+        }
+    }
+
+    companion object {
+        const val CACHE_DIR_NAME = "media3_stream_cache"
+        const val MAX_CACHE_BYTES = 64L * 1024L * 1024L
+        const val DEFAULT_PRECACHE_MAX_BYTES = 8L * 1024L * 1024L
+        private const val CACHE_FRAGMENT_BYTES = 2L * 1024L * 1024L
+        private const val COPY_BUFFER_BYTES = 16 * 1024
+    }
+}

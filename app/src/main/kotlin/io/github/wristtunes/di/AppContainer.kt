@@ -13,6 +13,7 @@ import io.github.wristtunes.data.update.AppSelfUpdater
 import io.github.wristtunes.data.update.GitHubReleaseChecker
 import io.github.wristtunes.playback.AudioRoutingGuard
 import io.github.wristtunes.playback.PlaybackController
+import io.github.wristtunes.playback.StreamCacheManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -129,6 +130,13 @@ class AppContainer(context: Context) {
     val downloadController = DownloadController(context = appContext)
 
     val audioRoutingGuard = AudioRoutingGuard(context = appContext)
+
+    // Singleton process-wide 64 MB LRU Media3 SimpleCache shared by PlaybackService,
+    // LTE lookahead pre-cacher, OfflineDownloadService promotion, and Settings UI.
+    val streamCacheManager = StreamCacheManager(
+        context = appContext,
+        okHttpClient = httpClient
+    )
 
     val playbackController = PlaybackController(
         context = appContext,
