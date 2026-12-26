@@ -19,7 +19,6 @@ lifecycle = "2.9.4"
 tiles = "1.5.0"
 protolayout = "1.3.0"
 concurrentFutures = "1.3.0"
-workManager = "2.12.0"
 junit = "4.13.2"
 
 [libraries]
@@ -51,7 +50,6 @@ horologist-compose-layout = { group = "com.google.android.horologist", name = "h
 horologist-compose-material = { group = "com.google.android.horologist", name = "horologist-compose-material", version.ref = "horologist" }
 horologist-media = { group = "com.google.android.horologist", name = "horologist-media", version.ref = "horologist" }
 horologist-media-ui = { group = "com.google.android.horologist", name = "horologist-media-ui", version.ref = "horologist" }
-horologist-media-data = { group = "com.google.android.horologist", name = "horologist-media-data", version.ref = "horologist" }
 horologist-audio = { group = "com.google.android.horologist", name = "horologist-audio", version.ref = "horologist" }
 horologist-audio-ui = { group = "com.google.android.horologist", name = "horologist-audio-ui", version.ref = "horologist" }
 horologist-tiles = { group = "com.google.android.horologist", name = "horologist-tiles", version.ref = "horologist" }
@@ -74,9 +72,6 @@ room-compiler = { group = "androidx.room", name = "room-compiler", version.ref =
 
 # DataStore
 datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
-
-# WorkManager
-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workManager" }
 
 # Networking & Serialization
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }

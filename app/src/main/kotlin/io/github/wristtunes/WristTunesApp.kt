@@ -4,37 +4,38 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import io.github.wristtunes.data.update.UpdateCheckWorker
+import coil3.request.crossfade
 import io.github.wristtunes.di.AppContainer
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 class WristTunesApp : Application(), SingletonImageLoader.Factory {
 
     lateinit var container: AppContainer
         private set
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
         container.playbackController.connect()
-        appScope.launch {
-            val settings = container.settingsRepository.settingsFlow.first()
-            UpdateCheckWorker.syncSchedule(
-                context = this@WristTunesApp,
-                enabled = settings.autoCheckUpdates
-            )
-        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         return ImageLoader.Builder(context)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, MEMORY_CACHE_PERCENT)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(DISK_CACHE_MAX_BYTES)
+                    .build()
+            }
+            .crossfade(false)
             .components {
                 add(
                     OkHttpNetworkFetcherFactory(
@@ -43,5 +44,10 @@ class WristTunesApp : Application(), SingletonImageLoader.Factory {
                 )
             }
             .build()
+    }
+
+    companion object {
+        private const val MEMORY_CACHE_PERCENT = 0.15
+        private const val DISK_CACHE_MAX_BYTES = 16L * 1024L * 1024L
     }
 }

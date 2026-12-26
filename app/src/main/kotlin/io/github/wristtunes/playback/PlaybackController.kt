@@ -69,6 +69,11 @@ class PlaybackController(
     private var controller: MediaController? = null
     private var tickerJob: Job? = null
 
+    @Volatile
+    private var isUiActive: Boolean = false
+    @Volatile
+    private var queueGeneration: Long = 0L
+
     private var cachedArtworkKey: Triple<String, String?, String?>? = null
     private var cachedArtworkModel: Any? = null
 
@@ -109,37 +114,36 @@ class PlaybackController(
         }
     }
 
+    fun setUiActive(active: Boolean) {
+        if (isUiActive == active) return
+        isUiActive = active
+        val player = controller
+        if (active && player != null) {
+            syncStateFromPlayer(player)
+            ensureTickerIfNeeded(player)
+        } else if (!active) {
+            tickerJob?.cancel()
+            tickerJob = null
+        }
+    }
+
     suspend fun playTracks(
         tracks: List<MediaTrack>,
         startIndex: Int = 0,
         offlineOnly: Boolean = false,
         enableShuffle: Boolean = false
-    ): Result<Unit> = runCatching {
+    ): Result<Long> = runCatching {
         require(tracks.isNotEmpty()) { "Queue is empty." }
         ensureInitialized()
         val settings = settingsRepository.settingsFlow.first()
 
-        val (resolvedItems, mappedStartIndex) = withContext(Dispatchers.IO) {
-            val targetIdx = startIndex.coerceIn(0, tracks.lastIndex)
-            val items = mutableListOf<MediaItem>()
-            var resolvedStart: Int? = null
-            tracks.forEachIndexed { idx, track ->
-                val resolved = offlineRepository.resolver.resolve(
-                    track = track,
-                    offlineOnly = offlineOnly,
-                    baseUrl = settings.activeBaseUrl,
-                    streamQuality = settings.streamQuality
-                )
-                val item = buildMediaItem(track, resolved, settings.activeBaseUrl)
-                if (item != null) {
-                    if (resolvedStart == null && idx >= targetIdx) {
-                        resolvedStart = items.size
-                    }
-                    items.add(item)
-                }
-            }
-            items to (resolvedStart ?: 0)
-        }
+        val (resolvedItems, mappedStartIndex) = resolveMediaItems(
+            tracks = tracks,
+            startIndex = startIndex,
+            offlineOnly = offlineOnly,
+            baseUrl = settings.activeBaseUrl,
+            streamQuality = settings.streamQuality
+        )
 
         if (resolvedItems.isEmpty()) {
             val msg = if (offlineOnly) {
@@ -154,13 +158,71 @@ class PlaybackController(
         val safeStart = mappedStartIndex.coerceIn(0, resolvedItems.lastIndex)
         withContext(Dispatchers.Main.immediate) {
             val player = requireController()
+            val newGeneration = ++queueGeneration
             player.shuffleModeEnabled = enableShuffle
             player.setMediaItems(resolvedItems, safeStart, 0L)
             player.prepare()
             player.play()
             syncStateFromPlayer(player)
             ensureTickerIfNeeded(player)
+            newGeneration
         }
+    }
+
+    /**
+     * Appends remaining paginated tracks to the active ExoPlayer queue only if the queue
+     * started with [expectedGeneration] is still active.
+     */
+    suspend fun appendTracksIfQueueMatches(
+        expectedGeneration: Long,
+        tracks: List<MediaTrack>,
+        offlineOnly: Boolean = false
+    ) {
+        if (tracks.isEmpty() || queueGeneration != expectedGeneration) return
+        ensureInitialized()
+        val settings = settingsRepository.settingsFlow.first()
+        val (resolvedItems, _) = resolveMediaItems(
+            tracks = tracks,
+            startIndex = 0,
+            offlineOnly = offlineOnly,
+            baseUrl = settings.activeBaseUrl,
+            streamQuality = settings.streamQuality
+        )
+        if (resolvedItems.isEmpty()) return
+        withContext(Dispatchers.Main.immediate) {
+            if (queueGeneration != expectedGeneration) return@withContext
+            val player = controller ?: return@withContext
+            player.addMediaItems(resolvedItems)
+            syncStateFromPlayer(player)
+        }
+    }
+
+    private suspend fun resolveMediaItems(
+        tracks: List<MediaTrack>,
+        startIndex: Int,
+        offlineOnly: Boolean,
+        baseUrl: String,
+        streamQuality: io.github.wristtunes.data.model.StreamQuality
+    ): Pair<List<MediaItem>, Int> = withContext(Dispatchers.IO) {
+        val targetIdx = startIndex.coerceIn(0, tracks.lastIndex)
+        val items = mutableListOf<MediaItem>()
+        var resolvedStart: Int? = null
+        tracks.forEachIndexed { idx, track ->
+            val resolved = offlineRepository.resolver.resolve(
+                track = track,
+                offlineOnly = offlineOnly,
+                baseUrl = baseUrl,
+                streamQuality = streamQuality
+            )
+            val item = buildMediaItem(track, resolved, baseUrl)
+            if (item != null) {
+                if (resolvedStart == null && idx >= targetIdx) {
+                    resolvedStart = items.size
+                }
+                items.add(item)
+            }
+        }
+        items to (resolvedStart ?: 0)
     }
 
     private fun buildMediaItem(
@@ -197,7 +259,7 @@ class PlaybackController(
             }
 
             is ResolvedPlaybackSource.RemoteStream -> {
-                val artworkUrl = MediaUrlBuilder.buildArtworkUrl(baseUrl, track.thumbPath, sizePx = 320)
+                val artworkUrl = MediaUrlBuilder.buildArtworkUrl(baseUrl, track.thumbPath, sizePx = 256)
                 val artUri = artworkUrl?.toUri()
                 MediaItem.Builder()
                     .setMediaId(track.ratingKey)
@@ -351,12 +413,12 @@ class PlaybackController(
     }
 
     private fun ensureTickerIfNeeded(player: Player) {
-        if (player.isPlaying) {
+        if (player.isPlaying && isUiActive) {
             if (tickerJob?.isActive != true) {
                 tickerJob = scope.launch {
                     while (true) {
                         val active = controller ?: break
-                        if (!active.isPlaying) break
+                        if (!active.isPlaying || !isUiActive) break
                         syncPositionOnly(active)
                         delay(250L)
                     }

@@ -1,5 +1,6 @@
 package io.github.wristtunes.data.update
 
+import android.app.job.JobScheduler
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -102,8 +103,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
 }
 
 /**
- * Protected system broadcast receiver run after OTA self-updates so the periodic
- * charger-only update check and Quick Resume tile survive package replacement cleanly.
+ * Protected system broadcast receiver run after OTA self-updates so stale update badges
+ * are cleared and the Quick Resume tile refreshes cleanly.
  */
 class PackageReplacedReceiver : BroadcastReceiver() {
 
@@ -114,6 +115,16 @@ class PackageReplacedReceiver : BroadcastReceiver() {
 
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
+                // Clean up any orphaned WorkManager JobScheduler jobs / DB left over from <= v0.2.0.
+                runCatching {
+                    val jobScheduler = appContext.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
+                    jobScheduler?.allPendingJobs
+                        ?.filter { it.service.className.startsWith("androidx.work.") }
+                        ?.forEach { jobScheduler.cancel(it.id) }
+                    appContext.noBackupFilesDir.listFiles()
+                        ?.filter { it.name.startsWith("androidx.work.workdb") }
+                        ?.forEach { it.delete() }
+                }
                 runCatching {
                     TileService.getUpdater(appContext)
                         .requestUpdate(QuickResumeTileService::class.java)
@@ -125,17 +136,6 @@ class PackageReplacedReceiver : BroadcastReceiver() {
                     if (cached != null && !VersionComparator.isNewer(cached.tagName, BuildConfig.VERSION_NAME)) {
                         settingsRepo.clearCachedAvailableUpdate()
                     }
-                    UpdateCheckWorker.syncSchedule(
-                        context = appContext,
-                        enabled = settings.autoCheckUpdates,
-                        replaceExisting = true
-                    )
-                } else {
-                    UpdateCheckWorker.syncSchedule(
-                        context = appContext,
-                        enabled = true,
-                        replaceExisting = true
-                    )
                 }
             } finally {
                 pendingResult.finish()

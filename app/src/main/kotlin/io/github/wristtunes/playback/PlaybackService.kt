@@ -20,6 +20,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -42,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -67,6 +69,7 @@ class PlaybackService : MediaLibraryService() {
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var failoverJob: Job? = null
     private var failoverMediaId: String? = null
+    private var idleStopJob: Job? = null
     private var networkCallbackRegistered = false
     @Volatile
     private var activeNetwork: Network? = null
@@ -142,11 +145,26 @@ class PlaybackService : MediaLibraryService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        // Burst-friendly LoadControl: starts playback quickly (~2s), then buffers up to
+        // 180s / 6 MB so a 128 kbps MP3 pulls in one burst and lets the LTE modem drop to idle.
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                MIN_BUFFER_MS,
+                MAX_BUFFER_MS,
+                BUFFER_FOR_PLAYBACK_MS,
+                BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+            )
+            .setTargetBufferBytes(TARGET_BUFFER_BYTES)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(0, false)
+            .build()
+
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setWakeMode(C.WAKE_MODE_NONE)
             .build()
 
         networkCallbackRegistered = runCatching {
@@ -158,6 +176,18 @@ class PlaybackService : MediaLibraryService() {
                 if (isPlaying) {
                     clearPendingNetworkRetry()
                 }
+                updateWakeModeFor(player.currentMediaItem)
+                updateIdleStopSchedule()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                updateWakeModeFor(player.currentMediaItem)
+                updateIdleStopSchedule()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                updateWakeModeFor(player.currentMediaItem)
+                updateIdleStopSchedule()
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -401,9 +431,43 @@ class PlaybackService : MediaLibraryService() {
         val isRemote = mediaItem?.localConfiguration?.uri?.scheme
             ?.let { it.equals("http", ignoreCase = true) || it.equals("https", ignoreCase = true) }
             ?: false
-        // Hold WifiLock only for remote streaming over Wi-Fi; keep WAKE_MODE_LOCAL on LTE or
-        // during Wi-Fi -> LTE handoffs so the watch never clings to a dying Wi-Fi radio.
-        player.setWakeMode(if (isRemote && isOnWifi) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
+        val activelyStreaming = player.playWhenReady &&
+            player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED
+        // Hold WifiLock only while actively streaming remote audio over Wi-Fi.
+        // Drop to WAKE_MODE_LOCAL for offline file:// and LTE, and WAKE_MODE_NONE when paused/idle.
+        val targetMode = when {
+            !activelyStreaming -> C.WAKE_MODE_NONE
+            isRemote && isOnWifi -> C.WAKE_MODE_NETWORK
+            else -> C.WAKE_MODE_LOCAL
+        }
+        player.setWakeMode(targetMode)
+    }
+
+    private fun updateIdleStopSchedule() {
+        val active = ::player.isInitialized &&
+            (player.isPlaying ||
+                (player.playWhenReady &&
+                    player.playbackState != Player.STATE_IDLE &&
+                    player.playbackState != Player.STATE_ENDED))
+        if (active) {
+            idleStopJob?.cancel()
+            idleStopJob = null
+        } else if (idleStopJob?.isActive != true) {
+            idleStopJob = serviceScope.launch(Dispatchers.Main.immediate) {
+                delay(IDLE_STOP_DELAY_MS)
+                if (!::player.isInitialized) return@launch
+                val stillIdle = !player.isPlaying &&
+                    (!player.playWhenReady ||
+                        player.playbackState == Player.STATE_IDLE ||
+                        player.playbackState == Player.STATE_ENDED)
+                if (stillIdle) {
+                    player.setWakeMode(C.WAKE_MODE_NONE)
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                    stopSelf()
+                }
+            }
+        }
     }
 
     private val libraryCallback = object : MediaLibrarySession.Callback {
@@ -538,6 +602,8 @@ class PlaybackService : MediaLibraryService() {
         }
         failoverJob?.cancel()
         failoverJob = null
+        idleStopJob?.cancel()
+        idleStopJob = null
         mediaLibrarySession?.run {
             player.release()
             release()
@@ -558,6 +624,12 @@ class PlaybackService : MediaLibraryService() {
         const val EXTRA_ARTWORK_URL = "extra_artwork_url"
         const val EXTRA_OPEN_PLAYER = "extra_open_player"
         private const val MIN_LOADABLE_RETRY_COUNT = 4
+        private const val MIN_BUFFER_MS = 30_000
+        private const val MAX_BUFFER_MS = 180_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 2_000
+        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 4_000
+        private const val TARGET_BUFFER_BYTES = 6 * 1024 * 1024
+        private const val IDLE_STOP_DELAY_MS = 5 * 60 * 1_000L
         private val FAILOVER_HTTP_STATUS_CODES = setOf(502, 503, 504)
     }
 }

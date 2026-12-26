@@ -12,10 +12,13 @@ import io.github.wristtunes.data.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -40,6 +43,9 @@ class AppSelfUpdater(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isBusy = AtomicBoolean(false)
+    private var autoCheckJob: Job? = null
+    @Volatile
+    private var lastFailedAutoCheckMs: Long = 0L
 
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -52,15 +58,21 @@ class AppSelfUpdater(
         ) {
             return
         }
+        autoCheckJob?.cancel()
+        autoCheckJob = null
         scope.launch {
             _state.value = UpdateState.Checking
             when (val result = releaseChecker.checkForUpdate(installedVersion)) {
                 is ReleaseCheckResult.UpdateAvailable -> {
                     settingsRepository.setCachedAvailableUpdate(result.update)
+                    settingsRepository.setLastUpdateCheckEpochMs(System.currentTimeMillis())
+                    lastFailedAutoCheckMs = 0L
                     _state.value = UpdateState.UpdateAvailable(result.update)
                 }
                 is ReleaseCheckResult.UpToDate -> {
                     settingsRepository.clearCachedAvailableUpdate()
+                    settingsRepository.setLastUpdateCheckEpochMs(System.currentTimeMillis())
+                    lastFailedAutoCheckMs = 0L
                     _state.value = UpdateState.UpToDate(result.currentVersion)
                 }
                 is ReleaseCheckResult.Failed -> {
@@ -68,6 +80,88 @@ class AppSelfUpdater(
                 }
             }
         }
+    }
+
+    /**
+     * Piggybacks a throttled 24-hour GitHub Releases check onto foreground app open when
+     * an active validated internet connection is already up (zero background wakeups or jobs).
+     */
+    fun maybeAutoCheckOnForeground(
+        hasValidatedInternet: () -> Boolean,
+        installedVersion: String = BuildConfig.VERSION_NAME,
+        nowMs: () -> Long = { System.currentTimeMillis() }
+    ) {
+        if (autoCheckJob?.isActive == true) return
+        val current = _state.value
+        if (current is UpdateState.Checking ||
+            current is UpdateState.Downloading ||
+            current is UpdateState.Committing
+        ) {
+            return
+        }
+        if (!hasValidatedInternet()) return
+
+        autoCheckJob = scope.launch {
+            val initialSettings = settingsRepository.settingsFlow.first()
+            val initialNow = nowMs()
+            if (!UpdateCheckPolicy.shouldAutoCheck(
+                    autoCheckEnabled = initialSettings.autoCheckUpdates,
+                    hasValidatedInternet = hasValidatedInternet(),
+                    lastCheckEpochMs = initialSettings.lastUpdateCheckEpochMs,
+                    nowEpochMs = initialNow
+                )
+            ) {
+                return@launch
+            }
+            if (lastFailedAutoCheckMs > 0L &&
+                initialNow >= lastFailedAutoCheckMs &&
+                initialNow - lastFailedAutoCheckMs < UpdateCheckPolicy.FAILURE_RETRY_BACKOFF_MS
+            ) {
+                return@launch
+            }
+
+            delay(UpdateCheckPolicy.FOREGROUND_SETTLE_DELAY_MS)
+
+            val latestSettings = settingsRepository.settingsFlow.first()
+            val checkNow = nowMs()
+            val latestState = _state.value
+            if (latestState is UpdateState.Checking ||
+                latestState is UpdateState.Downloading ||
+                latestState is UpdateState.Committing ||
+                !UpdateCheckPolicy.shouldAutoCheck(
+                    autoCheckEnabled = latestSettings.autoCheckUpdates,
+                    hasValidatedInternet = hasValidatedInternet(),
+                    lastCheckEpochMs = latestSettings.lastUpdateCheckEpochMs,
+                    nowEpochMs = checkNow
+                )
+            ) {
+                return@launch
+            }
+
+            when (val result = releaseChecker.checkForUpdate(installedVersion)) {
+                is ReleaseCheckResult.UpdateAvailable -> {
+                    settingsRepository.setCachedAvailableUpdate(result.update)
+                    settingsRepository.setLastUpdateCheckEpochMs(checkNow)
+                    lastFailedAutoCheckMs = 0L
+                    if (_state.value is UpdateState.Idle || _state.value is UpdateState.UpToDate) {
+                        _state.value = UpdateState.UpdateAvailable(result.update)
+                    }
+                }
+                is ReleaseCheckResult.UpToDate -> {
+                    settingsRepository.clearCachedAvailableUpdate()
+                    settingsRepository.setLastUpdateCheckEpochMs(checkNow)
+                    lastFailedAutoCheckMs = 0L
+                }
+                is ReleaseCheckResult.Failed -> {
+                    lastFailedAutoCheckMs = checkNow
+                }
+            }
+        }
+    }
+
+    fun cancelPendingAutoCheck() {
+        autoCheckJob?.cancel()
+        autoCheckJob = null
     }
 
     fun startUpdate(release: AvailableUpdate) {

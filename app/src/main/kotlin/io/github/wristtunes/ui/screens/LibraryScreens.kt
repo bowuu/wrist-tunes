@@ -2,18 +2,25 @@ package io.github.wristtunes.ui.screens
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
@@ -33,8 +40,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -237,6 +249,12 @@ fun TrackListScreen(
     val columnState = rememberResponsiveColumnState()
     var revealedRowKey by remember(title) { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(columnState.state.isScrollInProgress) {
+        if (columnState.state.isScrollInProgress && revealedRowKey != null) {
+            revealedRowKey = null
+        }
+    }
+
     LaunchedEffect(columnState, state, pagination.hasMore, pagination.isLoadingMore, pagination.loadMoreError) {
         val loadedCount = (state as? UiLoadState.Loaded)?.data?.size ?: return@LaunchedEffect
         if (!pagination.hasMore || pagination.isLoadingMore || pagination.loadMoreError != null) {
@@ -324,7 +342,7 @@ fun TrackListScreen(
                         if (pagination.totalCount != null && pagination.totalCount > tracks.size) {
                             item {
                                 Text(
-                                    text = "${tracks.size} of ${pagination.totalCount} · Swipe left",
+                                    text = "${tracks.size} of ${pagination.totalCount} · Swipe or hold",
                                     style = MaterialTheme.typography.caption3,
                                     color = WristTunesPalette.OnSurfaceMuted,
                                     textAlign = TextAlign.Center,
@@ -401,6 +419,7 @@ fun TrackListScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SwipeableTrackRow(
     rowKey: String,
@@ -465,23 +484,45 @@ private fun SwipeableTrackRow(
             }
         }
 
-        val dragModifier = if (hasTrailingAction) {
-            Modifier.draggable(
-                orientation = Orientation.Horizontal,
-                state = rememberDraggableState { delta ->
-                    if (delta < 0f || offsetAnim.value < 0f) {
-                        scope.launch {
-                            offsetAnim.snapTo((offsetAnim.value + delta).coerceIn(-revealWidthPx, 0f))
+        // Handle only left-swipes when closed so Wear OS right-swipe back navigation and
+        // vertical ScalingLazyColumn scrolling remain completely unblocked.
+        val swipeModifier = if (hasTrailingAction) {
+            Modifier.pointerInput(rowKey, isRevealed, revealWidthPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val velocityTracker = VelocityTracker()
+                    velocityTracker.addPosition(down.uptimeMillis, down.position)
+                    var claimedLeftOrClose = false
+                    val dragChange = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                        val movingLeft = overSlop < 0f
+                        val canCloseRight = overSlop > 0f && (isRevealed || offsetAnim.value < -1f)
+                        if (movingLeft || canCloseRight) {
+                            claimedLeftOrClose = true
+                            change.consume()
                         }
                     }
-                },
-                onDragStarted = {
-                    if (!isRevealed) {
-                        onRevealChange(true)
+                    if (!claimedLeftOrClose || dragChange == null) {
+                        return@awaitEachGesture
                     }
-                },
-                onDragStopped = { velocity ->
-                    val shouldOpen = offsetAnim.value < -revealWidthPx * 0.35f || velocity < -300f
+                    velocityTracker.addPosition(dragChange.uptimeMillis, dragChange.position)
+                    val initialDelta = dragChange.positionChange().x
+                    if (initialDelta < 0f || offsetAnim.value < 0f) {
+                        scope.launch {
+                            offsetAnim.snapTo((offsetAnim.value + initialDelta).coerceIn(-revealWidthPx, 0f))
+                        }
+                    }
+                    horizontalDrag(dragChange.id) { change ->
+                        val delta = change.positionChange().x
+                        if (delta < 0f || offsetAnim.value < 0f) {
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            scope.launch {
+                                offsetAnim.snapTo((offsetAnim.value + delta).coerceIn(-revealWidthPx, 0f))
+                            }
+                        }
+                    }
+                    val velocityX = velocityTracker.calculateVelocity().x
+                    val shouldOpen = offsetAnim.value < -revealWidthPx * 0.35f || velocityX < -300f
                     onRevealChange(shouldOpen)
                     scope.launch {
                         offsetAnim.animateTo(
@@ -490,35 +531,55 @@ private fun SwipeableTrackRow(
                         )
                     }
                 }
-            )
+            }
         } else {
             Modifier
         }
 
-        Chip(
-            onClick = {
-                if (offsetAnim.value < -1f || isRevealed) {
-                    onRevealChange(false)
-                    scope.launch {
-                        offsetAnim.animateTo(0f, animationSpec = tween(durationMillis = 160))
-                    }
-                } else {
-                    onPlayClick()
-                }
-            },
+        val duration = FormatUtils.formatDuration(track.durationMs)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 52.dp)
                 .offset { IntOffset(offsetAnim.value.roundToInt(), 0) }
-                .then(dragModifier),
-            label = {
+                .clip(RoundedCornerShape(50))
+                .background(WristTunesPalette.Surface)
+                .then(swipeModifier)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = {
+                        if (offsetAnim.value < -1f || isRevealed) {
+                            onRevealChange(false)
+                            scope.launch {
+                                offsetAnim.animateTo(0f, animationSpec = tween(durationMillis = 160))
+                            }
+                        } else {
+                            onPlayClick()
+                        }
+                    },
+                    onLongClick = if (hasTrailingAction) {
+                        { onRevealChange(!isRevealed) }
+                    } else {
+                        null
+                    }
+                )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ArtworkThumb(
+                model = thumbModel,
+                contentDescription = track.title,
+                size = 28.dp
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title,
+                    style = MaterialTheme.typography.button,
+                    color = WristTunesPalette.OnSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            },
-            secondaryLabel = {
-                val duration = FormatUtils.formatDuration(track.durationMs)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isSaved && !isOfflineMode) {
                         Icon(
@@ -531,19 +592,13 @@ private fun SwipeableTrackRow(
                     }
                     Text(
                         text = "${track.artist} · $duration",
+                        style = MaterialTheme.typography.caption2,
+                        color = WristTunesPalette.OnSurfaceMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            },
-            icon = {
-                ArtworkThumb(
-                    model = thumbModel,
-                    contentDescription = track.title,
-                    size = 28.dp
-                )
-            },
-            colors = ChipDefaults.secondaryChipColors()
-        )
+            }
+        }
     }
 }

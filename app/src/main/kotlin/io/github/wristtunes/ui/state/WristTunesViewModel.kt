@@ -1,6 +1,9 @@
 package io.github.wristtunes.ui.state
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.wristtunes.BuildConfig
@@ -22,7 +25,6 @@ import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.data.repository.PinPollState
 import io.github.wristtunes.data.repository.ServerSelectionResult
 import io.github.wristtunes.data.update.AvailableUpdate
-import io.github.wristtunes.data.update.UpdateCheckWorker
 import io.github.wristtunes.data.update.UpdateState
 import io.github.wristtunes.data.update.VersionComparator
 import io.github.wristtunes.playback.PlaybackUiState
@@ -182,6 +184,26 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         _toastMessage.value = null
     }
 
+    fun onAppForeground() {
+        playbackController.setUiActive(true)
+        appSelfUpdater.maybeAutoCheckOnForeground(hasValidatedInternet = ::hasValidatedInternet)
+    }
+
+    fun onAppBackground() {
+        playbackController.setUiActive(false)
+        appSelfUpdater.cancelPendingAutoCheck()
+    }
+
+    private fun hasValidatedInternet(): Boolean {
+        val cm = getApplication<Application>()
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
     fun artworkUrl(thumbPath: String?, sizePx: Int = 240): String? =
         MediaUrlBuilder.buildArtworkUrl(settings.value.activeBaseUrl, thumbPath, sizePx)
 
@@ -196,28 +218,45 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 _authState.value = AuthUiState.Error(err.message ?: "Unable to request code.")
                 return@launch
             }
-            authRepository.pollForToken(challenge).collect { pollState ->
-                when (pollState) {
-                    is PinPollState.Waiting -> {
-                        _authState.value = AuthUiState.WaitingForLink(pollState.challenge)
-                    }
-                    is PinPollState.Linked -> {
-                        _authState.value = AuthUiState.DiscoveringServers
-                        when (val result = authRepository.discoverAndConnectBestServer(pollState.accountToken)) {
-                            is ServerSelectionResult.Connected -> {
-                                _authState.value = AuthUiState.Linked
-                            }
-                            is ServerSelectionResult.NeedsManualPick -> {
-                                _authState.value = AuthUiState.NeedsServerSelection
-                            }
-                            is ServerSelectionResult.NoServersFound -> {
-                                _authState.value = AuthUiState.Error(result.message)
-                            }
+            collectPinPoll(challenge)
+        }
+    }
+
+    fun pausePinAuth() {
+        pinPollingJob?.cancel()
+        pinPollingJob = null
+    }
+
+    fun resumePinAuthIfNeeded() {
+        val waiting = _authState.value as? AuthUiState.WaitingForLink ?: return
+        if (pinPollingJob?.isActive == true) return
+        pinPollingJob = viewModelScope.launch {
+            collectPinPoll(waiting.challenge)
+        }
+    }
+
+    private suspend fun collectPinPoll(challenge: PinChallenge) {
+        authRepository.pollForToken(challenge).collect { pollState ->
+            when (pollState) {
+                is PinPollState.Waiting -> {
+                    _authState.value = AuthUiState.WaitingForLink(pollState.challenge)
+                }
+                is PinPollState.Linked -> {
+                    _authState.value = AuthUiState.DiscoveringServers
+                    when (val result = authRepository.discoverAndConnectBestServer(pollState.accountToken)) {
+                        is ServerSelectionResult.Connected -> {
+                            _authState.value = AuthUiState.Linked
+                        }
+                        is ServerSelectionResult.NeedsManualPick -> {
+                            _authState.value = AuthUiState.NeedsServerSelection
+                        }
+                        is ServerSelectionResult.NoServersFound -> {
+                            _authState.value = AuthUiState.Error(result.message)
                         }
                     }
-                    is PinPollState.Error -> {
-                        _authState.value = AuthUiState.Error(pollState.message)
-                    }
+                }
+                is PinPollState.Error -> {
+                    _authState.value = AuthUiState.Error(pollState.message)
                 }
             }
         }
@@ -530,11 +569,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
             }.onSuccess { page ->
-                val serverIgnoredOffset = page.tracks.isNotEmpty() &&
-                    loaded.isNotEmpty() &&
-                    page.tracks.size == loaded.size &&
-                    page.tracks.first().ratingKey == loaded.first().ratingKey &&
-                    page.tracks.last().ratingKey == loaded.last().ratingKey
+                val serverIgnoredOffset = PlaylistPaginationHelper.isServerIgnoringOffset(
+                    accumulated = loaded,
+                    pageTracks = page.tracks,
+                    requestedStart = loaded.size
+                )
 
                 val merged = if (serverIgnoredOffset || page.tracks.isEmpty()) {
                     loaded
@@ -609,17 +648,48 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         startIndex: Int,
         offlineOnly: Boolean,
         enableShuffle: Boolean = false,
+        playlistPaginationKey: String? = null,
         onStarted: () -> Unit = {}
     ) {
+        val pagination = _trackPagination.value
+        val shouldExpandPlaylist = !offlineOnly &&
+            playlistPaginationKey != null &&
+            pagination.isPlaylist &&
+            pagination.playlistKey == playlistPaginationKey &&
+            pagination.hasMore
+
         runWithSpeakerGuard {
-            viewModelScope.launch {
-                playbackController.playTracks(
+            playlistActionJob?.cancel()
+            playlistActionJob = viewModelScope.launch {
+                val result = playbackController.playTracks(
                     tracks = tracks,
                     startIndex = startIndex,
                     offlineOnly = offlineOnly,
                     enableShuffle = enableShuffle
-                ).onSuccess {
+                )
+                result.onSuccess { queueGen ->
                     onStarted()
+                    if (shouldExpandPlaylist) {
+                        val allTracks = runCatching {
+                            fetchAllPlaylistTracks(
+                                playlistKey = playlistPaginationKey,
+                                initial = tracks,
+                                totalHint = pagination.totalCount
+                            )
+                        }.getOrNull() ?: return@launch
+                        val remaining = PlaylistPaginationHelper.remainingTracksOutsideWindow(
+                            allTracks = allTracks,
+                            windowStart = 0,
+                            windowCount = tracks.size
+                        )
+                        if (remaining.isNotEmpty()) {
+                            playbackController.appendTracksIfQueueMatches(
+                                expectedGeneration = queueGen,
+                                tracks = remaining,
+                                offlineOnly = false
+                            )
+                        }
+                    }
                 }.onFailure { err ->
                     _toastMessage.value = err.message ?: "Playback failed"
                 }
@@ -630,6 +700,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun requestShuffleTracks(
         loadedTracks: List<MediaTrack>,
         offlineOnly: Boolean,
+        playlistPaginationKey: String? = null,
         onStarted: () -> Unit = {}
     ) {
         if (loadedTracks.isEmpty()) return
@@ -637,30 +708,59 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         val pageSize = MediaServerApi.DEFAULT_PLAYLIST_PAGE_SIZE
         val total = pagination.totalCount ?: 0
 
-        if (!offlineOnly && pagination.isPlaylist && pagination.hasMore && total > pageSize) {
+        if (!offlineOnly &&
+            playlistPaginationKey != null &&
+            pagination.isPlaylist &&
+            pagination.playlistKey == playlistPaginationKey &&
+            pagination.hasMore &&
+            total > pageSize
+        ) {
             runWithSpeakerGuard {
                 playlistActionJob?.cancel()
                 playlistActionJob = viewModelScope.launch {
                     val maxStart = (total - pageSize).coerceAtLeast(0)
                     val randomStart = Random.nextInt(maxStart + 1)
-                    val sample = runCatching {
+                    val fetchedWindow = runCatching {
                         authRepository.executeWithFailover { url, token ->
                             api.getPlaylistTracksPage(
                                 baseUrl = url,
                                 token = token,
-                                playlistRatingKey = pagination.playlistKey,
+                                playlistRatingKey = playlistPaginationKey,
                                 start = randomStart,
                                 size = pageSize
                             )
                         }.tracks
-                    }.getOrNull()?.takeIf { it.isNotEmpty() } ?: loadedTracks
+                    }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+                    val windowStart = if (fetchedWindow != null) randomStart else 0
+                    val sample = fetchedWindow ?: loadedTracks
+
                     playbackController.playTracks(
                         tracks = sample.shuffled(),
                         startIndex = 0,
                         offlineOnly = false,
                         enableShuffle = true
-                    ).onSuccess {
+                    ).onSuccess { queueGen ->
                         onStarted()
+                        val allTracks = runCatching {
+                            fetchAllPlaylistTracks(
+                                playlistKey = playlistPaginationKey,
+                                initial = emptyList(),
+                                totalHint = pagination.totalCount
+                            )
+                        }.getOrNull() ?: return@launch
+                        val remaining = PlaylistPaginationHelper.remainingTracksOutsideWindow(
+                            allTracks = allTracks,
+                            windowStart = windowStart,
+                            windowCount = sample.size
+                        )
+                        if (remaining.isNotEmpty()) {
+                            playbackController.appendTracksIfQueueMatches(
+                                expectedGeneration = queueGen,
+                                tracks = remaining.shuffled(),
+                                offlineOnly = false
+                            )
+                        }
                     }.onFailure { err ->
                         _toastMessage.value = err.message ?: "Playback failed"
                     }
@@ -672,6 +772,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 startIndex = 0,
                 offlineOnly = offlineOnly,
                 enableShuffle = true,
+                playlistPaginationKey = null,
                 onStarted = onStarted
             )
         }
@@ -763,8 +864,14 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             playlistActionJob?.cancel()
             _toastMessage.value = "Queuing full playlist…"
             playlistActionJob = viewModelScope.launch {
-                val allTracks = runCatching { fetchAllPlaylistTracks(playlistKey, tracks) }
-                    .getOrDefault(tracks)
+                val fullResult = runCatching {
+                    fetchAllPlaylistTracks(
+                        playlistKey = playlistKey,
+                        initial = tracks,
+                        totalHint = pagination.totalCount
+                    )
+                }
+                val allTracks = fullResult.getOrDefault(tracks)
                 downloadController.enqueueCollection(
                     collectionKey = OfflineCollectionEntity.playlistKey(playlistKey),
                     collectionType = "playlist",
@@ -772,7 +879,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     collectionSubtitle = "${allTracks.size} tracks",
                     tracks = allTracks
                 )
-                _toastMessage.value = "Downloading ${allTracks.size} tracks"
+                _toastMessage.value = if (fullResult.isSuccess) {
+                    "Downloading ${allTracks.size} tracks"
+                } else {
+                    "Full fetch failed; queuing ${allTracks.size} loaded"
+                }
             }
         } else {
             downloadController.enqueueCollection(
@@ -788,33 +899,22 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     private suspend fun fetchAllPlaylistTracks(
         playlistKey: String,
-        initial: List<MediaTrack>
-    ): List<MediaTrack> {
-        val acc = initial.toMutableList()
-        val pageSize = 100
-        while (true) {
-            val page = authRepository.executeWithFailover { url, token ->
-                api.getPlaylistTracksPage(
-                    baseUrl = url,
-                    token = token,
-                    playlistRatingKey = playlistKey,
-                    start = acc.size,
-                    size = pageSize
-                )
-            }
-            if (page.tracks.isEmpty()) break
-            if (acc.isNotEmpty() &&
-                page.tracks.size == acc.size &&
-                page.tracks.first().ratingKey == acc.first().ratingKey &&
-                page.tracks.last().ratingKey == acc.last().ratingKey
-            ) {
-                break
-            }
-            acc.addAll(page.tracks)
-            val total = page.totalSize
-            if ((total != null && acc.size >= total) || page.tracks.size < pageSize) break
+        initial: List<MediaTrack>,
+        totalHint: Int? = null
+    ): List<MediaTrack> = PlaylistPaginationHelper.collectAllPages(
+        initial = initial,
+        totalHint = totalHint,
+        pageSize = PlaylistPaginationHelper.DEFAULT_FULL_FETCH_PAGE_SIZE
+    ) { start, size ->
+        authRepository.executeWithFailover { url, token ->
+            api.getPlaylistTracksPage(
+                baseUrl = url,
+                token = token,
+                playlistRatingKey = playlistKey,
+                start = start,
+                size = size
+            )
         }
-        return acc
     }
 
     fun deleteOfflineCollection(collectionKey: String) {
@@ -881,13 +981,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleAutoCheckUpdates() {
         viewModelScope.launch {
-            val next = !settings.value.autoCheckUpdates
-            settingsRepository.setAutoCheckUpdates(next)
-            UpdateCheckWorker.syncSchedule(
-                context = getApplication(),
-                enabled = next,
-                replaceExisting = true
-            )
+            settingsRepository.setAutoCheckUpdates(!settings.value.autoCheckUpdates)
         }
     }
 }

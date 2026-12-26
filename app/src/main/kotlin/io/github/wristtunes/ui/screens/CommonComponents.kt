@@ -16,11 +16,14 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -36,6 +39,7 @@ import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.dialog.Alert
 import androidx.wear.compose.material.dialog.Dialog
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import io.github.wristtunes.ui.theme.WristTunesPalette
 
 @Composable
@@ -46,6 +50,16 @@ fun ArtworkThumb(
     size: Dp = 32.dp,
     fallbackIcon: ImageVector = Icons.Rounded.MusicNote
 ) {
+    val context = LocalContext.current
+    val sizePx = with(LocalDensity.current) { size.roundToPx().coerceIn(32, 256) }
+    val request = remember(context, model, sizePx) {
+        model?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(sizePx)
+                .build()
+        }
+    }
     Box(
         modifier = modifier
             .size(size)
@@ -59,9 +73,9 @@ fun ArtworkThumb(
             tint = WristTunesPalette.OnSurfaceMuted,
             modifier = Modifier.size(size * 0.55f)
         )
-        if (model != null) {
+        if (request != null) {
             AsyncImage(
-                model = model,
+                model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

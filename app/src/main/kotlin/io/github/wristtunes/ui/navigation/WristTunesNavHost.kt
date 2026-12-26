@@ -4,9 +4,11 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
@@ -67,26 +69,33 @@ fun WristTunesNavHost(
     val navController = rememberSwipeDismissableNavController()
     val context = LocalContext.current
 
-    val settings by viewModel.settings.collectAsState()
-    val updateState by viewModel.updateState.collectAsState()
-    val availableUpdate by viewModel.availableUpdate.collectAsState()
-    val playbackState by viewModel.playbackState.collectAsState()
-    val downloadState by viewModel.downloadState.collectAsState()
-    val offlineCollections by viewModel.offlineCollections.collectAsState()
-    val offlineStorage by viewModel.offlineStorage.collectAsState()
-    val downloadedKeys by viewModel.downloadedKeys.collectAsState()
-    val authState by viewModel.authState.collectAsState()
-    val playlistsState by viewModel.playlistsState.collectAsState()
-    val recentAlbumsState by viewModel.recentAlbumsState.collectAsState()
-    val artistsState by viewModel.artistsState.collectAsState()
-    val artistAlbumsState by viewModel.artistAlbumsState.collectAsState()
-    val tracksState by viewModel.tracksState.collectAsState()
-    val trackPagination by viewModel.trackPagination.collectAsState()
-    val manualBusy by viewModel.manualAuthBusy.collectAsState()
-    val manualError by viewModel.manualAuthMessage.collectAsState()
-    val serverScanBusy by viewModel.serverScanBusy.collectAsState()
-    val showSpeakerGuard by viewModel.showSpeakerGuardDialog.collectAsState()
-    val toastMessage by viewModel.toastMessage.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+    val offlineCollections by viewModel.offlineCollections.collectAsStateWithLifecycle()
+    val offlineStorage by viewModel.offlineStorage.collectAsStateWithLifecycle()
+    val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val playlistsState by viewModel.playlistsState.collectAsStateWithLifecycle()
+    val recentAlbumsState by viewModel.recentAlbumsState.collectAsStateWithLifecycle()
+    val artistsState by viewModel.artistsState.collectAsStateWithLifecycle()
+    val artistAlbumsState by viewModel.artistAlbumsState.collectAsStateWithLifecycle()
+    val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
+    val trackPagination by viewModel.trackPagination.collectAsStateWithLifecycle()
+    val manualBusy by viewModel.manualAuthBusy.collectAsStateWithLifecycle()
+    val manualError by viewModel.manualAuthMessage.collectAsStateWithLifecycle()
+    val serverScanBusy by viewModel.serverScanBusy.collectAsStateWithLifecycle()
+    val showSpeakerGuard by viewModel.showSpeakerGuardDialog.collectAsStateWithLifecycle()
+    val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        viewModel.onAppForeground()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        viewModel.onAppBackground()
+    }
 
     LaunchedEffect(toastMessage) {
         val msg = toastMessage ?: return@LaunchedEffect
@@ -146,6 +155,8 @@ fun WristTunesNavHost(
                     authState = authState,
                     onRequestPin = { viewModel.startPinAuth() },
                     onCancelPin = { viewModel.cancelPinAuth() },
+                    onPausePin = { viewModel.pausePinAuth() },
+                    onResumePin = { viewModel.resumePinAuthIfNeeded() },
                     onOpenManual = {
                         viewModel.clearManualAuthMessage()
                         navController.navigate(Routes.MANUAL_AUTH)
@@ -336,12 +347,21 @@ fun WristTunesNavHost(
                     artworkUrlProvider = { viewModel.artworkUrl(it) },
                     onRetry = { viewModel.loadPlaylistTracks(playlistKey, forceRefresh = true) },
                     onPlayTrack = { tracks, index ->
-                        viewModel.requestPlayTracks(tracks, index, offlineOnly = false) {
+                        viewModel.requestPlayTracks(
+                            tracks = tracks,
+                            startIndex = index,
+                            offlineOnly = false,
+                            playlistPaginationKey = playlistKey
+                        ) {
                             navController.navigate(Routes.PLAYER)
                         }
                     },
                     onShufflePlay = { tracks ->
-                        viewModel.requestShuffleTracks(tracks, offlineOnly = false) {
+                        viewModel.requestShuffleTracks(
+                            loadedTracks = tracks,
+                            offlineOnly = false,
+                            playlistPaginationKey = playlistKey
+                        ) {
                             navController.navigate(Routes.PLAYER)
                         }
                     },

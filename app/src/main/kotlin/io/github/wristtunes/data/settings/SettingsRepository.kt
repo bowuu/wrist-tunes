@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.wristtunes.BuildConfig
@@ -68,6 +69,7 @@ class SettingsRepository(
             lastPlayedAlbum = prefs[KEY_LAST_ALBUM].orEmpty(),
             lastPlayedOfflineOnly = prefs[KEY_LAST_OFFLINE_ONLY] ?: false,
             autoCheckUpdates = prefs[KEY_AUTO_CHECK_UPDATES] ?: true,
+            lastUpdateCheckEpochMs = prefs[KEY_LAST_UPDATE_CHECK_MS] ?: 0L,
             cachedAvailableUpdate = cachedUpdate
         )
     }
@@ -214,6 +216,12 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setLastUpdateCheckEpochMs(epochMs: Long) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_LAST_UPDATE_CHECK_MS] = epochMs.coerceAtLeast(0L)
+        }
+    }
+
     suspend fun setCachedAvailableUpdate(update: AvailableUpdate) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_CACHED_UPDATE_JSON] = json.encodeToString(update)
@@ -277,6 +285,7 @@ class SettingsRepository(
         private val KEY_LAST_ALBUM = stringPreferencesKey("last_album")
         private val KEY_LAST_OFFLINE_ONLY = booleanPreferencesKey("last_offline_only")
         private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_epoch_ms")
         private val KEY_CACHED_UPDATE_JSON = stringPreferencesKey("cached_available_update_json")
     }
 }

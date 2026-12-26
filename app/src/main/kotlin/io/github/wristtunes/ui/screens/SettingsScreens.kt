@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Dns
@@ -20,6 +19,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -356,18 +356,18 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     label = {
                         Text(
-                            text = "Auto-Check on Charger",
+                            text = "Auto-Check Updates",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.autoCheckUpdates) "Daily while charging" else "Manual only",
+                            text = if (settings.autoCheckUpdates) "Daily when opened" else "Manual only",
                             maxLines = 1
                         )
                     },
-                    appIcon = { Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null) },
+                    appIcon = { Icon(Icons.Rounded.Update, contentDescription = null) },
                     toggleControl = {
                         Switch(checked = settings.autoCheckUpdates)
                     },

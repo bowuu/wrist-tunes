@@ -8,8 +8,8 @@ A clean, native, standalone open-source music client and offline sync player for
 
 - **100% Standalone Playback:** Runs directly on your watch over Wi-Fi or LTE with no companion phone app required.
 - **True Airplane-Mode Offline Sync:** Downloads individual tracks, full albums, or full playlists into app-private storage indexed by Room. When playing from **Downloaded** (or whenever a queued track exists locally on disk), WristTunes resolves the local `file://` URI directly with **zero network requests**.
-- **LTE-First Streaming & Smooth Handoff:** Defaults to `128 kbps LTE` transcoded MP3 streaming/downloads (toggleable to `Original` direct play), prioritizes remote `plex.direct` HTTPS endpoints over local LAN IPs for smooth Wi-Fi → LTE driveway handoffs, drops `WifiLock` on cellular to avoid clinging to dying Wi-Fi, and recovers automatically across network interface switches.
-- **OTA Self-Updates (GitHub Releases):** Checks `bowuu/wrist-tunes` GitHub Releases via a separate unauthenticated `OkHttpClient` (media server tokens are never sent to GitHub). Periodic 24-hour background checks run on the charger over `NetworkType.CONNECTED` (compatible with Wear OS Bluetooth-proxy and LTE connections) to cache and badge new releases only; manual checks and installs work directly over LTE using Android's `PackageInstaller` session API with SHA-256 verification.
+- **LTE-First Streaming & Smooth Handoff:** Defaults to `128 kbps LTE` transcoded MP3 streaming/downloads (toggleable to `Original` direct play), prioritizes remote `plex.direct` HTTPS endpoints over local LAN IPs for smooth Wi-Fi → LTE driveway handoffs, uses burst-friendly ExoPlayer buffering (`LoadControl` up to 180s / 6 MB) so the cellular modem drops back to idle between bursts, releases wake locks immediately when paused/idle or on LTE, and recovers automatically across network interface switches.
+- **OTA Self-Updates (GitHub Releases):** Checks `bowuu/wrist-tunes` GitHub Releases via a separate unauthenticated `OkHttpClient` (media server tokens are never sent to GitHub). Zero-idle-drain auto-checks piggyback once per 24 hours on foreground app open only when a validated internet connection is already active (no background `WorkManager` jobs or idle radio wakeups) to cache and badge new releases only; manual checks and installs work directly over LTE using Android's `PackageInstaller` session API with SHA-256 verification.
 - **Header-Only Auth Security:** Authentication tokens (`X-Plex-Token`) are injected strictly via an OkHttp header interceptor shared across REST calls, Media3 `OkHttpDataSource.Factory`, and Coil 3 image loading—never appended to URL query strings.
 - **Speaker Blast Protection:** Uses Horologist `SystemAudioRepository` plus `AudioManager` output checks to prompt before blasting audio through the watch speaker when no Bluetooth headset is paired (with a one-time speaker override).
 - **Round-Screen UX & Rotary Volume:** Built with Horologist `AppScaffold`, `ScreenScaffold`, `ScalingLazyColumn`, `PlayerScreen`, and `VolumePositionIndicator`. Turning the bezel or crown on the Player screen adjusts media volume directly.
@@ -30,7 +30,7 @@ app/src/main/kotlin/io/github/wristtunes/
 │   ├── offline/                    # Room DB, DAO, OfflineTrackResolver, OfflineDownloadService
 │   ├── repository/                 # ServerAuthRepository (PIN polling & server discovery)
 │   ├── settings/                   # Jetpack DataStore preferences
-│   └── update/                     # GitHubReleaseChecker, AppSelfUpdater, receivers, UpdateCheckWorker
+│   └── update/                     # GitHubReleaseChecker, AppSelfUpdater, UpdateInstallReceiver
 ├── playback/
 │   ├── PlaybackService.kt          # Foreground MediaLibraryService + ExoPlayer (dynamic wake mode)
 │   ├── PlaybackController.kt       # MediaController bridge with strict offline-first resolution
@@ -108,7 +108,7 @@ Then tag and push a semantic release:
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-The workflow runs unit tests and lint, builds the signed release APK with a monotonic `versionCode`, generates a `.sha256` checksum, and publishes both assets to GitHub Releases.
+The release workflow builds the signed release APK in a single cached Gradle invocation (`assembleRelease --build-cache --parallel`) with a monotonic `versionCode`, generates a `.sha256` checksum, and publishes both assets to GitHub Releases.
 
 ## Privacy & Security
 

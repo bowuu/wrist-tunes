@@ -39,6 +39,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
@@ -62,6 +64,8 @@ fun PinAuthScreen(
     authState: AuthUiState,
     onRequestPin: () -> Unit,
     onCancelPin: () -> Unit,
+    onPausePin: () -> Unit = {},
+    onResumePin: () -> Unit = {},
     onOpenManual: () -> Unit,
     onOpenDownloaded: () -> Unit,
     onLinked: () -> Unit,
@@ -74,6 +78,14 @@ fun PinAuthScreen(
         if (authState is AuthUiState.Idle) {
             onRequestPin()
         }
+    }
+
+    // Halt 2.5s PIN network polling while the watch screen sleeps without wiping the displayed code.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        onPausePin()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        onResumePin()
     }
 
     DisposableEffect(Unit) {

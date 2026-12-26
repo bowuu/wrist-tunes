@@ -50,6 +50,28 @@ sealed interface UpdateState {
     ) : UpdateState
 }
 
+/**
+ * Zero-background-drain policy for checking GitHub Releases on foreground app open.
+ */
+object UpdateCheckPolicy {
+    const val AUTO_CHECK_INTERVAL_MS: Long = 24L * 60L * 60L * 1000L
+    const val FOREGROUND_SETTLE_DELAY_MS: Long = 2_000L
+    const val FAILURE_RETRY_BACKOFF_MS: Long = 30L * 60L * 1000L
+
+    fun shouldAutoCheck(
+        autoCheckEnabled: Boolean,
+        hasValidatedInternet: Boolean,
+        lastCheckEpochMs: Long,
+        nowEpochMs: Long
+    ): Boolean {
+        if (!autoCheckEnabled || !hasValidatedInternet) return false
+        if (lastCheckEpochMs <= 0L) return true
+        val elapsed = nowEpochMs - lastCheckEpochMs
+        if (elapsed < 0L) return true
+        return elapsed >= AUTO_CHECK_INTERVAL_MS
+    }
+}
+
 object VersionComparator {
 
     private data class ParsedVersion(

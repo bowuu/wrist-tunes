@@ -118,6 +118,7 @@ data class AppSettings(
     val lastPlayedAlbum: String = "",
     val lastPlayedOfflineOnly: Boolean = false,
     val autoCheckUpdates: Boolean = true,
+    val lastUpdateCheckEpochMs: Long = 0L,
     val cachedAvailableUpdate: AvailableUpdate? = null
 ) {
     val hasServerCredentials: Boolean
