@@ -60,6 +60,7 @@ import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.CompactButton
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
@@ -73,6 +74,7 @@ import io.github.wristtunes.data.model.MediaAlbum
 import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaPlaylist
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.ui.state.TrackListPaginationState
 import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
@@ -108,9 +110,9 @@ fun PlaylistsScreen(
                         items(state.data, key = { it.ratingKey }) { playlist ->
                             Chip(
                                 onClick = { onPlaylistClick(playlist) },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                                 label = {
-                                    Text(playlist.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(playlist.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 },
                                 secondaryLabel = {
                                     Text("${playlist.trackCount} tracks", maxLines = 1)
@@ -119,6 +121,7 @@ fun PlaylistsScreen(
                                     ArtworkThumb(
                                         model = artworkUrlProvider(playlist.thumbPath),
                                         contentDescription = playlist.title,
+                                        size = 40.dp,
                                         fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic
                                     )
                                 },
@@ -158,9 +161,9 @@ fun AlbumsScreen(
                         items(state.data, key = { it.ratingKey }) { album ->
                             Chip(
                                 onClick = { onAlbumClick(album) },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                                 label = {
-                                    Text(album.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 },
                                 secondaryLabel = {
                                     val sub = buildString {
@@ -173,6 +176,7 @@ fun AlbumsScreen(
                                     ArtworkThumb(
                                         model = artworkUrlProvider(album.thumbPath),
                                         contentDescription = album.title,
+                                        size = 40.dp,
                                         fallbackIcon = Icons.Rounded.Album
                                     )
                                 },
@@ -211,14 +215,15 @@ fun ArtistsScreen(
                         items(state.data, key = { it.ratingKey }) { artist ->
                             Chip(
                                 onClick = { onArtistClick(artist) },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                                 label = {
-                                    Text(artist.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(artist.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 },
                                 icon = {
                                     ArtworkThumb(
                                         model = artworkUrlProvider(artist.thumbPath),
                                         contentDescription = artist.title,
+                                        size = 40.dp,
                                         fallbackIcon = Icons.Rounded.Person
                                     )
                                 },
@@ -245,6 +250,7 @@ fun TrackListScreen(
         if (tracks.isNotEmpty()) onPlayTrack(tracks.shuffled(), 0)
     },
     pagination: TrackListPaginationState = TrackListPaginationState(),
+    downloadState: DownloadQueueState = DownloadQueueState(),
     onLoadMore: () -> Unit = {},
     onDownloadAll: ((List<MediaTrack>) -> Unit)? = null,
     onDownloadTrack: ((MediaTrack) -> Unit)? = null,
@@ -325,16 +331,30 @@ fun TrackListScreen(
                                     )
                                 }
                                 if (showDownloadAll) {
-                                    Button(
-                                        onClick = { onDownloadAll(tracks) },
-                                        colors = ButtonDefaults.secondaryButtonColors(),
-                                        modifier = Modifier.size(44.dp)
+                                    Box(
+                                        modifier = Modifier.size(44.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Download,
-                                            contentDescription = "Download All",
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        if (downloadState.isDownloading) {
+                                            CircularProgressIndicator(
+                                                progress = downloadState.activeProgress.coerceIn(0f, 1f),
+                                                indicatorColor = WristTunesPalette.Primary,
+                                                trackColor = WristTunesPalette.SurfaceElevated,
+                                                strokeWidth = 2.5.dp,
+                                                modifier = Modifier.size(44.dp)
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { onDownloadAll(tracks) },
+                                            colors = ButtonDefaults.secondaryButtonColors(),
+                                            modifier = Modifier.size(if (downloadState.isDownloading) 38.dp else 44.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = "Download All",
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 } else {
                                     // Balance Shuffle on the left so Play stays dead-center.

@@ -2,6 +2,8 @@ package io.github.wristtunes.data.api.dto
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * Brand-neutral DTOs for the personal media server REST API (`Accept: application/json`).
@@ -115,5 +117,22 @@ data class MediaPartDto(
     val duration: Long? = null,
     val size: Long? = null,
     val container: String? = null,
-    val file: String? = null
+    val file: String? = null,
+    @SerialName("Stream")
+    val streams: List<StreamDto> = emptyList()
 )
+
+@Serializable
+data class StreamDto(
+    val id: Long? = null,
+    val streamType: Int? = null,
+    val codec: String? = null,
+    val bitrate: Int? = null,
+    val channels: Int? = null,
+    val gain: JsonPrimitive? = null,
+    val loudness: JsonPrimitive? = null,
+    val peak: JsonPrimitive? = null
+) {
+    fun parseGainDb(): Float? =
+        gain?.contentOrNull?.toFloatOrNull()?.takeIf { it.isFinite() }
+}

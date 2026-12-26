@@ -30,7 +30,18 @@
                 "key": "/library/parts/8001/1700000001/file.flac",
                 "duration": 214000,
                 "size": 26214400,
-                "container": "flac"
+                "container": "flac",
+                "Stream": [
+                  {
+                    "id": 7001,
+                    "streamType": 2,
+                    "codec": "flac",
+                    "channels": 2,
+                    "gain": "-5.25",
+                    "loudness": -12.75,
+                    "peak": 0.998
+                  }
+                ]
               }
             ]
           }
@@ -63,7 +74,17 @@
                 "key": "/library/parts/8002/1700000002/file.mp3",
                 "duration": 189000,
                 "size": 7560000,
-                "container": "mp3"
+                "container": "mp3",
+                "Stream": [
+                  {
+                    "id": 7002,
+                    "streamType": 2,
+                    "codec": "mp3",
+                    "bitrate": 320,
+                    "channels": 2,
+                    "gain": 2.4
+                  }
+                ]
               }
             ]
           }

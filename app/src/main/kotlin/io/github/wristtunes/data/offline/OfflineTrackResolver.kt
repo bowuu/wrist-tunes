@@ -8,14 +8,24 @@ import java.util.UUID
 
 sealed interface ResolvedPlaybackSource {
     /** Local file stored on watch flash; playback MUST bypass all network clients. */
-    data class LocalFile(val path: String, val localThumbPath: String?) : ResolvedPlaybackSource {
+    data class LocalFile(
+        val path: String,
+        val localThumbPath: String?,
+        val gainDb: Float? = null,
+        val formatBadge: String = "OFFLINE"
+    ) : ResolvedPlaybackSource {
         fun toFileUriString(): String = File(path).toURI().toString()
     }
 
     /** Remote stream URL built without embedded auth tokens. */
     data class RemoteStream(
         val url: String,
-        val directFallbackUrl: String?
+        val formatBadge: String,
+        val directFallbackUrl: String? = null,
+        val directFallbackBadge: String? = null,
+        val transcodeFallbackUrl: String? = null,
+        val transcodeFallbackBadge: String? = null,
+        val gainDb: Float? = null
     ) : ResolvedPlaybackSource
 
     /** Track is not available locally and offline-only playback was requested. */
@@ -24,7 +34,8 @@ sealed interface ResolvedPlaybackSource {
 
 data class LocalTrackRecord(
     val localFilePath: String,
-    val localThumbPath: String?
+    val localThumbPath: String?,
+    val gainDb: Float? = null
 )
 
 fun interface OfflineTrackLookup {
@@ -44,20 +55,29 @@ class OfflineTrackResolver(
         offlineOnly: Boolean,
         baseUrl: String,
         streamQuality: StreamQuality,
-        sessionId: String = UUID.randomUUID().toString()
+        sessionId: String = UUID.randomUUID().toString(),
+        clientIdentifier: String? = null
     ): ResolvedPlaybackSource {
         // 1. Trust inline local path first if present on disk (zero DB + zero network).
         val inlinePath = track.localFilePath
         if (!inlinePath.isNullOrBlank() && fileExists(inlinePath)) {
             val thumb = track.localThumbPath?.takeIf { fileExists(it) }
-            return ResolvedPlaybackSource.LocalFile(inlinePath, thumb)
+            return ResolvedPlaybackSource.LocalFile(
+                path = inlinePath,
+                localThumbPath = thumb,
+                gainDb = track.gainDb
+            )
         }
 
         // 2. Check Room offline index regardless of offlineOnly flag so cached tracks never stream.
         val stored = lookup.findLocalTrack(track.ratingKey)
         if (stored != null && fileExists(stored.localFilePath)) {
             val thumb = stored.localThumbPath?.takeIf { fileExists(it) }
-            return ResolvedPlaybackSource.LocalFile(stored.localFilePath, thumb)
+            return ResolvedPlaybackSource.LocalFile(
+                path = stored.localFilePath,
+                localThumbPath = thumb,
+                gainDb = stored.gainDb ?: track.gainDb
+            )
         }
 
         // 3. Strict offline rule: never emit a remote URI when playing from Downloaded hub.
@@ -69,20 +89,21 @@ class OfflineTrackResolver(
             return ResolvedPlaybackSource.UnavailableOffline(track.ratingKey)
         }
 
-        val primaryUrl = MediaUrlBuilder.buildStreamUrl(
+        val plan = MediaUrlBuilder.resolveStreamPlan(
             baseUrl = baseUrl,
             track = track,
             quality = streamQuality,
-            sessionId = sessionId
+            sessionId = sessionId,
+            clientIdentifier = clientIdentifier
         )
-        val fallbackUrl = if (streamQuality == StreamQuality.LTE_128 && track.partKey.isNotBlank()) {
-            MediaUrlBuilder.buildDirectUrl(baseUrl, track.partKey)
-        } else {
-            null
-        }
         return ResolvedPlaybackSource.RemoteStream(
-            url = primaryUrl,
-            directFallbackUrl = fallbackUrl
+            url = plan.primaryUrl,
+            formatBadge = plan.formatBadge,
+            directFallbackUrl = plan.directFallbackUrl,
+            directFallbackBadge = plan.directFallbackBadge,
+            transcodeFallbackUrl = plan.transcodeFallbackUrl,
+            transcodeFallbackBadge = plan.transcodeFallbackBadge,
+            gainDb = track.gainDb
         )
     }
 }

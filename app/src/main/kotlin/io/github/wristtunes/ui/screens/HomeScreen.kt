@@ -1,7 +1,11 @@
 package io.github.wristtunes.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
@@ -9,15 +13,19 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
@@ -75,22 +83,69 @@ fun HomeScreen(
                             )
                         },
                         secondaryLabel = {
+                            val sub = buildString {
+                                append(if (playbackState.isPlaying) "Playing" else "Paused")
+                                if (playbackState.artist.isNotBlank()) {
+                                    append(" · ${playbackState.artist}")
+                                }
+                            }
                             Text(
-                                text = if (playbackState.isPlaying) {
-                                    "Now Playing"
-                                } else {
-                                    "Paused"
-                                },
+                                text = sub,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
                         icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
-                                contentDescription = "Now Playing",
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (playbackState.artworkModel != null) {
+                                    ArtworkThumb(
+                                        model = playbackState.artworkModel,
+                                        contentDescription = playbackState.title,
+                                        size = 34.dp,
+                                        fallbackIcon = if (playbackState.isPlaying) {
+                                            Icons.Rounded.GraphicEq
+                                        } else {
+                                            Icons.Rounded.Pause
+                                        }
+                                    )
+                                }
+                                if (playbackState.artworkModel == null) {
+                                    Icon(
+                                        imageVector = if (playbackState.isPlaying) {
+                                            Icons.Rounded.GraphicEq
+                                        } else {
+                                            Icons.Rounded.Pause
+                                        },
+                                        contentDescription = "Now Playing",
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(WristTunesPalette.Primary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (playbackState.isPlaying) {
+                                                Icons.Rounded.GraphicEq
+                                            } else {
+                                                Icons.Rounded.Pause
+                                            },
+                                            contentDescription = if (playbackState.isPlaying) "Playing" else "Paused",
+                                            tint = WristTunesPalette.OnPrimary,
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                    }
+                                }
+                            }
                         },
                         colors = ChipDefaults.primaryChipColors()
                     )
@@ -118,11 +173,24 @@ fun HomeScreen(
                             )
                         },
                         icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Cancel downloads",
-                                tint = WristTunesPalette.Secondary
-                            )
+                            Box(
+                                modifier = Modifier.size(28.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    progress = downloadState.activeProgress.coerceIn(0f, 1f),
+                                    indicatorColor = WristTunesPalette.Secondary,
+                                    trackColor = WristTunesPalette.SurfaceElevated,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Cancel downloads",
+                                    tint = WristTunesPalette.Secondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         },
                         colors = ChipDefaults.secondaryChipColors()
                     )
@@ -212,7 +280,7 @@ fun HomeScreen(
                     secondaryLabel = {
                         Text(
                             text = if (settings.hasServerCredentials) {
-                                settings.streamQuality.label
+                                settings.streamQuality.compactLabel
                             } else {
                                 "Offline mode"
                             },

@@ -28,6 +28,12 @@ data class OfflineTrackEntity(
     @ColumnInfo(name = "part_key")
     val partKey: String = "",
     val container: String? = null,
+    @ColumnInfo(name = "audio_codec")
+    val audioCodec: String? = null,
+    @ColumnInfo(name = "bitrate_kbps")
+    val bitrateKbps: Int? = null,
+    @ColumnInfo(name = "gain_db")
+    val gainDb: Float? = null,
     @ColumnInfo(name = "local_file_path")
     val localFilePath: String,
     @ColumnInfo(name = "local_thumb_path")
@@ -50,7 +56,10 @@ data class OfflineTrackEntity(
         thumbPath = thumbPath,
         partKey = partKey,
         container = container,
+        audioCodec = audioCodec,
         sizeBytes = fileSizeBytes,
+        bitrateKbps = bitrateKbps,
+        gainDb = gainDb,
         localFilePath = localFilePath,
         localThumbPath = localThumbPath
     )

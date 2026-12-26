@@ -8,6 +8,49 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 
+enum class TranscodeCodec(
+    val pathExtension: String,
+    val container: String,
+    val audioCodec: String,
+    val badgePrefix: String,
+    val requiresProfileExtra: Boolean
+) {
+    OPUS(
+        pathExtension = "ogg",
+        container = "ogg",
+        audioCodec = "opus",
+        badgePrefix = "OPUS",
+        requiresProfileExtra = true
+    ),
+    AAC(
+        pathExtension = "mp4",
+        container = "mp4",
+        audioCodec = "aac",
+        badgePrefix = "AAC",
+        requiresProfileExtra = true
+    ),
+    MP3(
+        pathExtension = "mp3",
+        container = "mp3",
+        audioCodec = "mp3",
+        badgePrefix = "MP3",
+        requiresProfileExtra = false
+    )
+}
+
+data class StreamUrlPlan(
+    val primaryUrl: String,
+    val formatBadge: String,
+    val isDirectPlay: Boolean,
+    val fileExtension: String,
+    val transcodeFallbackUrl: String? = null,
+    val transcodeFallbackBadge: String? = null,
+    val transcodeFallbackExtension: String? = null,
+    val directFallbackUrl: String? = null,
+    val directFallbackBadge: String? = null,
+    val directFallbackExtension: String? = null
+)
+
 /**
  * Builds server streaming, download, and artwork URLs without embedding authentication tokens
  * in query parameters. Tokens are injected solely via [AuthHeaderInterceptor].
@@ -15,6 +58,14 @@ import java.util.UUID
 object MediaUrlBuilder {
 
     const val DEFAULT_ARTWORK_SIZE_PX = 256
+    private const val DEFAULT_FALLBACK_BITRATE_KBPS = 192
+    private const val DIRECT_PLAY_BITRATE_MULTIPLIER = 1.25
+    private const val HIGH_TIER_DIRECT_PLAY_CEILING_KBPS = 256
+
+    val NATIVE_LOSSY_CODECS: Set<String> = setOf("opus", "aac", "mp3", "ogg", "vorbis")
+    val LOSSLESS_CODECS: Set<String> = setOf(
+        "flac", "alac", "wav", "aiff", "aif", "dsd", "dsf", "dff", "ape", "wv", "pcm"
+    )
 
     fun normalizeBaseUrl(rawUrl: String): String =
         rawUrl.trim().trimEnd('/')
@@ -43,65 +94,188 @@ object MediaUrlBuilder {
             .toString()
     }
 
+    fun normalizeCodec(track: MediaTrack): String? {
+        val explicit = track.audioCodec?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (explicit != null) {
+            return when (explicit) {
+                "libopus", "opus" -> "opus"
+                "mp4a", "aac", "lc-aac", "he-aac" -> "aac"
+                "libmp3lame", "mp3" -> "mp3"
+                "vorbis", "libvorbis", "ogg" -> "vorbis"
+                "aif", "aiff" -> "aiff"
+                "dsf", "dff", "dsd" -> "dsd"
+                else -> explicit
+            }
+        }
+        return when (track.container?.trim()?.lowercase()) {
+            "mp3" -> "mp3"
+            "opus" -> "opus"
+            "ogg" -> "vorbis"
+            "m4a" -> "aac"
+            "flac" -> "flac"
+            "alac" -> "alac"
+            "wav" -> "wav"
+            "aiff", "aif" -> "aiff"
+            "dsf", "dff", "dsd" -> "dsd"
+            else -> null
+        }
+    }
+
+    /**
+     * Returns true when [track] should Direct Play its raw part file instead of transcoding:
+     * - Always true for [ORIGINAL] (`maxBitrateKbps == null`) when `partKey` is present.
+     * - True for ExoPlayer-native lossy sources (`opus`, `aac`, `mp3`, `ogg`/`vorbis`) whose
+     *   bitrate is within the tier's headroom (`160 kbps` on 128k Efficient, `256 kbps` on 192k High)
+     *   to eliminate lossy-to-lossy generation loss and unnecessary server CPU.
+     */
+    fun shouldDirectPlay(track: MediaTrack, maxBitrateKbps: Int?): Boolean {
+        if (track.partKey.isBlank()) return false
+        if (maxBitrateKbps == null) return true
+        val codec = normalizeCodec(track) ?: return false
+        if (codec !in NATIVE_LOSSY_CODECS) return false
+        val bitrate = track.bitrateKbps ?: return false
+        if (bitrate <= 0) return false
+        val multipliedCeiling = (maxBitrateKbps * DIRECT_PLAY_BITRATE_MULTIPLIER).toInt()
+        val ceilingKbps = if (maxBitrateKbps >= 192) {
+            maxOf(multipliedCeiling, HIGH_TIER_DIRECT_PLAY_CEILING_KBPS)
+        } else {
+            multipliedCeiling
+        }
+        return bitrate <= ceilingKbps
+    }
+
+    fun formatDirectBadge(track: MediaTrack): String {
+        val codec = normalizeCodec(track) ?: return "DIRECT"
+        val upper = if (codec == "vorbis") "OGG" else codec.uppercase()
+        return if (codec in LOSSLESS_CODECS) upper else "DIRECT $upper"
+    }
+
+    fun resolveDirectExtension(track: MediaTrack): String {
+        val containerExt = track.container?.trim()?.lowercase()?.replace(Regex("[^a-z0-9]"), "")
+            ?.takeIf { it.isNotEmpty() }
+        if (containerExt != null) return containerExt
+        val fromPart = track.partKey.substringAfterLast('.', "").substringBefore('?')
+            .trim().lowercase().replace(Regex("[^a-z0-9]"), "")
+            .takeIf { it.isNotEmpty() }
+        if (fromPart != null) return fromPart
+        return when (normalizeCodec(track)) {
+            "opus" -> "opus"
+            "vorbis" -> "ogg"
+            "aac" -> "m4a"
+            "flac" -> "flac"
+            "alac" -> "m4a"
+            "wav" -> "wav"
+            "aiff" -> "aiff"
+            else -> "mp3"
+        }
+    }
+
+    fun resolveStreamPlan(
+        baseUrl: String,
+        track: MediaTrack,
+        quality: StreamQuality,
+        sessionId: String = UUID.randomUUID().toString(),
+        clientIdentifier: String? = null
+    ): StreamUrlPlan = resolvePlan(
+        baseUrl = baseUrl,
+        track = track,
+        maxBitrateKbps = quality.maxBitrateKbps,
+        sessionId = sessionId,
+        clientIdentifier = clientIdentifier
+    )
+
+    fun resolveDownloadPlan(
+        baseUrl: String,
+        track: MediaTrack,
+        quality: DownloadQuality,
+        sessionId: String = UUID.randomUUID().toString(),
+        clientIdentifier: String? = null
+    ): StreamUrlPlan = resolvePlan(
+        baseUrl = baseUrl,
+        track = track,
+        maxBitrateKbps = quality.maxBitrateKbps,
+        sessionId = sessionId,
+        clientIdentifier = clientIdentifier
+    )
+
+    private fun resolvePlan(
+        baseUrl: String,
+        track: MediaTrack,
+        maxBitrateKbps: Int?,
+        sessionId: String,
+        clientIdentifier: String?
+    ): StreamUrlPlan {
+        val base = normalizeBaseUrl(baseUrl)
+        if (shouldDirectPlay(track, maxBitrateKbps)) {
+            return StreamUrlPlan(
+                primaryUrl = buildDirectUrl(base, track.partKey),
+                formatBadge = formatDirectBadge(track),
+                isDirectPlay = true,
+                fileExtension = resolveDirectExtension(track)
+            )
+        }
+
+        val targetBitrate = maxBitrateKbps ?: DEFAULT_FALLBACK_BITRATE_KBPS
+        val primaryUrl = buildTranscodeUrl(
+            baseUrl = base,
+            ratingKey = track.ratingKey,
+            maxBitrateKbps = targetBitrate,
+            sessionId = sessionId,
+            codec = TranscodeCodec.OPUS,
+            clientIdentifier = clientIdentifier
+        )
+        // Safe MP3 fallback omits X-Plex-Client-Profile-Extra so it never hits profile-extra
+        // collisions on edge-case Plex server configs, guaranteeing playback never stalls.
+        val fallbackUrl = buildTranscodeUrl(
+            baseUrl = base,
+            ratingKey = track.ratingKey,
+            maxBitrateKbps = targetBitrate,
+            sessionId = "$sessionId-fb",
+            codec = TranscodeCodec.MP3,
+            clientIdentifier = clientIdentifier
+        )
+        val hasPart = track.partKey.isNotBlank()
+        return StreamUrlPlan(
+            primaryUrl = primaryUrl,
+            formatBadge = "${TranscodeCodec.OPUS.badgePrefix} $targetBitrate",
+            isDirectPlay = false,
+            fileExtension = TranscodeCodec.OPUS.pathExtension,
+            transcodeFallbackUrl = fallbackUrl,
+            transcodeFallbackBadge = "${TranscodeCodec.MP3.badgePrefix} $targetBitrate",
+            transcodeFallbackExtension = TranscodeCodec.MP3.pathExtension,
+            directFallbackUrl = if (hasPart) buildDirectUrl(base, track.partKey) else null,
+            directFallbackBadge = if (hasPart) formatDirectBadge(track) else null,
+            directFallbackExtension = if (hasPart) resolveDirectExtension(track) else null
+        )
+    }
+
     fun buildStreamUrl(
         baseUrl: String,
         track: MediaTrack,
         quality: StreamQuality,
-        sessionId: String = UUID.randomUUID().toString()
-    ): String {
-        val base = normalizeBaseUrl(baseUrl)
-        return when (quality) {
-            StreamQuality.LTE_128 -> buildTranscodeUrl(
-                baseUrl = base,
-                ratingKey = track.ratingKey,
-                maxBitrateKbps = quality.maxBitrateKbps ?: 128,
-                sessionId = sessionId
-            )
-
-            StreamQuality.ORIGINAL -> {
-                if (track.partKey.isNotBlank()) {
-                    buildDirectUrl(base, track.partKey)
-                } else {
-                    buildTranscodeUrl(
-                        baseUrl = base,
-                        ratingKey = track.ratingKey,
-                        maxBitrateKbps = 128,
-                        sessionId = sessionId
-                    )
-                }
-            }
-        }
-    }
+        sessionId: String = UUID.randomUUID().toString(),
+        clientIdentifier: String? = null
+    ): String = resolveStreamPlan(
+        baseUrl = baseUrl,
+        track = track,
+        quality = quality,
+        sessionId = sessionId,
+        clientIdentifier = clientIdentifier
+    ).primaryUrl
 
     fun buildDownloadUrl(
         baseUrl: String,
         track: MediaTrack,
         quality: DownloadQuality,
-        sessionId: String = UUID.randomUUID().toString()
-    ): String {
-        val base = normalizeBaseUrl(baseUrl)
-        return when (quality) {
-            DownloadQuality.DATA_SAVER_128 -> buildTranscodeUrl(
-                baseUrl = base,
-                ratingKey = track.ratingKey,
-                maxBitrateKbps = quality.maxBitrateKbps ?: 128,
-                sessionId = sessionId
-            )
-
-            DownloadQuality.ORIGINAL -> {
-                if (track.partKey.isNotBlank()) {
-                    buildDirectUrl(base, track.partKey)
-                } else {
-                    buildTranscodeUrl(
-                        baseUrl = base,
-                        ratingKey = track.ratingKey,
-                        maxBitrateKbps = 128,
-                        sessionId = sessionId
-                    )
-                }
-            }
-        }
-    }
+        sessionId: String = UUID.randomUUID().toString(),
+        clientIdentifier: String? = null
+    ): String = resolveDownloadPlan(
+        baseUrl = baseUrl,
+        track = track,
+        quality = quality,
+        sessionId = sessionId,
+        clientIdentifier = clientIdentifier
+    ).primaryUrl
 
     fun buildDirectUrl(baseUrl: String, partKey: String): String {
         val base = normalizeBaseUrl(baseUrl)
@@ -112,21 +286,41 @@ object MediaUrlBuilder {
     fun buildTranscodeUrl(
         baseUrl: String,
         ratingKey: String,
-        maxBitrateKbps: Int = 128,
-        sessionId: String = UUID.randomUUID().toString()
+        maxBitrateKbps: Int = DEFAULT_FALLBACK_BITRATE_KBPS,
+        sessionId: String = UUID.randomUUID().toString(),
+        codec: TranscodeCodec = TranscodeCodec.OPUS,
+        clientIdentifier: String? = null
     ): String {
         val base = normalizeBaseUrl(baseUrl)
         val encodedPath = encode("/library/metadata/${encode(ratingKey)}")
         val encodedSession = encode(sessionId)
-        return "$base/music/:/transcode/universal/start.mp3" +
-            "?path=$encodedPath" +
-            "&mediaIndex=0" +
-            "&partIndex=0" +
-            "&protocol=http" +
-            "&maxAudioBitrate=$maxBitrateKbps" +
-            "&directPlay=0" +
-            "&directStream=0" +
-            "&session=$encodedSession"
+        return buildString {
+            append("$base/music/:/transcode/universal/start.${codec.pathExtension}")
+            append("?path=$encodedPath")
+            append("&mediaIndex=0")
+            append("&partIndex=0")
+            append("&protocol=http")
+            append("&maxAudioBitrate=$maxBitrateKbps")
+            append("&musicBitrate=$maxBitrateKbps")
+            append("&directPlay=0")
+            append("&directStream=0")
+            append("&hasMDE=1")
+            append("&session=$encodedSession")
+            if (!clientIdentifier.isNullOrBlank()) {
+                append("&X-Plex-Client-Identifier=${encode(clientIdentifier)}")
+            }
+            append("&X-Plex-Product=${encode(ProtocolHeaders.PRODUCT_VALUE)}")
+            append("&X-Plex-Platform=${encode(ProtocolHeaders.PLATFORM_VALUE)}")
+            if (codec.requiresProfileExtra) {
+                val directive = "add-transcode-target(" +
+                    "type=musicProfile" +
+                    "&context=streaming" +
+                    "&protocol=http" +
+                    "&container=${codec.container}" +
+                    "&audioCodec=${codec.audioCodec})"
+                append("&X-Plex-Client-Profile-Extra=${encode(directive)}")
+            }
+        }
     }
 
     fun buildArtworkUrl(

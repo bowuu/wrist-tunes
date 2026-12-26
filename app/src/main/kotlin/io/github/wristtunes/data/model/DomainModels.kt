@@ -3,23 +3,43 @@ package io.github.wristtunes.data.model
 import io.github.wristtunes.data.update.AvailableUpdate
 import kotlinx.serialization.Serializable
 
-enum class StreamQuality(val maxBitrateKbps: Int?, val label: String) {
-    LTE_128(128, "128 kbps LTE"),
-    ORIGINAL(null, "Original");
+enum class StreamQuality(
+    val maxBitrateKbps: Int?,
+    val label: String,
+    val shortLabel: String,
+    val compactLabel: String
+) {
+    EFFICIENT(128, "128 kbps Opus", "OPUS 128", "128k Opus"),
+    HIGH(192, "192 kbps Opus", "OPUS 192", "192k Opus"),
+    ORIGINAL(null, "Original", "ORIGINAL", "Original");
 
     companion object {
-        fun fromStored(value: String?): StreamQuality =
-            entries.firstOrNull { it.name == value } ?: LTE_128
+        fun fromStored(value: String?): StreamQuality = when (value) {
+            EFFICIENT.name -> EFFICIENT
+            ORIGINAL.name -> ORIGINAL
+            HIGH.name, "LTE_128", null -> HIGH
+            else -> HIGH
+        }
     }
 }
 
-enum class DownloadQuality(val maxBitrateKbps: Int?, val label: String, val extension: String) {
-    DATA_SAVER_128(128, "128 kbps MP3", "mp3"),
-    ORIGINAL(null, "Original file", "");
+enum class DownloadQuality(
+    val maxBitrateKbps: Int?,
+    val label: String,
+    val shortLabel: String,
+    val extension: String
+) {
+    EFFICIENT(128, "128 kbps Opus", "OPUS 128", "ogg"),
+    HIGH(192, "192 kbps Opus", "OPUS 192", "ogg"),
+    ORIGINAL(null, "Original file", "ORIGINAL", "");
 
     companion object {
-        fun fromStored(value: String?): DownloadQuality =
-            entries.firstOrNull { it.name == value } ?: DATA_SAVER_128
+        fun fromStored(value: String?): DownloadQuality = when (value) {
+            EFFICIENT.name -> EFFICIENT
+            ORIGINAL.name -> ORIGINAL
+            HIGH.name, "DATA_SAVER_128", null -> HIGH
+            else -> HIGH
+        }
     }
 }
 
@@ -66,8 +86,10 @@ data class MediaTrack(
     val thumbPath: String? = null,
     val partKey: String = "",
     val container: String? = null,
+    val audioCodec: String? = null,
     val sizeBytes: Long? = null,
     val bitrateKbps: Int? = null,
+    val gainDb: Float? = null,
     val localFilePath: String? = null,
     val localThumbPath: String? = null
 ) {
@@ -107,8 +129,9 @@ data class AppSettings(
     val activeServerName: String = "",
     val activeSectionId: String = "",
     val activeSectionTitle: String = "",
-    val streamQuality: StreamQuality = StreamQuality.LTE_128,
-    val downloadQuality: DownloadQuality = DownloadQuality.DATA_SAVER_128,
+    val streamQuality: StreamQuality = StreamQuality.HIGH,
+    val downloadQuality: DownloadQuality = DownloadQuality.HIGH,
+    val loudnessLevelingEnabled: Boolean = true,
     val requireBluetoothForPlayback: Boolean = true,
     val clientIdentifier: String = "",
     val savedServers: List<SavedServer> = emptyList(),

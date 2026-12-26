@@ -42,6 +42,16 @@ data class PlaybackPositionState(
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
+data class QueueItemUi(
+    val index: Int,
+    val mediaId: String,
+    val title: String,
+    val artist: String,
+    val durationMs: Long,
+    val isOffline: Boolean,
+    val artworkModel: Any?
+)
+
 data class PlaybackUiState(
     val hasActiveItem: Boolean = false,
     val ratingKey: String = "",
@@ -50,6 +60,7 @@ data class PlaybackUiState(
     val album: String = "",
     val artworkModel: Any? = null,
     val isOfflineTrack: Boolean = false,
+    val formatBadge: String = "",
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val shuffleEnabled: Boolean = false,
@@ -90,12 +101,19 @@ class PlaybackController(
     private val _positionState = MutableStateFlow(PlaybackPositionState())
     val positionState: StateFlow<PlaybackPositionState> = _positionState.asStateFlow()
 
+    private val _queueState = MutableStateFlow<List<QueueItemUi>>(emptyList())
+    val queueState: StateFlow<List<QueueItemUi>> = _queueState.asStateFlow()
+
+    private val _currentQueueIndex = MutableStateFlow(0)
+    val currentQueueIndex: StateFlow<Int> = _currentQueueIndex.asStateFlow()
+
     fun connect() {
         if (controller != null) return
         scope.launch {
             runCatching {
                 val built = requireController()
                 syncStateFromPlayer(built)
+                syncQueueFromPlayer(built)
                 ensureTickerIfNeeded(built)
             }
         }
@@ -165,7 +183,8 @@ class PlaybackController(
             startIndex = startIndex,
             offlineOnly = offlineOnly,
             baseUrl = settings.activeBaseUrl,
-            streamQuality = settings.streamQuality
+            streamQuality = settings.streamQuality,
+            clientIdentifier = settings.clientIdentifier
         )
 
         if (resolvedItems.isEmpty()) {
@@ -187,6 +206,7 @@ class PlaybackController(
             player.prepare()
             player.play()
             syncStateFromPlayer(player)
+            syncQueueFromPlayer(player)
             ensureTickerIfNeeded(player)
             newGeneration
         }
@@ -209,7 +229,8 @@ class PlaybackController(
             startIndex = 0,
             offlineOnly = offlineOnly,
             baseUrl = settings.activeBaseUrl,
-            streamQuality = settings.streamQuality
+            streamQuality = settings.streamQuality,
+            clientIdentifier = settings.clientIdentifier
         )
         if (resolvedItems.isEmpty()) return
         withContext(Dispatchers.Main.immediate) {
@@ -217,6 +238,7 @@ class PlaybackController(
             val player = controller ?: return@withContext
             player.addMediaItems(resolvedItems)
             syncStateFromPlayer(player)
+            syncQueueFromPlayer(player)
         }
     }
 
@@ -225,7 +247,8 @@ class PlaybackController(
         startIndex: Int,
         offlineOnly: Boolean,
         baseUrl: String,
-        streamQuality: io.github.wristtunes.data.model.StreamQuality
+        streamQuality: io.github.wristtunes.data.model.StreamQuality,
+        clientIdentifier: String
     ): Pair<List<MediaItem>, Int> = withContext(Dispatchers.IO) {
         val targetIdx = startIndex.coerceIn(0, tracks.lastIndex)
         val keysNeedingLookup = tracks
@@ -244,7 +267,8 @@ class PlaybackController(
                 track = track,
                 offlineOnly = offlineOnly,
                 baseUrl = baseUrl,
-                streamQuality = streamQuality
+                streamQuality = streamQuality,
+                clientIdentifier = clientIdentifier
             )
             val item = buildMediaItem(track, resolved, baseUrl)
             if (item != null) {
@@ -282,8 +306,12 @@ class PlaybackController(
                             .setExtras(
                                 bundleOf(
                                     PlaybackService.EXTRA_IS_OFFLINE to true,
-                                    PlaybackService.EXTRA_LOCAL_THUMB_PATH to resolved.localThumbPath
-                                )
+                                    PlaybackService.EXTRA_LOCAL_THUMB_PATH to resolved.localThumbPath,
+                                    PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL to resolved.formatBadge,
+                                    PlaybackService.EXTRA_DURATION_MS to track.durationMs
+                                ).apply {
+                                    resolved.gainDb?.let { putFloat(PlaybackService.EXTRA_GAIN_DB, it) }
+                                }
                             )
                             .build()
                     )
@@ -313,9 +341,16 @@ class PlaybackController(
                             .setExtras(
                                 bundleOf(
                                     PlaybackService.EXTRA_IS_OFFLINE to false,
+                                    PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL to resolved.formatBadge,
+                                    PlaybackService.EXTRA_TRANSCODE_FALLBACK_URL to resolved.transcodeFallbackUrl,
+                                    PlaybackService.EXTRA_TRANSCODE_FALLBACK_BADGE to resolved.transcodeFallbackBadge,
                                     PlaybackService.EXTRA_DIRECT_FALLBACK_URL to resolved.directFallbackUrl,
-                                    PlaybackService.EXTRA_ARTWORK_URL to artworkUrl
-                                )
+                                    PlaybackService.EXTRA_DIRECT_FALLBACK_BADGE to resolved.directFallbackBadge,
+                                    PlaybackService.EXTRA_ARTWORK_URL to artworkUrl,
+                                    PlaybackService.EXTRA_DURATION_MS to track.durationMs
+                                ).apply {
+                                    resolved.gainDb?.let { putFloat(PlaybackService.EXTRA_GAIN_DB, it) }
+                                }
                             )
                             .build()
                     )
@@ -356,6 +391,15 @@ class PlaybackController(
         syncStateFromPlayer(player)
     }
 
+    fun skipToQueueIndex(index: Int) {
+        val player = controller ?: return
+        if (index !in 0 until player.mediaItemCount) return
+        player.seekToDefaultPosition(index)
+        player.play()
+        syncStateFromPlayer(player)
+        _currentQueueIndex.value = index
+    }
+
     fun toggleShuffle() {
         val player = controller ?: return
         player.shuffleModeEnabled = !player.shuffleModeEnabled
@@ -379,6 +423,13 @@ class PlaybackController(
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             syncStateFromPlayer(player)
+            if (events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_MEDIA_ITEM_TRANSITION
+                )
+            ) {
+                syncQueueFromPlayer(player)
+            }
             ensureTickerIfNeeded(player)
         }
 
@@ -423,6 +474,11 @@ class PlaybackController(
         val dur = player.duration.takeIf { it > 0L } ?: 0L
         _positionState.value = PlaybackPositionState(positionMs = pos, durationMs = dur)
 
+        val isOffline = extras?.getBoolean(PlaybackService.EXTRA_IS_OFFLINE, false) ?: false
+        val formatBadge = extras?.getString(PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL)
+            ?.takeIf { it.isNotBlank() }
+            ?: if (isOffline) "OFFLINE" else ""
+
         _uiState.value = _uiState.value.copy(
             hasActiveItem = item != null,
             ratingKey = ratingKey,
@@ -430,7 +486,8 @@ class PlaybackController(
             artist = meta?.artist?.toString().orEmpty(),
             album = meta?.albumTitle?.toString().orEmpty(),
             artworkModel = artworkModel,
-            isOfflineTrack = extras?.getBoolean(PlaybackService.EXTRA_IS_OFFLINE, false) ?: false,
+            isOfflineTrack = isOffline,
+            formatBadge = formatBadge,
             isPlaying = player.isPlaying,
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
             shuffleEnabled = player.shuffleModeEnabled,
@@ -439,6 +496,43 @@ class PlaybackController(
             hasPrevious = player.hasPreviousMediaItem() || pos > PREVIOUS_RESTART_THRESHOLD_MS,
             errorMessage = if (player.isPlaying) null else _uiState.value.errorMessage
         )
+        _currentQueueIndex.value = player.currentMediaItemIndex.coerceAtLeast(0)
+    }
+
+    private fun syncQueueFromPlayer(player: Player) {
+        val count = player.mediaItemCount
+        if (count == 0) {
+            _queueState.value = emptyList()
+            _currentQueueIndex.value = 0
+            return
+        }
+        val items = ArrayList<QueueItemUi>(count)
+        for (i in 0 until count) {
+            val item = player.getMediaItemAt(i)
+            val meta = item.mediaMetadata
+            val extras = meta.extras
+            val localThumb = extras?.getString(PlaybackService.EXTRA_LOCAL_THUMB_PATH)
+            val remoteArt = extras?.getString(PlaybackService.EXTRA_ARTWORK_URL)
+            val artModel: Any? = when {
+                !localThumb.isNullOrBlank() -> File(localThumb)
+                !remoteArt.isNullOrBlank() -> remoteArt
+                meta.artworkUri != null -> meta.artworkUri
+                else -> null
+            }
+            items.add(
+                QueueItemUi(
+                    index = i,
+                    mediaId = item.mediaId,
+                    title = meta.title?.toString().orEmpty().ifBlank { "Track ${i + 1}" },
+                    artist = meta.artist?.toString().orEmpty(),
+                    durationMs = extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L,
+                    isOffline = extras?.getBoolean(PlaybackService.EXTRA_IS_OFFLINE, false) ?: false,
+                    artworkModel = artModel
+                )
+            )
+        }
+        _queueState.value = items
+        _currentQueueIndex.value = player.currentMediaItemIndex.coerceIn(0, (count - 1).coerceAtLeast(0))
     }
 
     private fun syncPositionOnly(player: Player): Long {

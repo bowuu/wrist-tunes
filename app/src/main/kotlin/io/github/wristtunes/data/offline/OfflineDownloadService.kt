@@ -15,6 +15,7 @@ import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.data.api.MediaServerApiException
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.api.ProtocolHeaders
+import io.github.wristtunes.data.api.StreamUrlPlan
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.repository.ServerAuthRepository
@@ -234,7 +235,9 @@ class DownloadController(
 private data class DownloadedAudioFile(
     val file: File,
     val extension: String,
-    val quality: DownloadQuality
+    val quality: DownloadQuality,
+    val audioCodec: String?,
+    val bitrateKbps: Int?
 )
 
 class OfflineDownloadService : Service() {
@@ -367,34 +370,24 @@ class OfflineDownloadService : Service() {
 
         val triedBaseUrls = mutableSetOf<String>()
         var currentBaseUrl = MediaUrlBuilder.normalizeBaseUrl(settings.activeBaseUrl)
-        val fallbackExtension = OfflineFilePaths.sanitizeExtension(task.track.container)
-        val primaryExtension = resolveExtension(quality, task.track.container)
         var downloaded: DownloadedAudioFile
 
         while (true) {
             triedBaseUrls.add(currentBaseUrl)
-            val url = MediaUrlBuilder.buildDownloadUrl(
+            val plan = MediaUrlBuilder.resolveDownloadPlan(
                 baseUrl = currentBaseUrl,
                 track = task.track,
                 quality = quality,
-                sessionId = UUID.randomUUID().toString()
+                sessionId = UUID.randomUUID().toString(),
+                clientIdentifier = settings.clientIdentifier
             )
-            val fallbackUrl = if (quality == DownloadQuality.DATA_SAVER_128 && task.track.partKey.isNotBlank()) {
-                MediaUrlBuilder.buildDirectUrl(currentBaseUrl, task.track.partKey)
-            } else {
-                null
-            }
 
             try {
                 downloaded = downloadFileWithFallback(
-                    ratingKey = task.track.ratingKey,
-                    primaryUrl = url,
-                    primaryExtension = primaryExtension,
+                    track = task.track,
+                    plan = plan,
                     primaryQuality = quality,
-                    fallbackUrl = fallbackUrl,
-                    fallbackExtension = fallbackExtension,
                     token = settings.activeToken,
-                    trackTitle = task.track.title,
                     trackLabel = trackLabel,
                     runGeneration = runGeneration
                 )
@@ -436,6 +429,9 @@ class OfflineDownloadService : Service() {
             thumbPath = task.track.thumbPath,
             partKey = task.track.partKey,
             container = downloaded.extension,
+            audioCodec = downloaded.audioCodec,
+            bitrateKbps = downloaded.bitrateKbps,
+            gainDb = task.track.gainDb,
             localFilePath = downloaded.file.absolutePath,
             localThumbPath = localThumbPath,
             fileSizeBytes = downloaded.file.length(),
@@ -457,41 +453,86 @@ class OfflineDownloadService : Service() {
     }
 
     private fun downloadFileWithFallback(
-        ratingKey: String,
-        primaryUrl: String,
-        primaryExtension: String,
+        track: MediaTrack,
+        plan: StreamUrlPlan,
         primaryQuality: DownloadQuality,
-        fallbackUrl: String?,
-        fallbackExtension: String,
         token: String,
-        trackTitle: String,
         trackLabel: String,
         runGeneration: Long
     ): DownloadedAudioFile {
+        val primaryExt = OfflineFilePaths.sanitizeExtension(plan.fileExtension)
         val primaryTarget = OfflineFilePaths.resolveContainedFile(
             offlineRepository.musicDir,
-            ratingKey,
-            primaryExtension
+            track.ratingKey,
+            primaryExt
         )
         val primaryTemp = File(primaryTarget.parentFile, "${primaryTarget.name}.part")
         return try {
-            streamToFile(primaryUrl, token, primaryTemp, primaryTarget, trackTitle, trackLabel, runGeneration)
-            DownloadedAudioFile(primaryTarget, primaryExtension, primaryQuality)
+            streamToFile(plan.primaryUrl, token, primaryTemp, primaryTarget, track.title, trackLabel, runGeneration)
+            val savedCodec = if (plan.isDirectPlay) MediaUrlBuilder.normalizeCodec(track) else "opus"
+            val savedBitrate = if (plan.isDirectPlay) track.bitrateKbps else primaryQuality.maxBitrateKbps
+            val savedQuality = if (plan.isDirectPlay) DownloadQuality.ORIGINAL else primaryQuality
+            DownloadedAudioFile(primaryTarget, primaryExt, savedQuality, savedCodec, savedBitrate)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (primaryError: Exception) {
-            if (!fallbackUrl.isNullOrBlank() &&
-                !controller.isCancelRequested(runGeneration) &&
-                !ServerAuthRepository.isFailoverEligible(primaryError)
+            if (controller.isCancelRequested(runGeneration) ||
+                ServerAuthRepository.isFailoverEligible(primaryError)
             ) {
-                val fallbackTarget = OfflineFilePaths.resolveContainedFile(
+                throw primaryError
+            }
+
+            // Stage 1 fallback: safe MP3 transcode without conflicting profile-extra directives.
+            val transcodeFbUrl = plan.transcodeFallbackUrl
+            val transcodeFbExt = plan.transcodeFallbackExtension?.let { OfflineFilePaths.sanitizeExtension(it) }
+            if (!transcodeFbUrl.isNullOrBlank() && !transcodeFbExt.isNullOrBlank()) {
+                val fbTarget = OfflineFilePaths.resolveContainedFile(
                     offlineRepository.musicDir,
-                    ratingKey,
-                    fallbackExtension
+                    track.ratingKey,
+                    transcodeFbExt
                 )
-                val fallbackTemp = File(fallbackTarget.parentFile, "${fallbackTarget.name}.part")
-                streamToFile(fallbackUrl, token, fallbackTemp, fallbackTarget, trackTitle, trackLabel, runGeneration)
-                DownloadedAudioFile(fallbackTarget, fallbackExtension, DownloadQuality.ORIGINAL)
+                val fbTemp = File(fbTarget.parentFile, "${fbTarget.name}.part")
+                try {
+                    streamToFile(transcodeFbUrl, token, fbTemp, fbTarget, track.title, trackLabel, runGeneration)
+                    return DownloadedAudioFile(
+                        file = fbTarget,
+                        extension = transcodeFbExt,
+                        quality = primaryQuality,
+                        audioCodec = "mp3",
+                        bitrateKbps = primaryQuality.maxBitrateKbps
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (fbError: Exception) {
+                    if (controller.isCancelRequested(runGeneration) ||
+                        ServerAuthRepository.isFailoverEligible(fbError) ||
+                        plan.directFallbackUrl.isNullOrBlank()
+                    ) {
+                        throw fbError
+                    }
+                }
+            }
+
+            // Stage 2 fallback: direct raw file if transcoding is unavailable.
+            val directFbUrl = plan.directFallbackUrl
+            if (!directFbUrl.isNullOrBlank()) {
+                val directExt = OfflineFilePaths.sanitizeExtension(
+                    plan.directFallbackExtension ?: track.container
+                )
+                val directTarget = OfflineFilePaths.resolveContainedFile(
+                    offlineRepository.musicDir,
+                    track.ratingKey,
+                    directExt
+                )
+                val directTemp = File(directTarget.parentFile, "${directTarget.name}.part")
+                streamToFile(directFbUrl, token, directTemp, directTarget, track.title, trackLabel, runGeneration)
+                DownloadedAudioFile(
+                    file = directTarget,
+                    extension = directExt,
+                    quality = DownloadQuality.ORIGINAL,
+                    audioCodec = MediaUrlBuilder.normalizeCodec(track),
+                    bitrateKbps = track.bitrateKbps
+                )
             } else {
                 throw primaryError
             }
@@ -608,13 +649,6 @@ class OfflineDownloadService : Service() {
             }
         }
     }
-
-    private fun resolveExtension(quality: DownloadQuality, container: String?): String =
-        if (quality.extension.isNotBlank()) {
-            quality.extension
-        } else {
-            OfflineFilePaths.sanitizeExtension(container)
-        }
 
     private fun startForegroundSafe(notification: Notification) {
         startForeground(

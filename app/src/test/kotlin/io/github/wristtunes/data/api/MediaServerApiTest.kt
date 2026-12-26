@@ -132,7 +132,13 @@ class MediaServerApiTest {
         assertEquals("Echo Harbor", tracks[0].artist)
         assertEquals("/library/parts/8001/1700000001/file.flac", tracks[0].partKey)
         assertEquals("flac", tracks[0].container)
+        assertEquals("flac", tracks[0].audioCodec)
+        assertEquals(980, tracks[0].bitrateKbps)
+        assertEquals(-5.25f, tracks[0].gainDb!!, 0.001f)
         assertEquals("Echo Harbor (Live)", tracks[1].artist)
+        assertEquals("mp3", tracks[1].audioCodec)
+        assertEquals(320, tracks[1].bitrateKbps)
+        assertEquals(2.4f, tracks[1].gainDb!!, 0.001f)
     }
 
     @Test
@@ -142,19 +148,29 @@ class MediaServerApiTest {
             title = "Signal Dawn",
             artist = "Echo Harbor",
             album = "Night Drive",
-            partKey = "/library/parts/8001/1700000001/file.flac"
+            partKey = "/library/parts/8001/1700000001/file.flac",
+            container = "flac",
+            audioCodec = "flac",
+            bitrateKbps = 980
         )
 
         val transcodeUrl = MediaUrlBuilder.buildStreamUrl(
             baseUrl = "https://media.example.test:32400/",
             track = track,
-            quality = StreamQuality.LTE_128,
-            sessionId = "sess-1"
+            quality = StreamQuality.HIGH,
+            sessionId = "sess-1",
+            clientIdentifier = "client-abc"
         )
-        assertTrue(transcodeUrl.startsWith("https://media.example.test:32400/music/:/transcode/universal/start.mp3?"))
-        assertTrue(transcodeUrl.contains("maxAudioBitrate=128"))
+        assertTrue(transcodeUrl.startsWith("https://media.example.test:32400/music/:/transcode/universal/start.ogg?"))
+        assertTrue(transcodeUrl.contains("maxAudioBitrate=192"))
+        assertTrue(transcodeUrl.contains("musicBitrate=192"))
         assertTrue(transcodeUrl.contains("directPlay=0"))
         assertTrue(transcodeUrl.contains("directStream=0"))
+        assertTrue(transcodeUrl.contains("hasMDE=1"))
+        assertTrue(transcodeUrl.contains("X-Plex-Client-Identifier=client-abc"))
+        assertTrue(transcodeUrl.contains("X-Plex-Product=WristTunes"))
+        assertTrue(transcodeUrl.contains("X-Plex-Platform=Android"))
+        assertTrue(transcodeUrl.contains("X-Plex-Client-Profile-Extra="))
         assertFalse(transcodeUrl.contains("X-Plex-Token"))
 
         val directUrl = MediaUrlBuilder.buildStreamUrl(
@@ -170,9 +186,11 @@ class MediaServerApiTest {
         val downloadUrl = MediaUrlBuilder.buildDownloadUrl(
             baseUrl = "http://192.168.1.50:32400",
             track = track,
-            quality = DownloadQuality.DATA_SAVER_128,
-            sessionId = "dl-1"
+            quality = DownloadQuality.EFFICIENT,
+            sessionId = "dl-1",
+            clientIdentifier = "client-abc"
         )
+        assertTrue(downloadUrl.startsWith("http://192.168.1.50:32400/music/:/transcode/universal/start.ogg?"))
         assertTrue(downloadUrl.contains("maxAudioBitrate=128"))
         assertFalse(downloadUrl.contains("Token"))
 

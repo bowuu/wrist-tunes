@@ -441,6 +441,12 @@ class MediaServerApi(
         fun MetadataDto.toMediaTrack(): MediaTrack {
             val firstMedia = media.firstOrNull()
             val firstPart = firstMedia?.parts?.firstOrNull()
+            val audioStream = firstPart?.streams?.firstOrNull { it.streamType == 2 }
+                ?: firstPart?.streams?.firstOrNull()
+            val container = firstPart?.container?.takeIf { it.isNotBlank() }?.lowercase()
+                ?: firstMedia?.container?.takeIf { it.isNotBlank() }?.lowercase()
+            val audioCodec = firstMedia?.audioCodec?.takeIf { it.isNotBlank() }?.lowercase()
+                ?: audioStream?.codec?.takeIf { it.isNotBlank() }?.lowercase()
             return MediaTrack(
                 ratingKey = ratingKey,
                 title = title.ifBlank { "Untitled Track" },
@@ -454,9 +460,11 @@ class MediaServerApi(
                 trackNumber = index,
                 thumbPath = thumb ?: parentThumb ?: grandparentThumb,
                 partKey = firstPart?.key.orEmpty(),
-                container = firstPart?.container ?: firstMedia?.container,
+                container = container,
+                audioCodec = audioCodec,
                 sizeBytes = firstPart?.size,
-                bitrateKbps = firstMedia?.bitrate
+                bitrateKbps = firstMedia?.bitrate ?: audioStream?.bitrate,
+                gainDb = audioStream?.parseGainDb()
             )
         }
     }

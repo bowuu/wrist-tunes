@@ -85,6 +85,7 @@ class SettingsRepository(
             activeSectionTitle = prefs[KEY_ACTIVE_SECTION_TITLE].orEmpty(),
             streamQuality = StreamQuality.fromStored(prefs[KEY_STREAM_QUALITY]),
             downloadQuality = DownloadQuality.fromStored(prefs[KEY_DOWNLOAD_QUALITY]),
+            loudnessLevelingEnabled = prefs[KEY_LOUDNESS_LEVELING] ?: true,
             requireBluetoothForPlayback = prefs[KEY_REQUIRE_BLUETOOTH] ?: true,
             clientIdentifier = prefs[KEY_CLIENT_ID].orEmpty(),
             savedServers = savedServers,
@@ -244,6 +245,12 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setLoudnessLevelingEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_LOUDNESS_LEVELING] = enabled
+        }
+    }
+
     suspend fun setRequireBluetooth(required: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_REQUIRE_BLUETOOTH] = required
@@ -315,6 +322,7 @@ class SettingsRepository(
         private val KEY_ACTIVE_SECTION_TITLE = stringPreferencesKey("active_section_title")
         private val KEY_STREAM_QUALITY = stringPreferencesKey("stream_quality")
         private val KEY_DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
+        private val KEY_LOUDNESS_LEVELING = booleanPreferencesKey("loudness_leveling_enabled")
         private val KEY_REQUIRE_BLUETOOTH = booleanPreferencesKey("require_bluetooth")
         private val KEY_CLIENT_ID = stringPreferencesKey("client_identifier")
         private val KEY_SAVED_SERVERS = stringPreferencesKey("saved_servers_json")

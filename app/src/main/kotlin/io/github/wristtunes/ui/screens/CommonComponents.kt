@@ -63,7 +63,7 @@ fun ArtworkThumb(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(WristTunesPalette.SurfaceElevated),
         contentAlignment = Alignment.Center
     ) {
@@ -71,7 +71,7 @@ fun ArtworkThumb(
             imageVector = fallbackIcon,
             contentDescription = contentDescription,
             tint = WristTunesPalette.OnSurfaceMuted,
-            modifier = Modifier.size(size * 0.55f)
+            modifier = Modifier.size(size * 0.52f)
         )
         if (request != null) {
             AsyncImage(
@@ -80,7 +80,7 @@ fun ArtworkThumb(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(size)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
             )
         }
     }

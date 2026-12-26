@@ -316,11 +316,13 @@ fun WristTunesNavHost(
                 val albumTitle = Uri.decode(entry.arguments?.getString("albumTitle").orEmpty())
                 val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
                 val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+                val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
                 LaunchedEffect(albumKey) { viewModel.loadAlbumTracks(albumKey) }
                 TrackListScreen(
                     title = albumTitle.ifBlank { "Album" },
                     state = tracksState,
                     downloadedKeys = downloadedKeys,
+                    downloadState = downloadState,
                     isOfflineMode = false,
                     artworkUrlProvider = { viewModel.artworkUrl(it) },
                     onRetry = { viewModel.loadAlbumTracks(albumKey) },
@@ -354,11 +356,13 @@ fun WristTunesNavHost(
                 val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
                 val trackPagination by viewModel.trackPagination.collectAsStateWithLifecycle()
                 val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+                val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
                 LaunchedEffect(playlistKey) { viewModel.loadPlaylistTracks(playlistKey) }
                 TrackListScreen(
                     title = playlistTitle.ifBlank { "Playlist" },
                     state = tracksState,
                     downloadedKeys = downloadedKeys,
+                    downloadState = downloadState,
                     isOfflineMode = false,
                     artworkUrlProvider = { viewModel.artworkUrl(it) },
                     onRetry = { viewModel.loadPlaylistTracks(playlistKey, forceRefresh = true) },
@@ -427,6 +431,8 @@ fun WristTunesNavHost(
 
             composable(Routes.PLAYER) {
                 val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+                val queueItems by viewModel.queueState.collectAsStateWithLifecycle()
+                val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
                 val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
                 DisposableEffect(Unit) {
                     viewModel.playbackController.setPlayerVisible(true)
@@ -437,6 +443,9 @@ fun WristTunesNavHost(
                 PlayerWatchScreen(
                     playbackState = playbackState,
                     positionState = viewModel.playbackController.positionState,
+                    queueItems = queueItems,
+                    currentQueueIndex = currentQueueIndex,
+                    downloadedKeys = downloadedKeys,
                     isCurrentDownloaded = playbackState.ratingKey in downloadedKeys,
                     audioRoutingGuard = viewModel.audioRoutingGuard,
                     onTogglePlayPause = { viewModel.togglePlayPauseGuarded() },
@@ -445,7 +454,8 @@ fun WristTunesNavHost(
                     onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
                     onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
                     onDownloadCurrent = { viewModel.downloadCurrentTrack() },
-                    onOpenOutputPicker = { viewModel.openBluetoothOutputPicker() }
+                    onOpenOutputPicker = { viewModel.openBluetoothOutputPicker() },
+                    onJumpToQueueIndex = { index -> viewModel.jumpToQueueIndex(index) }
                 )
             }
 
@@ -457,8 +467,9 @@ fun WristTunesNavHost(
                     settings = settings,
                     updateState = updateState,
                     availableUpdate = availableUpdate,
-                    onToggleStreamQuality = { viewModel.toggleStreamQuality() },
-                    onToggleDownloadQuality = { viewModel.toggleDownloadQuality() },
+                    onSelectStreamQuality = { viewModel.setStreamQuality(it) },
+                    onSelectDownloadQuality = { viewModel.setDownloadQuality(it) },
+                    onToggleLoudnessLeveling = { viewModel.toggleLoudnessLeveling() },
                     onToggleRequireBluetooth = { viewModel.toggleRequireBluetooth() },
                     onCheckForUpdates = { viewModel.checkForUpdates() },
                     onInstallUpdate = { release -> viewModel.installUpdate(release) },

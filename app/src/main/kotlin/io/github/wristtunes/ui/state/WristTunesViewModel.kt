@@ -28,6 +28,7 @@ import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
 import io.github.wristtunes.data.update.VersionComparator
 import io.github.wristtunes.playback.PlaybackUiState
+import io.github.wristtunes.playback.QueueItemUi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -105,6 +106,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
+    val queueState: StateFlow<List<QueueItemUi>> = playbackController.queueState
+    val currentQueueIndex: StateFlow<Int> = playbackController.currentQueueIndex
 
     val downloadState: StateFlow<DownloadQueueState> = downloadController.state
 
@@ -855,6 +858,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun jumpToQueueIndex(index: Int) {
+        runWithSpeakerGuard { playbackController.skipToQueueIndex(index) }
+    }
+
     // --- Offline Download Management ---
 
     fun downloadTrack(track: MediaTrack) {
@@ -989,25 +996,21 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     // --- Settings Toggles ---
 
-    fun toggleStreamQuality() {
+    fun setStreamQuality(quality: StreamQuality) {
         viewModelScope.launch {
-            val next = if (settings.value.streamQuality == StreamQuality.LTE_128) {
-                StreamQuality.ORIGINAL
-            } else {
-                StreamQuality.LTE_128
-            }
-            settingsRepository.setStreamQuality(next)
+            settingsRepository.setStreamQuality(quality)
         }
     }
 
-    fun toggleDownloadQuality() {
+    fun setDownloadQuality(quality: DownloadQuality) {
         viewModelScope.launch {
-            val next = if (settings.value.downloadQuality == DownloadQuality.DATA_SAVER_128) {
-                DownloadQuality.ORIGINAL
-            } else {
-                DownloadQuality.DATA_SAVER_128
-            }
-            settingsRepository.setDownloadQuality(next)
+            settingsRepository.setDownloadQuality(quality)
+        }
+    }
+
+    fun toggleLoudnessLeveling() {
+        viewModelScope.launch {
+            settingsRepository.setLoudnessLevelingEnabled(!settings.value.loudnessLevelingEnabled)
         }
     }
 

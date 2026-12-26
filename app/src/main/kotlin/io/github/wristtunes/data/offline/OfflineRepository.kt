@@ -60,7 +60,7 @@ class OfflineRepository(
     val resolver: OfflineTrackResolver = OfflineTrackResolver(
         lookup = OfflineTrackLookup { ratingKey ->
             dao.getTrack(ratingKey)?.let {
-                LocalTrackRecord(it.localFilePath, it.localThumbPath)
+                LocalTrackRecord(it.localFilePath, it.localThumbPath, it.gainDb)
             }
         }
     )
@@ -97,7 +97,8 @@ class OfflineRepository(
             dao.getTracksByKeys(chunk).forEach { entity ->
                 result[entity.ratingKey] = LocalTrackRecord(
                     localFilePath = entity.localFilePath,
-                    localThumbPath = entity.localThumbPath
+                    localThumbPath = entity.localThumbPath,
+                    gainDb = entity.gainDb
                 )
             }
         }

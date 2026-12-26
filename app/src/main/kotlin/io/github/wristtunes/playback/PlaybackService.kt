@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -33,6 +34,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.wristtunes.MainActivity
+import io.github.wristtunes.R
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.offline.OfflineRepository
@@ -44,6 +46,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -75,6 +79,8 @@ class PlaybackService : MediaLibraryService() {
     private var activeNetwork: Network? = null
     @Volatile
     private var isOnWifi: Boolean = false
+    @Volatile
+    private var loudnessLevelingEnabled: Boolean = true
     private var pendingNetworkRetryMediaId: String? = null
     private var pendingNetworkRetryPositionMs: Long = 0L
     private var retriedOnNetwork: Network? = null
@@ -172,6 +178,20 @@ class PlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_NONE)
             .build()
 
+        serviceScope.launch {
+            settingsRepository.settingsFlow
+                .map { it.loudnessLevelingEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    loudnessLevelingEnabled = enabled
+                    withContext(Dispatchers.Main.immediate) {
+                        if (::player.isInitialized) {
+                            applyLoudnessLeveling(player.currentMediaItem)
+                        }
+                    }
+                }
+        }
+
         networkCallbackRegistered = runCatching {
             connectivityManager.registerDefaultNetworkCallback(networkCallback)
         }.isSuccess
@@ -205,6 +225,7 @@ class PlaybackService : MediaLibraryService() {
                     clearPendingNetworkRetry()
                 }
                 updateWakeModeFor(mediaItem)
+                applyLoudnessLeveling(mediaItem)
                 if (mediaItem != null) {
                     val extras = mediaItem.mediaMetadata.extras
                     val offlineOnly = extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false
@@ -268,7 +289,7 @@ class PlaybackService : MediaLibraryService() {
                                         return@withContext
                                     }
                                 }
-                                if (!tryDirectFallback(active, extras, failedIndex, failedPositionMs)) {
+                                if (!tryPlaybackFallback(active, active.mediaMetadata.extras, failedIndex, failedPositionMs)) {
                                     scheduleNetworkRetry(active.mediaId, failedPositionMs)
                                 }
                             }
@@ -279,7 +300,7 @@ class PlaybackService : MediaLibraryService() {
 
                 val fallbackIndex = player.currentMediaItemIndex
                 val fallbackPositionMs = player.currentPosition.coerceAtLeast(0L)
-                if (!tryDirectFallback(current, extras, fallbackIndex, fallbackPositionMs) &&
+                if (!tryPlaybackFallback(current, extras, fallbackIndex, fallbackPositionMs) &&
                     isPlaybackFailoverEligible(error)
                 ) {
                     scheduleNetworkRetry(current.mediaId, fallbackPositionMs)
@@ -288,7 +309,8 @@ class PlaybackService : MediaLibraryService() {
         })
 
         val openPlayerIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            action = ACTION_OPEN_PLAYER
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_PLAYER, true)
         }
         val sessionActivity = PendingIntent.getActivity(
@@ -298,23 +320,67 @@ class PlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_stat_wristtunes)
+            }
+        setMediaNotificationProvider(notificationProvider)
+
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, libraryCallback)
             .setSessionActivity(sessionActivity)
             .build()
     }
 
-    private fun tryDirectFallback(
+    private fun applyLoudnessLeveling(mediaItem: MediaItem?) {
+        if (!::player.isInitialized) return
+        val extras = mediaItem?.mediaMetadata?.extras
+        val gainDb = if (extras != null && extras.containsKey(EXTRA_GAIN_DB)) {
+            extras.getFloat(EXTRA_GAIN_DB)
+        } else {
+            null
+        }
+        player.volume = LoudnessLeveling.computeVolume(gainDb, loudnessLevelingEnabled)
+    }
+
+    private fun tryPlaybackFallback(
         current: MediaItem,
         extras: Bundle?,
         index: Int,
         positionMs: Long
     ): Boolean {
+        // Stage 1: If Opus transcode failed (e.g. HTTP 400 / decoder mismatch), retry once
+        // with safe MP3 transcode profile (omitting X-Plex-Client-Profile-Extra).
+        val transcodeFallbackUrl = extras?.getString(EXTRA_TRANSCODE_FALLBACK_URL)
+        val alreadyUsedTranscodeFallback = extras?.getBoolean(EXTRA_USED_TRANSCODE_FALLBACK, false) ?: false
+        if (!alreadyUsedTranscodeFallback && !transcodeFallbackUrl.isNullOrBlank()) {
+            val fallbackBadge = extras?.getString(EXTRA_TRANSCODE_FALLBACK_BADGE) ?: "MP3"
+            val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
+                remove(EXTRA_TRANSCODE_FALLBACK_URL)
+                putBoolean(EXTRA_USED_TRANSCODE_FALLBACK, true)
+                putString(EXTRA_PLAYBACK_FORMAT_LABEL, fallbackBadge)
+            }
+            val updatedItem = current.buildUpon()
+                .setUri(transcodeFallbackUrl.toUri())
+                .setMediaMetadata(
+                    current.mediaMetadata.buildUpon()
+                        .setExtras(nextExtras)
+                        .build()
+                )
+                .build()
+            replaceAndResume(index, positionMs, updatedItem)
+            return true
+        }
+
+        // Stage 2: Fall back to raw direct part file if transcoding is unavailable.
         val fallbackUrl = extras?.getString(EXTRA_DIRECT_FALLBACK_URL)
         val alreadyUsedFallback = extras?.getBoolean(EXTRA_USED_DIRECT_FALLBACK, false) ?: false
         if (alreadyUsedFallback || fallbackUrl.isNullOrBlank()) return false
+        val directBadge = extras?.getString(EXTRA_DIRECT_FALLBACK_BADGE) ?: "DIRECT"
         val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
             remove(EXTRA_DIRECT_FALLBACK_URL)
             putBoolean(EXTRA_USED_DIRECT_FALLBACK, true)
+            putString(EXTRA_PLAYBACK_FORMAT_LABEL, directBadge)
         }
         val updatedItem = current.buildUpon()
             .setUri(fallbackUrl.toUri())
@@ -343,6 +409,10 @@ class PlaybackService : MediaLibraryService() {
         val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
             if (triedUrls != null) {
                 putStringArrayList(EXTRA_TRIED_BASE_URLS, triedUrls)
+            }
+            getString(EXTRA_TRANSCODE_FALLBACK_URL)?.let { fb ->
+                MediaUrlBuilder.rebaseUrl(fb, newBaseUrl)
+                    ?.let { putString(EXTRA_TRANSCODE_FALLBACK_URL, it) }
             }
             getString(EXTRA_DIRECT_FALLBACK_URL)?.let { fb ->
                 MediaUrlBuilder.rebaseUrl(fb, newBaseUrl)
@@ -561,8 +631,12 @@ class PlaybackService : MediaLibraryService() {
                                         .setExtras(
                                             bundleOf(
                                                 EXTRA_IS_OFFLINE to true,
-                                                EXTRA_LOCAL_THUMB_PATH to track.localThumbPath
-                                            )
+                                                EXTRA_LOCAL_THUMB_PATH to track.localThumbPath,
+                                                EXTRA_PLAYBACK_FORMAT_LABEL to "OFFLINE",
+                                                EXTRA_DURATION_MS to track.durationMs
+                                            ).apply {
+                                                track.gainDb?.let { putFloat(EXTRA_GAIN_DB, it) }
+                                            }
                                         )
                                         .build()
                                 )
@@ -632,8 +706,16 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         const val ROOT_ID = "root"
         const val DOWNLOADED_NODE_ID = "downloaded"
+        const val ACTION_OPEN_PLAYER = "io.github.wristtunes.action.OPEN_PLAYER"
+        const val EXTRA_TRANSCODE_FALLBACK_URL = "extra_transcode_fallback_url"
+        const val EXTRA_TRANSCODE_FALLBACK_BADGE = "extra_transcode_fallback_badge"
+        const val EXTRA_USED_TRANSCODE_FALLBACK = "extra_used_transcode_fallback"
         const val EXTRA_DIRECT_FALLBACK_URL = "extra_direct_fallback_url"
+        const val EXTRA_DIRECT_FALLBACK_BADGE = "extra_direct_fallback_badge"
         const val EXTRA_USED_DIRECT_FALLBACK = "extra_used_direct_fallback"
+        const val EXTRA_PLAYBACK_FORMAT_LABEL = "extra_playback_format_label"
+        const val EXTRA_GAIN_DB = "extra_gain_db"
+        const val EXTRA_DURATION_MS = "extra_duration_ms"
         const val EXTRA_TRIED_BASE_URLS = "extra_tried_base_urls"
         const val EXTRA_IS_OFFLINE = "extra_is_offline"
         const val EXTRA_LOCAL_THUMB_PATH = "extra_local_thumb_path"

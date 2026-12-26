@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
@@ -39,6 +40,7 @@ import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.RadioButton
 import androidx.wear.compose.material.Switch
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.ToggleChip
@@ -65,8 +67,9 @@ fun SettingsScreen(
     settings: AppSettings,
     updateState: UpdateState,
     availableUpdate: AvailableUpdate?,
-    onToggleStreamQuality: () -> Unit,
-    onToggleDownloadQuality: () -> Unit,
+    onSelectStreamQuality: (StreamQuality) -> Unit,
+    onSelectDownloadQuality: (DownloadQuality) -> Unit,
+    onToggleLoudnessLeveling: () -> Unit,
     onToggleRequireBluetooth: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onInstallUpdate: (AvailableUpdate) -> Unit,
@@ -80,6 +83,8 @@ fun SettingsScreen(
 ) {
     val columnState = rememberResponsiveColumnState()
     var confirmLogout by remember { mutableStateOf(false) }
+    var showStreamQualityDialog by remember { mutableStateOf(false) }
+    var showDownloadQualityDialog by remember { mutableStateOf(false) }
 
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
@@ -90,30 +95,42 @@ fun SettingsScreen(
             }
 
             item {
-                ToggleChip(
-                    checked = settings.streamQuality == StreamQuality.LTE_128,
-                    onCheckedChange = { onToggleStreamQuality() },
+                Chip(
+                    onClick = { showStreamQualityDialog = true },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Stream Quality", maxLines = 1) },
                     secondaryLabel = { Text(settings.streamQuality.label, maxLines = 1) },
-                    appIcon = { Icon(Icons.Rounded.CellTower, contentDescription = null) },
-                    toggleControl = {
-                        Switch(checked = settings.streamQuality == StreamQuality.LTE_128)
-                    },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    icon = { Icon(Icons.Rounded.CellTower, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                Chip(
+                    onClick = { showDownloadQualityDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Download Quality", maxLines = 1) },
+                    secondaryLabel = { Text(settings.downloadQuality.label, maxLines = 1) },
+                    icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
                 )
             }
 
             item {
                 ToggleChip(
-                    checked = settings.downloadQuality == DownloadQuality.DATA_SAVER_128,
-                    onCheckedChange = { onToggleDownloadQuality() },
+                    checked = settings.loudnessLevelingEnabled,
+                    onCheckedChange = { onToggleLoudnessLeveling() },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Download Quality", maxLines = 1) },
-                    secondaryLabel = { Text(settings.downloadQuality.label, maxLines = 1) },
-                    appIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                    label = { Text("Loudness Level", maxLines = 1) },
+                    secondaryLabel = {
+                        Text(
+                            if (settings.loudnessLevelingEnabled) "Attenuate loud tracks" else "Off",
+                            maxLines = 1
+                        )
+                    },
+                    appIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
                     toggleControl = {
-                        Switch(checked = settings.downloadQuality == DownloadQuality.DATA_SAVER_128)
+                        Switch(checked = settings.loudnessLevelingEnabled)
                     },
                     colors = ToggleChipDefaults.toggleChipColors()
                 )
@@ -400,6 +417,62 @@ fun SettingsScreen(
                             )
                         },
                         colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
+            }
+        }
+    }
+
+    Dialog(showDialog = showStreamQualityDialog, onDismissRequest = { showStreamQualityDialog = false }) {
+        Alert(title = { Text("Stream Quality", textAlign = TextAlign.Center) }) {
+            StreamQuality.entries.forEach { preset ->
+                item {
+                    ToggleChip(
+                        checked = settings.streamQuality == preset,
+                        onCheckedChange = {
+                            onSelectStreamQuality(preset)
+                            showStreamQualityDialog = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(preset.label, maxLines = 1) },
+                        secondaryLabel = {
+                            val hint = when (preset) {
+                                StreamQuality.EFFICIENT -> "Smart direct play ≤160k"
+                                StreamQuality.HIGH -> "Default · Smart direct"
+                                StreamQuality.ORIGINAL -> "Direct Play lossless"
+                            }
+                            Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        toggleControl = { RadioButton(selected = settings.streamQuality == preset) },
+                        colors = ToggleChipDefaults.toggleChipColors()
+                    )
+                }
+            }
+        }
+    }
+
+    Dialog(showDialog = showDownloadQualityDialog, onDismissRequest = { showDownloadQualityDialog = false }) {
+        Alert(title = { Text("Download Quality", textAlign = TextAlign.Center) }) {
+            DownloadQuality.entries.forEach { preset ->
+                item {
+                    ToggleChip(
+                        checked = settings.downloadQuality == preset,
+                        onCheckedChange = {
+                            onSelectDownloadQuality(preset)
+                            showDownloadQualityDialog = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(preset.label, maxLines = 1) },
+                        secondaryLabel = {
+                            val hint = when (preset) {
+                                DownloadQuality.EFFICIENT -> "Smallest storage"
+                                DownloadQuality.HIGH -> "Default · Best balance"
+                                DownloadQuality.ORIGINAL -> "Untouched source file"
+                            }
+                            Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        toggleControl = { RadioButton(selected = settings.downloadQuality == preset) },
+                        colors = ToggleChipDefaults.toggleChipColors()
                     )
                 }
             }
