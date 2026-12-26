@@ -418,30 +418,12 @@ private fun NowPlayingPage(
                 }
             },
             buttons = {
-                // Preserves the restored v0.2.2 4-button action bar inside Horologist's
-                // bottomSection width bounds so no icon clips against the round chin.
+                // 4-button action bar ordered left->right: Repeat, Shuffle, Audio Output, Download.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PlayerBottomIconButton(
-                        modifier = Modifier.weight(1f),
-                        isActive = playbackState.shuffleEnabled,
-                        onClick = onToggleShuffle
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = if (playbackState.shuffleEnabled) "Shuffle on" else "Shuffle off",
-                            tint = if (playbackState.shuffleEnabled) {
-                                WristTunesPalette.Primary
-                            } else {
-                                WristTunesPalette.OnSurfaceMuted
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
                     val repeatActive = playbackState.repeatMode != Player.REPEAT_MODE_OFF
                     PlayerBottomIconButton(
                         modifier = Modifier.weight(1f),
@@ -460,6 +442,46 @@ private fun NowPlayingPage(
                             imageVector = icon,
                             contentDescription = repeatDesc,
                             tint = tint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    PlayerBottomIconButton(
+                        modifier = Modifier.weight(1f),
+                        isActive = playbackState.shuffleEnabled,
+                        onClick = onToggleShuffle
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shuffle,
+                            contentDescription = if (playbackState.shuffleEnabled) "Shuffle on" else "Shuffle off",
+                            tint = if (playbackState.shuffleEnabled) {
+                                WristTunesPalette.Primary
+                            } else {
+                                WristTunesPalette.OnSurfaceMuted
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    val isExternalOutput = audioOutput is AudioOutput.BluetoothHeadset ||
+                        audioOutput.type == AudioOutput.TYPE_HEADPHONES
+                    val (outputIcon, outputTint, outputDesc) = when {
+                        audioOutput is AudioOutput.BluetoothHeadset ->
+                            Triple(Icons.Rounded.BluetoothAudio, WristTunesPalette.Primary, "Audio output: Bluetooth")
+                        audioOutput.type == AudioOutput.TYPE_HEADPHONES ->
+                            Triple(Icons.Rounded.Headphones, WristTunesPalette.Primary, "Audio output: Headphones")
+                        else ->
+                            Triple(Icons.AutoMirrored.Rounded.VolumeUp, WristTunesPalette.OnSurfaceMuted, "Audio output")
+                    }
+                    PlayerBottomIconButton(
+                        modifier = Modifier.weight(1f),
+                        isActive = isExternalOutput,
+                        onClick = onOpenOutputPicker
+                    ) {
+                        Icon(
+                            imageVector = outputIcon,
+                            contentDescription = outputDesc,
+                            tint = outputTint,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -485,29 +507,6 @@ private fun NowPlayingPage(
                             } else {
                                 WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
                             },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    val isExternalOutput = audioOutput is AudioOutput.BluetoothHeadset ||
-                        audioOutput.type == AudioOutput.TYPE_HEADPHONES
-                    val (outputIcon, outputTint, outputDesc) = when {
-                        audioOutput is AudioOutput.BluetoothHeadset ->
-                            Triple(Icons.Rounded.BluetoothAudio, WristTunesPalette.Primary, "Audio output: Bluetooth")
-                        audioOutput.type == AudioOutput.TYPE_HEADPHONES ->
-                            Triple(Icons.Rounded.Headphones, WristTunesPalette.Primary, "Audio output: Headphones")
-                        else ->
-                            Triple(Icons.AutoMirrored.Rounded.VolumeUp, WristTunesPalette.OnSurfaceMuted, "Audio output")
-                    }
-                    PlayerBottomIconButton(
-                        modifier = Modifier.weight(1f),
-                        isActive = isExternalOutput,
-                        onClick = onOpenOutputPicker
-                    ) {
-                        Icon(
-                            imageVector = outputIcon,
-                            contentDescription = outputDesc,
-                            tint = outputTint,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -773,7 +772,7 @@ private fun PlayerBottomIconButton(
 ) {
     Box(
         modifier = modifier
-            .height(36.dp)
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center

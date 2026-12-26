@@ -189,13 +189,25 @@ class ServerAuthRepository(
         firstMusic
     }
 
+    suspend fun fetchMusicSections(): Result<List<LibrarySection>> =
+        runCatchingCancellable {
+            executeWithFailover { url, token ->
+                api.getMusicSections(url, token)
+            }
+        }
+
+    suspend fun selectMusicSection(section: LibrarySection) {
+        settingsRepository.setActiveSection(section.id, section.title)
+    }
+
     suspend fun refreshMusicSections(): Result<List<LibrarySection>> =
         runCatchingCancellable {
+            val currentSectionId = settingsRepository.settingsFlow.first().activeSectionId
             val sections = executeWithFailover { url, token ->
                 api.getMusicSections(url, token)
             }
-            val first = sections.firstOrNull()
-            settingsRepository.setActiveSection(first?.id.orEmpty(), first?.title.orEmpty())
+            val selected = resolveActiveSection(sections, currentSectionId)
+            settingsRepository.setActiveSection(selected?.id.orEmpty(), selected?.title.orEmpty())
             sections
         }
 
@@ -324,6 +336,17 @@ class ServerAuthRepository(
         const val DEFAULT_MAX_ATTEMPTS = 240 // 10 minutes
         private val TERMINAL_PIN_STATUS_CODES = setOf(401, 403, 404, 410)
         private val FAILOVER_HTTP_STATUS_CODES = setOf(502, 503, 504)
+
+        fun resolveActiveSection(
+            sections: List<LibrarySection>,
+            currentSectionId: String
+        ): LibrarySection? {
+            if (sections.isEmpty()) return null
+            if (currentSectionId.isNotBlank()) {
+                sections.firstOrNull { it.id == currentSectionId }?.let { return it }
+            }
+            return sections.first()
+        }
 
         fun isFailoverEligible(error: Throwable): Boolean = when (error) {
             is CancellationException -> false

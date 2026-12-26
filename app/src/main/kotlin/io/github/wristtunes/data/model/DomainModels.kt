@@ -31,7 +31,7 @@ enum class DownloadQuality(
 ) {
     EFFICIENT(128, "128 kbps Opus", "OPUS 128", "ogg"),
     HIGH(192, "192 kbps Opus", "OPUS 192", "ogg"),
-    ORIGINAL(null, "Original file", "ORIGINAL", "");
+    ORIGINAL(null, "Original", "ORIGINAL", "");
 
     companion object {
         fun fromStored(value: String?): DownloadQuality = when (value) {

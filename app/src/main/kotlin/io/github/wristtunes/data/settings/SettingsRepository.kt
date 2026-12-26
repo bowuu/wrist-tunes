@@ -2,6 +2,7 @@ package io.github.wristtunes.data.settings
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -226,13 +227,7 @@ class SettingsRepository(
 
     suspend fun setActiveSection(sectionId: String, sectionTitle: String) {
         context.settingsDataStore.edit { prefs ->
-            if (sectionId.isNotBlank()) {
-                prefs[KEY_ACTIVE_SECTION_ID] = sectionId
-                prefs[KEY_ACTIVE_SECTION_TITLE] = sectionTitle
-            } else {
-                prefs.remove(KEY_ACTIVE_SECTION_ID)
-                prefs.remove(KEY_ACTIVE_SECTION_TITLE)
-            }
+            writeActiveSection(prefs, sectionId, sectionTitle)
         }
     }
 
@@ -352,5 +347,22 @@ class SettingsRepository(
         private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_epoch_ms")
         private val KEY_CACHED_UPDATE_JSON = stringPreferencesKey("cached_available_update_json")
+
+        internal fun writeActiveSection(
+            prefs: MutablePreferences,
+            sectionId: String,
+            sectionTitle: String
+        ) {
+            if (sectionId.isNotBlank()) {
+                prefs[KEY_ACTIVE_SECTION_ID] = sectionId
+                prefs[KEY_ACTIVE_SECTION_TITLE] = sectionTitle
+            } else {
+                prefs.remove(KEY_ACTIVE_SECTION_ID)
+                prefs.remove(KEY_ACTIVE_SECTION_TITLE)
+            }
+        }
+
+        internal fun readActiveSection(prefs: Preferences): Pair<String, String> =
+            prefs[KEY_ACTIVE_SECTION_ID].orEmpty() to prefs[KEY_ACTIVE_SECTION_TITLE].orEmpty()
     }
 }

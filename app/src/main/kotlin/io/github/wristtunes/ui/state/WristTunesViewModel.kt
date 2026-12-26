@@ -15,6 +15,7 @@ import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.api.SonicRadioHelper
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
+import io.github.wristtunes.data.model.LibrarySection
 import io.github.wristtunes.data.model.MediaAlbum
 import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaPlaylist
@@ -30,6 +31,7 @@ import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.data.offline.PlaylistDiffSync
 import io.github.wristtunes.data.offline.StorageGuard
 import io.github.wristtunes.data.repository.PinPollState
+import io.github.wristtunes.data.repository.ServerAuthRepository
 import io.github.wristtunes.data.repository.ServerSelectionResult
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
@@ -185,6 +187,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val _stationsState = MutableStateFlow<UiLoadState<List<MediaStation>>>(UiLoadState.Idle)
     val stationsState: StateFlow<UiLoadState<List<MediaStation>>> = _stationsState.asStateFlow()
 
+    private val _musicSectionsState = MutableStateFlow<UiLoadState<List<LibrarySection>>>(UiLoadState.Idle)
+    val musicSectionsState: StateFlow<UiLoadState<List<LibrarySection>>> = _musicSectionsState.asStateFlow()
+
     private val _similarTracksState = MutableStateFlow<UiLoadState<List<MediaTrack>>>(UiLoadState.Idle)
     val similarTracksState: StateFlow<UiLoadState<List<MediaTrack>>> = _similarTracksState.asStateFlow()
 
@@ -240,6 +245,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private var artistAlbumsJob: Job? = null
     private var tracksJob: Job? = null
     private var stationsJob: Job? = null
+    private var musicSectionsJob: Job? = null
     private var similarTracksJob: Job? = null
     private var similarAlbumsJob: Job? = null
     private var radioStartJob: Job? = null
@@ -467,7 +473,59 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun loadMusicSections(forceRefresh: Boolean = false) {
+        if (!settings.value.hasServerCredentials) {
+            _musicSectionsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        if (!forceRefresh && _musicSectionsState.value is UiLoadState.Loaded) {
+            return
+        }
+        musicSectionsJob?.cancel()
+        musicSectionsJob = viewModelScope.launch {
+            _musicSectionsState.value = UiLoadState.Loading
+            authRepository.fetchMusicSections()
+                .onSuccess { sections ->
+                    _musicSectionsState.value = UiLoadState.Loaded(sections)
+                }
+                .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    _musicSectionsState.value = UiLoadState.Error(err.message ?: "Failed to load libraries")
+                }
+        }
+    }
+
+    fun selectMusicSection(section: LibrarySection, onSelected: () -> Unit = {}) {
+        viewModelScope.launch {
+            playlistsJob?.cancel()
+            recentAlbumsJob?.cancel()
+            artistsJob?.cancel()
+            artistAlbumsJob?.cancel()
+            stationsJob?.cancel()
+            playlistsCacheKey = null
+            recentAlbumsCacheKey = null
+            artistsCacheKey = null
+            artistAlbumsCacheKey = null
+            stationsCacheKey = null
+            _recentAlbumsState.value = UiLoadState.Idle
+            _artistsState.value = UiLoadState.Idle
+            _artistAlbumsState.value = UiLoadState.Idle
+            _stationsState.value = UiLoadState.Idle
+
+            authRepository.selectMusicSection(section)
+            _toastMessage.value = "Library: ${section.title}"
+            onSelected()
+
+            // Reload library data and station hubs immediately for the newly selected section.
+            loadRecentlyAddedAlbums(forceRefresh = true, overrideSectionId = section.id)
+            loadArtists(forceRefresh = true, overrideSectionId = section.id)
+            loadStations(forceRefresh = true, overrideSectionId = section.id)
+            loadPlaylists(forceRefresh = true)
+        }
+    }
+
     fun refreshMusicSection() {
+        val currentSectionId = settings.value.activeSectionId
         if (!settings.value.hasServerCredentials) return
         viewModelScope.launch {
             authRepository.refreshMusicSections()
@@ -476,8 +534,16 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     recentAlbumsCacheKey = null
                     artistsCacheKey = null
                     artistAlbumsCacheKey = null
-                    val name = sections.firstOrNull()?.title ?: "None"
+                    stationsCacheKey = null
+                    _musicSectionsState.value = UiLoadState.Loaded(sections)
+                    val selected = ServerAuthRepository.resolveActiveSection(sections, currentSectionId)
+                    val name = selected?.title ?: "None"
                     _toastMessage.value = "Library: $name"
+                    if (selected != null) {
+                        loadRecentlyAddedAlbums(forceRefresh = true, overrideSectionId = selected.id)
+                        loadArtists(forceRefresh = true, overrideSectionId = selected.id)
+                        loadStations(forceRefresh = true, overrideSectionId = selected.id)
+                    }
                 }
                 .onFailure { err ->
                     _toastMessage.value = err.message ?: "Refresh failed"
@@ -493,6 +559,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             recentAlbumsJob?.cancel()
             artistsJob?.cancel()
             artistAlbumsJob?.cancel()
+            stationsJob?.cancel()
+            musicSectionsJob?.cancel()
             tracksJob?.cancel()
             loadMoreTracksJob?.cancel()
             playlistExpandJob?.cancel()
@@ -503,10 +571,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             recentAlbumsCacheKey = null
             artistsCacheKey = null
             artistAlbumsCacheKey = null
+            stationsCacheKey = null
             _playlistsState.value = UiLoadState.Idle
             _recentAlbumsState.value = UiLoadState.Idle
             _artistsState.value = UiLoadState.Idle
             _artistAlbumsState.value = UiLoadState.Idle
+            _stationsState.value = UiLoadState.Idle
+            _musicSectionsState.value = UiLoadState.Idle
             _tracksState.value = UiLoadState.Idle
             _trackPagination.value = TrackListPaginationState()
             onComplete()
@@ -559,13 +630,21 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun loadRecentlyAddedAlbums(forceRefresh: Boolean = false) {
+    fun loadRecentlyAddedAlbums(
+        forceRefresh: Boolean = false,
+        overrideSectionId: String? = null
+    ) {
         val current = settings.value
         if (!current.hasServerCredentials) {
             _recentAlbumsState.value = UiLoadState.Error("Connect a media server first.")
             return
         }
-        val key = libraryCacheKey(current)
+        val effectiveSection = overrideSectionId?.takeIf { it.isNotBlank() }
+        val key = if (effectiveSection != null) {
+            "${current.activeBaseUrl}|$effectiveSection"
+        } else {
+            libraryCacheKey(current)
+        }
         if (!forceRefresh && recentAlbumsCacheKey == key && _recentAlbumsState.value is UiLoadState.Loaded) {
             return
         }
@@ -574,7 +653,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _recentAlbumsState.value = UiLoadState.Loading
             runCatching {
                 authRepository.executeWithFailover { url, token ->
-                    val sectionId = ensureMusicSectionId(current, url, token)
+                    val sectionId = effectiveSection ?: ensureMusicSectionId(current, url, token)
                     sectionId to api.getRecentlyAddedAlbums(url, token, sectionId)
                 }
             }.onSuccess { (sectionId, albums) ->
@@ -587,13 +666,21 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun loadArtists(forceRefresh: Boolean = false) {
+    fun loadArtists(
+        forceRefresh: Boolean = false,
+        overrideSectionId: String? = null
+    ) {
         val current = settings.value
         if (!current.hasServerCredentials) {
             _artistsState.value = UiLoadState.Error("Connect a media server first.")
             return
         }
-        val key = libraryCacheKey(current)
+        val effectiveSection = overrideSectionId?.takeIf { it.isNotBlank() }
+        val key = if (effectiveSection != null) {
+            "${current.activeBaseUrl}|$effectiveSection"
+        } else {
+            libraryCacheKey(current)
+        }
         if (!forceRefresh && artistsCacheKey == key && _artistsState.value is UiLoadState.Loaded) {
             return
         }
@@ -602,7 +689,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _artistsState.value = UiLoadState.Loading
             runCatching {
                 authRepository.executeWithFailover { url, token ->
-                    val sectionId = ensureMusicSectionId(current, url, token)
+                    val sectionId = effectiveSection ?: ensureMusicSectionId(current, url, token)
                     sectionId to api.getArtists(url, token, sectionId)
                 }
             }.onSuccess { (sectionId, artists) ->
@@ -791,13 +878,21 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     // --- Plex Pass Sonic Analysis, Radios & Favorites ---
 
-    fun loadStations(forceRefresh: Boolean = false) {
+    fun loadStations(
+        forceRefresh: Boolean = false,
+        overrideSectionId: String? = null
+    ) {
         val current = settings.value
         if (!current.hasServerCredentials) {
             _stationsState.value = UiLoadState.Error("Connect a media server first.")
             return
         }
-        val key = libraryCacheKey(current)
+        val effectiveSection = overrideSectionId?.takeIf { it.isNotBlank() }
+        val key = if (effectiveSection != null) {
+            "${current.activeBaseUrl}|$effectiveSection"
+        } else {
+            libraryCacheKey(current)
+        }
         if (!forceRefresh && stationsCacheKey == key && _stationsState.value is UiLoadState.Loaded) {
             return
         }
@@ -806,7 +901,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _stationsState.value = UiLoadState.Loading
             runCatching {
                 authRepository.executeWithFailover { url, token ->
-                    val sectionId = ensureMusicSectionId(current, url, token)
+                    val sectionId = effectiveSection ?: ensureMusicSectionId(current, url, token)
                     sectionId to api.getLibraryStations(url, token, sectionId)
                 }
             }.onSuccess { (sectionId, stations) ->

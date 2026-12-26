@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -38,7 +39,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.material.Button
+import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
@@ -62,11 +65,13 @@ import io.github.wristtunes.R
 import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
+import io.github.wristtunes.data.model.LibrarySection
 import io.github.wristtunes.data.model.OfflineStorageLimit
 import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
 import io.github.wristtunes.ui.state.OfflineStorageUiState
+import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
 
@@ -89,8 +94,8 @@ fun SettingsScreen(
     isRetestingDirect: Boolean,
     updateState: UpdateState,
     availableUpdate: AvailableUpdate?,
-    onSelectStreamQuality: (StreamQuality) -> Unit,
-    onSelectDownloadQuality: (DownloadQuality) -> Unit,
+    onOpenStreamQuality: () -> Unit,
+    onOpenDownloadQuality: () -> Unit,
     onSelectStorageLimit: (OfflineStorageLimit) -> Unit,
     onToggleWarnLargeLteDownloads: () -> Unit,
     onClearStreamCache: () -> Unit,
@@ -103,14 +108,13 @@ fun SettingsScreen(
     onOpenServers: () -> Unit,
     onOpenAuth: () -> Unit,
     onOpenManual: () -> Unit,
+    onOpenMusicLibrary: () -> Unit,
     onRefreshLibrary: () -> Unit,
     onOpenAbout: () -> Unit,
     onLogout: () -> Unit
 ) {
     val columnState = rememberResponsiveColumnState()
     var confirmLogout by remember { mutableStateOf(false) }
-    var showStreamQualityDialog by remember { mutableStateOf(false) }
-    var showDownloadQualityDialog by remember { mutableStateOf(false) }
     var showStorageLimitDialog by remember { mutableStateOf(false) }
 
     ScreenScaffold(scrollState = columnState) {
@@ -123,10 +127,12 @@ fun SettingsScreen(
 
             item {
                 Chip(
-                    onClick = { showStreamQualityDialog = true },
+                    onClick = onOpenStreamQuality,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Stream Quality", maxLines = 1) },
-                    secondaryLabel = { Text(settings.streamQuality.label, maxLines = 1) },
+                    label = { Text("Stream Quality", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(settings.streamQuality.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    },
                     icon = { Icon(Icons.Rounded.CellTower, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
@@ -134,10 +140,12 @@ fun SettingsScreen(
 
             item {
                 Chip(
-                    onClick = { showDownloadQualityDialog = true },
+                    onClick = onOpenDownloadQuality,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Download Quality", maxLines = 1) },
-                    secondaryLabel = { Text(settings.downloadQuality.label, maxLines = 1) },
+                    label = { Text("Download Quality", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(settings.downloadQuality.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    },
                     icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
@@ -148,11 +156,12 @@ fun SettingsScreen(
                     checked = settings.loudnessLevelingEnabled,
                     onCheckedChange = { onToggleLoudnessLeveling() },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Loudness Level", maxLines = 1) },
+                    label = { Text("Loudness", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            if (settings.loudnessLevelingEnabled) "Attenuate loud tracks" else "Off",
-                            maxLines = 1
+                            text = if (settings.loudnessLevelingEnabled) "Match track volume" else "Original volume",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     appIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
@@ -168,11 +177,12 @@ fun SettingsScreen(
                     checked = settings.requireBluetoothForPlayback,
                     onCheckedChange = { onToggleRequireBluetooth() },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Speaker Guard", maxLines = 1) },
+                    label = { Text("Bluetooth Only", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            if (settings.requireBluetoothForPlayback) "Bluetooth required" else "Allow speaker",
-                            maxLines = 1
+                            text = if (settings.requireBluetoothForPlayback) "Block watch speaker" else "Allow watch speaker",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     appIcon = { Icon(Icons.Rounded.Bluetooth, contentDescription = null) },
@@ -198,11 +208,11 @@ fun SettingsScreen(
                 Chip(
                     onClick = { showStorageLimitDialog = true },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Storage Limit", maxLines = 1) },
+                    label = { Text("Storage Limit", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = "$limitText · ${FormatUtils.formatBytes(storage.availableBytes)} free",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -215,11 +225,12 @@ fun SettingsScreen(
                 Chip(
                     onClick = onClearStreamCache,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Clear Stream Cache", maxLines = 1) },
+                    label = { Text("Clear Stream Cache", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = "${FormatUtils.formatBytes(streamCacheBytes)} / 64.0 MB",
-                            maxLines = 1
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
@@ -232,11 +243,12 @@ fun SettingsScreen(
                     checked = settings.warnLargeLteDownloads,
                     onCheckedChange = { onToggleWarnLargeLteDownloads() },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Warn Large LTE DL", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("LTE Alert", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.warnLargeLteDownloads) "Prompt > 15 tracks" else "Off",
-                            maxLines = 1
+                            text = if (settings.warnLargeLteDownloads) "Ask before >15 tracks" else "Download immediately",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     appIcon = { Icon(Icons.Rounded.CellTower, contentDescription = null) },
@@ -251,11 +263,11 @@ fun SettingsScreen(
                 Chip(
                     onClick = if (settings.savedServers.isNotEmpty()) onOpenServers else onOpenAuth,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Media Server", maxLines = 1) },
+                    label = { Text("Media Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = settings.activeServerName.ifBlank { "Not connected" },
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -268,8 +280,10 @@ fun SettingsScreen(
                 Chip(
                     onClick = onOpenManual,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Manual Server", maxLines = 1) },
-                    secondaryLabel = { Text("URL & token override", maxLines = 1) },
+                    label = { Text("Manual Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text("URL & token override", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    },
                     icon = { Icon(Icons.Rounded.Key, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
@@ -278,11 +292,28 @@ fun SettingsScreen(
             if (settings.hasServerCredentials) {
                 item {
                     Chip(
+                        onClick = onOpenMusicLibrary,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Music Library", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = {
+                            Text(
+                                text = settings.activeSectionTitle.ifBlank { "Choose library" },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
+
+                item {
+                    Chip(
                         onClick = onRefreshLibrary,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Refresh Library", maxLines = 1) },
+                        label = { Text("Refresh Library", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
-                            Text(settings.activeSectionTitle.ifBlank { "Auto-detect" }, maxLines = 1)
+                            Text("Reload sections", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         },
                         icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                         colors = ChipDefaults.secondaryChipColors()
@@ -309,7 +340,7 @@ fun SettingsScreen(
                             enabled = false,
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Checking…", maxLines = 1) },
-                            secondaryLabel = { Text("v$installedVersion", maxLines = 1) },
+                            secondaryLabel = { Text("v$installedVersion", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             icon = {
                                 CircularProgressIndicator(
                                     indicatorColor = WristTunesPalette.Primary,
@@ -328,11 +359,11 @@ fun SettingsScreen(
                             onClick = {},
                             enabled = false,
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Downloading… $pct%", maxLines = 1) },
+                            label = { Text("Downloading… $pct%", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             secondaryLabel = {
                                 Text(
                                     text = "v${updateState.release.versionName}",
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
@@ -358,7 +389,8 @@ fun SettingsScreen(
                             secondaryLabel = {
                                 Text(
                                     text = availableUpdate?.let { "v${it.versionName}" } ?: "Applying update",
-                                    maxLines = 1
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             icon = {
@@ -380,7 +412,7 @@ fun SettingsScreen(
                             label = {
                                 Text(
                                     text = "Install Update v${availableUpdate.versionName}",
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
@@ -393,7 +425,7 @@ fun SettingsScreen(
                                     } else {
                                         "v$installedVersion → v${availableUpdate.versionName}"
                                     },
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
@@ -410,11 +442,11 @@ fun SettingsScreen(
                         Chip(
                             onClick = onCheckForUpdates,
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Check for Updates", maxLines = 1) },
+                            label = { Text("Check for Updates", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             secondaryLabel = {
                                 Text(
                                     text = subtitle,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
@@ -464,15 +496,16 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     label = {
                         Text(
-                            text = "Auto-Check Updates",
-                            maxLines = 1,
+                            text = "Auto Update",
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.autoCheckUpdates) "Daily when opened" else "Manual only",
-                            maxLines = 1
+                            text = if (settings.autoCheckUpdates) "Check daily on open" else "Manual check only",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     appIcon = { Icon(Icons.Rounded.Update, contentDescription = null) },
@@ -488,7 +521,9 @@ fun SettingsScreen(
                     onClick = onOpenAbout,
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("About", maxLines = 1) },
-                    secondaryLabel = { Text("Disclaimer & license", maxLines = 1) },
+                    secondaryLabel = {
+                        Text("Disclaimer & license", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    },
                     icon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
@@ -514,7 +549,7 @@ fun SettingsScreen(
 
             item {
                 ResponsiveListHeader {
-                    Text("Connection Diagnostics")
+                    Text("Diagnostics")
                 }
             }
 
@@ -534,8 +569,8 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
-                                text = if (isRetestingDirect) "Testing…" else "Re-test Direct Connections",
-                                maxLines = 1,
+                                text = if (isRetestingDirect) "Testing…" else "Retest Direct",
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
@@ -566,62 +601,6 @@ fun SettingsScreen(
         }
     }
 
-    Dialog(showDialog = showStreamQualityDialog, onDismissRequest = { showStreamQualityDialog = false }) {
-        Alert(title = { Text("Stream Quality", textAlign = TextAlign.Center) }) {
-            StreamQuality.entries.forEach { preset ->
-                item {
-                    ToggleChip(
-                        checked = settings.streamQuality == preset,
-                        onCheckedChange = {
-                            onSelectStreamQuality(preset)
-                            showStreamQualityDialog = false
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(preset.label, maxLines = 1) },
-                        secondaryLabel = {
-                            val hint = when (preset) {
-                                StreamQuality.EFFICIENT -> "Smart direct play ≤160k"
-                                StreamQuality.HIGH -> "Default · Smart direct"
-                                StreamQuality.ORIGINAL -> "Direct Play lossless"
-                            }
-                            Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        toggleControl = { RadioButton(selected = settings.streamQuality == preset) },
-                        colors = ToggleChipDefaults.toggleChipColors()
-                    )
-                }
-            }
-        }
-    }
-
-    Dialog(showDialog = showDownloadQualityDialog, onDismissRequest = { showDownloadQualityDialog = false }) {
-        Alert(title = { Text("Download Quality", textAlign = TextAlign.Center) }) {
-            DownloadQuality.entries.forEach { preset ->
-                item {
-                    ToggleChip(
-                        checked = settings.downloadQuality == preset,
-                        onCheckedChange = {
-                            onSelectDownloadQuality(preset)
-                            showDownloadQualityDialog = false
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(preset.label, maxLines = 1) },
-                        secondaryLabel = {
-                            val hint = when (preset) {
-                                DownloadQuality.EFFICIENT -> "Smallest storage"
-                                DownloadQuality.HIGH -> "Default · Best balance"
-                                DownloadQuality.ORIGINAL -> "Untouched source file"
-                            }
-                            Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        toggleControl = { RadioButton(selected = settings.downloadQuality == preset) },
-                        colors = ToggleChipDefaults.toggleChipColors()
-                    )
-                }
-            }
-        }
-    }
-
     Dialog(showDialog = showStorageLimitDialog, onDismissRequest = { showStorageLimitDialog = false }) {
         Alert(title = { Text("Storage Limit", textAlign = TextAlign.Center) }) {
             OfflineStorageLimit.entries.forEach { preset ->
@@ -633,10 +612,10 @@ fun SettingsScreen(
                             showStorageLimitDialog = false
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text(preset.label, maxLines = 1) },
+                        label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
                             val hint = if (preset == OfflineStorageLimit.FOUR_GB) "Default" else null
-                            if (hint != null) Text(hint, maxLines = 1)
+                            if (hint != null) Text(hint, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         },
                         toggleControl = { RadioButton(selected = settings.offlineStorageLimit == preset) },
                         colors = ToggleChipDefaults.toggleChipColors()
@@ -675,6 +654,153 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.caption2,
                 color = WristTunesPalette.OnSurfaceMuted
             )
+        }
+    }
+}
+
+@Composable
+fun StreamQualityScreen(
+    selected: StreamQuality,
+    onSelect: (StreamQuality) -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Stream Quality")
+                }
+            }
+            items(StreamQuality.entries, key = { it.name }) { preset ->
+                val subtitle = when (preset) {
+                    StreamQuality.EFFICIENT -> "Data saver"
+                    StreamQuality.HIGH -> "Recommended"
+                    StreamQuality.ORIGINAL -> "Direct play source"
+                }
+                ToggleChip(
+                    checked = selected == preset,
+                    onCheckedChange = { onSelect(preset) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            text = preset.label,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = subtitle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    toggleControl = { RadioButton(selected = selected == preset) },
+                    colors = ToggleChipDefaults.toggleChipColors()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DownloadQualityScreen(
+    selected: DownloadQuality,
+    onSelect: (DownloadQuality) -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Download Quality")
+                }
+            }
+            items(DownloadQuality.entries, key = { it.name }) { preset ->
+                val subtitle = when (preset) {
+                    DownloadQuality.EFFICIENT -> "Saves watch storage"
+                    DownloadQuality.HIGH -> "Recommended"
+                    DownloadQuality.ORIGINAL -> "Uncompressed source"
+                }
+                ToggleChip(
+                    checked = selected == preset,
+                    onCheckedChange = { onSelect(preset) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            text = preset.label,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = subtitle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    toggleControl = { RadioButton(selected = selected == preset) },
+                    colors = ToggleChipDefaults.toggleChipColors()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun MusicLibraryPickerScreen(
+    state: UiLoadState<List<LibrarySection>>,
+    activeSectionId: String,
+    onRetry: () -> Unit,
+    onSelect: (LibrarySection) -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Music Library")
+                }
+            }
+            when (state) {
+                UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem("Loading libraries…") }
+                is UiLoadState.Error -> item {
+                    ErrorStateItem(
+                        message = state.message,
+                        actionLabel = "Retry",
+                        onAction = onRetry
+                    )
+                }
+                is UiLoadState.Loaded -> {
+                    if (state.data.isEmpty()) {
+                        item { EmptyStateItem("No music libraries found.") }
+                    } else {
+                        items(state.data, key = { it.id }) { section ->
+                            val isSelected = section.id == activeSectionId
+                            ToggleChip(
+                                checked = isSelected,
+                                onCheckedChange = { onSelect(section) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = {
+                                    Text(
+                                        text = section.title,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                secondaryLabel = if (isSelected) {
+                                    { Text("Active", maxLines = 1) }
+                                } else {
+                                    null
+                                },
+                                toggleControl = { RadioButton(selected = isSelected) },
+                                colors = ToggleChipDefaults.toggleChipColors()
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -762,13 +888,15 @@ private fun DiagnosticsRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.caption3,
             color = WristTunesPalette.OnSurfaceMuted,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
         Text(
             text = value,

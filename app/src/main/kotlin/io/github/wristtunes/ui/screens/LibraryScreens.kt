@@ -373,8 +373,14 @@ fun TrackListScreen(
                                 Chip(
                                     onClick = { onSyncChanges(tracks) },
                                     modifier = Modifier.fillMaxWidth(),
-                                    label = { Text("Sync Changes", maxLines = 1) },
-                                    secondaryLabel = { Text("Diff by track ID", maxLines = 1) },
+                                    label = { Text("Sync Changes", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                    secondaryLabel = {
+                                        Text(
+                                            text = "Diff by track ID",
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
                                     icon = {
                                         Icon(
                                             imageVector = Icons.Rounded.Sync,

@@ -422,7 +422,11 @@ fun ServerPickerScreen(
                                     )
                                 },
                                 secondaryLabel = {
-                                    Text(text = status, maxLines = 1)
+                                    Text(
+                                        text = status,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 },
                                 icon = {
                                     Icon(
@@ -443,7 +447,7 @@ fun ServerPickerScreen(
                     onClick = onRescan,
                     enabled = !isScanning,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Re-scan Servers", maxLines = 1) },
+                    label = { Text("Re-scan Servers", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )

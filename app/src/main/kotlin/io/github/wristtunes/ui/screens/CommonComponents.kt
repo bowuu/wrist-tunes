@@ -197,7 +197,7 @@ fun SpeakerGuardDialog(
                         onDismiss()
                         onConnectBluetooth()
                     },
-                    label = { Text("Connect BT", maxLines = 1) },
+                    label = { Text("Connect BT", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = { Icon(Icons.Rounded.Bluetooth, contentDescription = null) },
                     colors = ChipDefaults.primaryChipColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -206,7 +206,7 @@ fun SpeakerGuardDialog(
             item {
                 Chip(
                     onClick = onPlayOnSpeaker,
-                    label = { Text("Play on speaker", maxLines = 1) },
+                    label = { Text("Play on speaker", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = { Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -258,7 +258,7 @@ fun TrackActionsDialog(
                         onDismiss()
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(if (isFavorited) "Unfavorite" else "Favorite", maxLines = 1) },
+                    label = { Text(if (isFavorited) "Unfavorite" else "Favorite", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = {
                         Icon(
                             imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -277,7 +277,7 @@ fun TrackActionsDialog(
                             onStartTrackRadio()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Track Radio", maxLines = 1) },
+                        label = { Text("Track Radio", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         icon = {
                             Icon(
                                 imageVector = Icons.Rounded.Radio,
@@ -295,7 +295,7 @@ fun TrackActionsDialog(
                             onOpenSimilarTracks()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Sonically Similar", maxLines = 1) },
+                        label = { Text("Sonically Similar", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         icon = {
                             Icon(
                                 imageVector = Icons.Rounded.AutoAwesome,
@@ -314,7 +314,7 @@ fun TrackActionsDialog(
                                 onOpenSimilarAlbums()
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Similar Albums", maxLines = 1) },
+                            label = { Text("Similar Albums", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
                             colors = ChipDefaults.secondaryChipColors()
                         )
@@ -332,7 +332,8 @@ fun TrackActionsDialog(
                         label = {
                             Text(
                                 text = if (isOfflineMode) "Remove Offline" else "Download",
-                                maxLines = 1,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 color = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.OnSurface
                             )
                         },

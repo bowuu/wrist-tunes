@@ -23,10 +23,12 @@ import io.github.wristtunes.ui.screens.AboutScreen
 import io.github.wristtunes.ui.screens.AlbumsScreen
 import io.github.wristtunes.ui.screens.ArtistsScreen
 import io.github.wristtunes.ui.screens.DiagnosticsUiState
+import io.github.wristtunes.ui.screens.DownloadQualityScreen
 import io.github.wristtunes.ui.screens.DownloadedScreen
 import io.github.wristtunes.ui.screens.HomeScreen
 import io.github.wristtunes.ui.screens.LteDownloadConfirmDialog
 import io.github.wristtunes.ui.screens.ManualServerScreen
+import io.github.wristtunes.ui.screens.MusicLibraryPickerScreen
 import io.github.wristtunes.ui.screens.PinAuthScreen
 import io.github.wristtunes.ui.screens.PlayerWatchScreen
 import io.github.wristtunes.ui.screens.PlaylistsScreen
@@ -34,6 +36,7 @@ import io.github.wristtunes.ui.screens.RadiosScreen
 import io.github.wristtunes.ui.screens.ServerPickerScreen
 import io.github.wristtunes.ui.screens.SettingsScreen
 import io.github.wristtunes.ui.screens.SpeakerGuardDialog
+import io.github.wristtunes.ui.screens.StreamQualityScreen
 import io.github.wristtunes.ui.screens.TrackActionsDialog
 import io.github.wristtunes.ui.screens.TrackListScreen
 import io.github.wristtunes.data.model.MediaTrack
@@ -60,6 +63,9 @@ private object Routes {
     const val OFFLINE_COLLECTION = "offline_collection/{collectionKey}/{title}"
     const val PLAYER = "player"
     const val SETTINGS = "settings"
+    const val STREAM_QUALITY = "stream_quality"
+    const val DOWNLOAD_QUALITY = "download_quality"
+    const val MUSIC_LIBRARY = "music_library"
     const val ABOUT = "about"
 
     fun artistAlbums(key: String, title: String) =
@@ -671,8 +677,8 @@ fun WristTunesNavHost(
                     isRetestingDirect = isRetestingDirect,
                     updateState = updateState,
                     availableUpdate = availableUpdate,
-                    onSelectStreamQuality = { viewModel.setStreamQuality(it) },
-                    onSelectDownloadQuality = { viewModel.setDownloadQuality(it) },
+                    onOpenStreamQuality = { navController.navigate(Routes.STREAM_QUALITY) },
+                    onOpenDownloadQuality = { navController.navigate(Routes.DOWNLOAD_QUALITY) },
                     onSelectStorageLimit = { viewModel.setOfflineStorageLimit(it) },
                     onToggleWarnLargeLteDownloads = { viewModel.toggleWarnLargeLteDownloads() },
                     onClearStreamCache = { viewModel.clearStreamCache() },
@@ -691,6 +697,7 @@ fun WristTunesNavHost(
                         viewModel.clearManualAuthMessage()
                         navController.navigate(Routes.MANUAL_AUTH)
                     },
+                    onOpenMusicLibrary = { navController.navigate(Routes.MUSIC_LIBRARY) },
                     onRefreshLibrary = { viewModel.refreshMusicSection() },
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
                     onLogout = {
@@ -698,6 +705,44 @@ fun WristTunesNavHost(
                             navController.navigate(Routes.HOME) {
                                 popUpTo(Routes.HOME) { inclusive = true }
                             }
+                        }
+                    }
+                )
+            }
+
+            composable(Routes.STREAM_QUALITY) {
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
+                StreamQualityScreen(
+                    selected = settings.streamQuality,
+                    onSelect = { quality ->
+                        viewModel.setStreamQuality(quality)
+                        navController.popBackStack()
+                    }
+                )
+            }
+
+            composable(Routes.DOWNLOAD_QUALITY) {
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
+                DownloadQualityScreen(
+                    selected = settings.downloadQuality,
+                    onSelect = { quality ->
+                        viewModel.setDownloadQuality(quality)
+                        navController.popBackStack()
+                    }
+                )
+            }
+
+            composable(Routes.MUSIC_LIBRARY) {
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
+                val sectionsState by viewModel.musicSectionsState.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) { viewModel.loadMusicSections(forceRefresh = true) }
+                MusicLibraryPickerScreen(
+                    state = sectionsState,
+                    activeSectionId = settings.activeSectionId,
+                    onRetry = { viewModel.loadMusicSections(forceRefresh = true) },
+                    onSelect = { section ->
+                        viewModel.selectMusicSection(section) {
+                            navController.popBackStack()
                         }
                     }
                 )

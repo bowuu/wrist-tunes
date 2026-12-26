@@ -109,8 +109,14 @@ fun DownloadedScreen(
                     Chip(
                         onClick = onPlayAllOffline,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Play All Offline", maxLines = 1) },
-                        secondaryLabel = { Text("${storage.trackCount} saved tracks", maxLines = 1) },
+                        label = { Text("Play All Offline", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = {
+                            Text(
+                                text = "${storage.trackCount} saved tracks",
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         icon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
                         colors = ChipDefaults.primaryChipColors()
                     )

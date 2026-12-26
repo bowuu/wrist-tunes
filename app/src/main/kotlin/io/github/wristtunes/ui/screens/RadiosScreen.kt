@@ -45,8 +45,14 @@ fun RadiosScreen(
                 Chip(
                     onClick = onStartLibraryShuffle,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    label = { Text("Library Radio", maxLines = 1) },
-                    secondaryLabel = { Text("Shuffled sonic mix", maxLines = 1) },
+                    label = { Text("Library Radio", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = "Shuffled sonic mix",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
@@ -94,7 +100,7 @@ fun RadiosScreen(
                                     {
                                         Text(
                                             text = sub,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }

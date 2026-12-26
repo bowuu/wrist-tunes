@@ -80,27 +80,27 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
     ): ComplicationData? {
         val icon = Icon.createWithResource(this, R.drawable.ic_stat_wristtunes)
         val monoImage = MonochromaticImage.Builder(icon).build()
-        val stateSymbol = if (isPlaying) "▶" else "⏸"
-        val shortLabel = "$stateSymbol $title".let { if (it.length > 7) title.take(7) else it }
-        val contentDesc = PlainComplicationText.Builder(
-            if (isPlaying) "Playing $title by $artist" else "$title by $artist"
-        ).build()
+        val payload = ComplicationTextFormatter.format(
+            title = title,
+            artist = artist,
+            isPlaying = isPlaying
+        )
+        val contentDesc = PlainComplicationText.Builder(payload.contentDescription).build()
 
         return when (type) {
             ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(
-                text = PlainComplicationText.Builder(shortLabel).build(),
+                text = PlainComplicationText.Builder(payload.shortText).build(),
                 contentDescription = contentDesc
             )
-                .setTitle(PlainComplicationText.Builder(stateSymbol).build())
+                .setTitle(PlainComplicationText.Builder(payload.shortTitle).build())
                 .setMonochromaticImage(monoImage)
                 .setTapAction(tapAction)
                 .build()
 
             ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(
-                text = PlainComplicationText.Builder("$stateSymbol $title").build(),
+                text = PlainComplicationText.Builder(payload.longText).build(),
                 contentDescription = contentDesc
             )
-                .setTitle(PlainComplicationText.Builder(artist).build())
                 .setMonochromaticImage(monoImage)
                 .setTapAction(tapAction)
                 .build()
@@ -125,5 +125,52 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
 
     companion object {
         private const val REQUEST_CODE_OPEN_PLAYER = 3001
+    }
+}
+
+internal data class ComplicationTextPayload(
+    val shortText: String,
+    val shortTitle: String,
+    val longText: String,
+    val contentDescription: String
+)
+
+internal object ComplicationTextFormatter {
+    const val PLAYING_GLYPH = "▶"
+    const val PAUSED_GLYPH = "⏸"
+    private const val SHORT_TEXT_MAX_CHARS = 7
+
+    fun format(
+        title: String,
+        artist: String,
+        isPlaying: Boolean
+    ): ComplicationTextPayload {
+        val cleanTitle = title.trim().ifBlank { "WristTunes" }
+        val cleanArtist = artist.trim()
+        val glyph = if (isPlaying) PLAYING_GLYPH else PAUSED_GLYPH
+        val longText = if (cleanArtist.isNotEmpty()) {
+            "$cleanTitle $glyph $cleanArtist"
+        } else {
+            "$cleanTitle $glyph"
+        }
+        val shortText = if (cleanTitle.length > SHORT_TEXT_MAX_CHARS) {
+            cleanTitle.take(SHORT_TEXT_MAX_CHARS).trimEnd()
+        } else {
+            cleanTitle
+        }
+        val contentDescription = buildString {
+            append(if (isPlaying) "Playing " else "Paused ")
+            append(cleanTitle)
+            if (cleanArtist.isNotEmpty()) {
+                append(" by ")
+                append(cleanArtist)
+            }
+        }
+        return ComplicationTextPayload(
+            shortText = shortText,
+            shortTitle = glyph,
+            longText = longText,
+            contentDescription = contentDescription
+        )
     }
 }

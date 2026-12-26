@@ -171,7 +171,8 @@ fun HomeScreen(
                         secondaryLabel = {
                             Text(
                                 text = "$pct% · Tap to cancel",
-                                maxLines = 1
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         icon = {
@@ -227,8 +228,14 @@ fun HomeScreen(
                     Chip(
                         onClick = onOpenAuth,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Connect Server", maxLines = 1) },
-                        secondaryLabel = { Text("Link via PIN or URL", maxLines = 1) },
+                        label = { Text("Connect Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = {
+                            Text(
+                                text = "Link via PIN or URL",
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         icon = {
                             Icon(
                                 imageVector = Icons.Rounded.Link,
@@ -246,8 +253,14 @@ fun HomeScreen(
                     onClick = onOpenRadios,
                     modifier = Modifier.fillMaxWidth(),
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Radios & Mixes", maxLines = 1) },
-                    secondaryLabel = { Text("Sonic & stations", maxLines = 1) },
+                    label = { Text("Radios & Mixes", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = "Sonic & stations",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
                         Icon(
                             imageVector = Icons.Rounded.Radio,
@@ -275,7 +288,7 @@ fun HomeScreen(
                     onClick = onOpenRecentlyAdded,
                     modifier = Modifier.fillMaxWidth(),
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Recently Added", maxLines = 1) },
+                    label = { Text("Recently Added", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
@@ -320,11 +333,17 @@ fun HomeScreen(
                         label = {
                             Text(
                                 text = "Update v${availableUpdate.versionName}",
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
-                        secondaryLabel = { Text("Tap for Settings", maxLines = 1) },
+                        secondaryLabel = {
+                            Text(
+                                text = "Tap for Settings",
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         icon = {
                             Icon(
                                 imageVector = Icons.Rounded.SystemUpdate,
