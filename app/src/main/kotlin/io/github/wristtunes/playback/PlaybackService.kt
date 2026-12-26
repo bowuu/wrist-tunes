@@ -92,14 +92,19 @@ class PlaybackService : MediaLibraryService() {
             val switched = previous != null && previous != network
             activeNetwork = network
             isOnWifi = hasWifiTransport(network)
-            serviceScope.launch(Dispatchers.Main.immediate) {
-                if (!::player.isInitialized) return@launch
-                updateWakeModeFor(player.currentMediaItem)
-                if (switched) {
-                    serviceScope.launch(Dispatchers.IO) {
-                        app.container.httpClient.connectionPool.evictAll()
+            if (switched) {
+                serviceScope.launch {
+                    app.container.httpClient.connectionPool.evictAll()
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!::player.isInitialized) return@withContext
+                        updateWakeModeFor(player.currentMediaItem)
+                        retryPendingStreamAfterNetworkSwitch(network)
                     }
-                    retryPendingStreamAfterNetworkSwitch(network)
+                }
+            } else {
+                serviceScope.launch(Dispatchers.Main.immediate) {
+                    if (!::player.isInitialized) return@launch
+                    updateWakeModeFor(player.currentMediaItem)
                 }
             }
         }
@@ -361,10 +366,21 @@ class PlaybackService : MediaLibraryService() {
 
     private fun rebaseUpcomingRemoteItems(startIndex: Int, newBaseUrl: String) {
         val count = player.mediaItemCount
+        if (startIndex >= count) return
+        val updated = ArrayList<MediaItem>(count - startIndex)
+        var anyChanged = false
         for (i in startIndex until count) {
             val item = player.getMediaItemAt(i)
-            val rebased = rebaseMediaItem(item, newBaseUrl) ?: continue
-            player.replaceMediaItem(i, rebased)
+            val rebased = rebaseMediaItem(item, newBaseUrl)
+            if (rebased != null) {
+                updated.add(rebased)
+                anyChanged = true
+            } else {
+                updated.add(item)
+            }
+        }
+        if (anyChanged) {
+            player.replaceMediaItems(startIndex, count, updated)
         }
     }
 

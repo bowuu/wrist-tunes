@@ -14,6 +14,8 @@ import androidx.media3.session.SessionToken
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.offline.OfflineRepository
+import io.github.wristtunes.data.offline.OfflineTrackLookup
+import io.github.wristtunes.data.offline.OfflineTrackResolver
 import io.github.wristtunes.data.offline.ResolvedPlaybackSource
 import io.github.wristtunes.data.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +34,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
+data class PlaybackPositionState(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L
+) {
+    val progress: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
 data class PlaybackUiState(
     val hasActiveItem: Boolean = false,
     val ratingKey: String = "",
@@ -42,17 +52,12 @@ data class PlaybackUiState(
     val isOfflineTrack: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val hasNext: Boolean = false,
     val hasPrevious: Boolean = false,
     val errorMessage: String? = null
-) {
-    val progress: Float
-        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-}
+)
 
 /**
  * UI-facing controller talking to [PlaybackService] through Media3 [MediaController].
@@ -72,6 +77,8 @@ class PlaybackController(
     @Volatile
     private var isUiActive: Boolean = false
     @Volatile
+    private var isPlayerVisible: Boolean = false
+    @Volatile
     private var queueGeneration: Long = 0L
 
     private var cachedArtworkKey: Triple<String, String?, String?>? = null
@@ -79,6 +86,9 @@ class PlaybackController(
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    private val _positionState = MutableStateFlow(PlaybackPositionState())
+    val positionState: StateFlow<PlaybackPositionState> = _positionState.asStateFlow()
 
     fun connect() {
         if (controller != null) return
@@ -122,6 +132,19 @@ class PlaybackController(
             syncStateFromPlayer(player)
             ensureTickerIfNeeded(player)
         } else if (!active) {
+            tickerJob?.cancel()
+            tickerJob = null
+        }
+    }
+
+    fun setPlayerVisible(visible: Boolean) {
+        if (isPlayerVisible == visible) return
+        isPlayerVisible = visible
+        val player = controller
+        if (visible && player != null) {
+            syncStateFromPlayer(player)
+            ensureTickerIfNeeded(player)
+        } else if (!visible) {
             tickerJob?.cancel()
             tickerJob = null
         }
@@ -205,10 +228,19 @@ class PlaybackController(
         streamQuality: io.github.wristtunes.data.model.StreamQuality
     ): Pair<List<MediaItem>, Int> = withContext(Dispatchers.IO) {
         val targetIdx = startIndex.coerceIn(0, tracks.lastIndex)
-        val items = mutableListOf<MediaItem>()
+        val keysNeedingLookup = tracks
+            .filter { it.localFilePath.isNullOrBlank() }
+            .map { it.ratingKey }
+        val batchResolver = if (keysNeedingLookup.isEmpty()) {
+            offlineRepository.resolver
+        } else {
+            val localMap = offlineRepository.getLocalTrackRecords(keysNeedingLookup)
+            OfflineTrackResolver(lookup = OfflineTrackLookup { key -> localMap[key] })
+        }
+        val items = ArrayList<MediaItem>(tracks.size)
         var resolvedStart: Int? = null
         tracks.forEachIndexed { idx, track ->
-            val resolved = offlineRepository.resolver.resolve(
+            val resolved = batchResolver.resolve(
                 track = track,
                 offlineOnly = offlineOnly,
                 baseUrl = baseUrl,
@@ -259,7 +291,11 @@ class PlaybackController(
             }
 
             is ResolvedPlaybackSource.RemoteStream -> {
-                val artworkUrl = MediaUrlBuilder.buildArtworkUrl(baseUrl, track.thumbPath, sizePx = 256)
+                val artworkUrl = MediaUrlBuilder.buildArtworkUrl(
+                    baseUrl = baseUrl,
+                    thumbPath = track.thumbPath,
+                    sizePx = MediaUrlBuilder.DEFAULT_ARTWORK_SIZE_PX
+                )
                 val artUri = artworkUrl?.toUri()
                 MediaItem.Builder()
                     .setMediaId(track.ratingKey)
@@ -364,7 +400,7 @@ class PlaybackController(
             return cachedArtworkModel
         }
         val resolved: Any? = when {
-            !localThumb.isNullOrBlank() && File(localThumb).exists() -> File(localThumb)
+            !localThumb.isNullOrBlank() -> File(localThumb)
             !remoteArt.isNullOrBlank() -> remoteArt
             artworkUri != null -> artworkUri
             else -> null
@@ -383,6 +419,10 @@ class PlaybackController(
         val ratingKey = item?.mediaId.orEmpty()
         val artworkModel = resolveArtworkModel(ratingKey, localThumb, remoteArt, meta?.artworkUri)
 
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val dur = player.duration.takeIf { it > 0L } ?: 0L
+        _positionState.value = PlaybackPositionState(positionMs = pos, durationMs = dur)
+
         _uiState.value = _uiState.value.copy(
             hasActiveItem = item != null,
             ratingKey = ratingKey,
@@ -393,34 +433,35 @@ class PlaybackController(
             isOfflineTrack = extras?.getBoolean(PlaybackService.EXTRA_IS_OFFLINE, false) ?: false,
             isPlaying = player.isPlaying,
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
-            positionMs = player.currentPosition.coerceAtLeast(0L),
-            durationMs = player.duration.takeIf { it > 0L } ?: 0L,
             shuffleEnabled = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
             hasNext = player.hasNextMediaItem(),
-            hasPrevious = player.hasPreviousMediaItem() || player.currentPosition > 3_000L,
+            hasPrevious = player.hasPreviousMediaItem() || pos > PREVIOUS_RESTART_THRESHOLD_MS,
             errorMessage = if (player.isPlaying) null else _uiState.value.errorMessage
         )
     }
 
-    private fun syncPositionOnly(player: Player) {
+    private fun syncPositionOnly(player: Player): Long {
         val pos = player.currentPosition.coerceAtLeast(0L)
-        _uiState.value = _uiState.value.copy(
-            positionMs = pos,
-            durationMs = player.duration.takeIf { it > 0L } ?: 0L,
-            hasPrevious = player.hasPreviousMediaItem() || pos > 3_000L
-        )
+        val dur = player.duration.takeIf { it > 0L } ?: 0L
+        _positionState.value = PlaybackPositionState(positionMs = pos, durationMs = dur)
+        val hasPreviousNow = player.hasPreviousMediaItem() || pos > PREVIOUS_RESTART_THRESHOLD_MS
+        if (_uiState.value.hasPrevious != hasPreviousNow) {
+            _uiState.value = _uiState.value.copy(hasPrevious = hasPreviousNow)
+        }
+        return pos
     }
 
     private fun ensureTickerIfNeeded(player: Player) {
-        if (player.isPlaying && isUiActive) {
+        if (player.isPlaying && isUiActive && isPlayerVisible) {
             if (tickerJob?.isActive != true) {
                 tickerJob = scope.launch {
                     while (true) {
                         val active = controller ?: break
-                        if (!active.isPlaying || !isUiActive) break
-                        syncPositionOnly(active)
-                        delay(250L)
+                        if (!active.isPlaying || !isUiActive || !isPlayerVisible) break
+                        val pos = syncPositionOnly(active)
+                        val delayMs = (POSITION_TICK_MS - (pos % POSITION_TICK_MS)).coerceIn(250L, POSITION_TICK_MS)
+                        delay(delayMs)
                     }
                 }
             }
@@ -428,5 +469,10 @@ class PlaybackController(
             tickerJob?.cancel()
             tickerJob = null
         }
+    }
+
+    companion object {
+        private const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
+        private const val POSITION_TICK_MS = 1_000L
     }
 }

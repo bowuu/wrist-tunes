@@ -9,7 +9,6 @@ import android.provider.Settings
 import com.google.android.horologist.audio.AudioOutput
 import com.google.android.horologist.audio.SystemAudioRepository
 import com.google.android.horologist.audio.VolumeState
-import com.google.android.horologist.audio.ui.VolumeUiState
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,14 +29,6 @@ class AudioRoutingGuard(private val context: Context) {
 
     private val _volumeChangedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val volumeChangedEvents: SharedFlow<Unit> = _volumeChangedEvents.asSharedFlow()
-
-    fun currentVolumeUiState(): VolumeUiState {
-        val state = volumeState.value
-        val max = state.max.coerceAtLeast(1)
-        val min = state.min.coerceIn(0, max - 1)
-        val current = state.current.coerceIn(min, max)
-        return VolumeUiState(current = current, max = max, min = min)
-    }
 
     /**
      * Returns true when a Bluetooth headset, BLE audio headset, hearing aid, or wired/USB headset
