@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.runtime.Composable
@@ -49,6 +50,7 @@ fun HomeScreen(
     availableUpdate: AvailableUpdate?,
     onOpenPlayer: () -> Unit,
     onOpenDownloaded: () -> Unit,
+    onOpenRadios: () -> Unit,
     onOpenPlaylists: () -> Unit,
     onOpenRecentlyAdded: () -> Unit,
     onOpenArtists: () -> Unit,
@@ -237,6 +239,24 @@ fun HomeScreen(
                         colors = ChipDefaults.secondaryChipColors()
                     )
                 }
+            }
+
+            item {
+                Chip(
+                    onClick = onOpenRadios,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = settings.hasServerCredentials,
+                    label = { Text("Radios & Mixes", maxLines = 1) },
+                    secondaryLabel = { Text("Sonic & stations", maxLines = 1) },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Radio,
+                            contentDescription = null,
+                            tint = WristTunesPalette.Secondary
+                        )
+                    },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
             }
 
             item {

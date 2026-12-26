@@ -9,6 +9,7 @@ import io.github.wristtunes.data.model.LibrarySection
 import io.github.wristtunes.data.model.MediaAlbum
 import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaPlaylist
+import io.github.wristtunes.data.model.MediaStation
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.PinChallenge
 import io.github.wristtunes.data.model.SavedServer
@@ -311,6 +312,233 @@ class MediaServerApi(
         return envelope.mediaContainer.metadata.firstOrNull()?.toMediaTrack()
     }
 
+    // --- Plex Pass Sonic Analysis, Radio Stations, Ratings, Timeline & Scrobble ---
+
+    suspend fun getSonicallySimilarTracks(
+        baseUrl: String,
+        token: String,
+        ratingKey: String,
+        limit: Int = 50,
+        maxDistance: Float = 0.25f
+    ): List<MediaTrack> {
+        val envelope = getContainer(
+            url = buildEndpointUrl(
+                baseUrl = baseUrl,
+                segments = listOf("library", "metadata", ratingKey, "nearest"),
+                queryParams = listOf(
+                    "limit" to limit.coerceAtLeast(1).toString(),
+                    "maxDistance" to maxDistance.toString()
+                )
+            ),
+            token = token
+        )
+        return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
+    }
+
+    suspend fun getSonicallySimilarAlbums(
+        baseUrl: String,
+        token: String,
+        albumRatingKey: String,
+        limit: Int = 20
+    ): List<MediaAlbum> {
+        val envelope = getContainer(
+            url = buildEndpointUrl(
+                baseUrl = baseUrl,
+                segments = listOf("library", "metadata", albumRatingKey, "nearest"),
+                queryParams = listOf(
+                    "limit" to limit.coerceAtLeast(1).toString()
+                )
+            ),
+            token = token
+        )
+        return envelope.mediaContainer.metadata.map { it.toMediaAlbum() }
+    }
+
+    suspend fun getLibraryStations(
+        baseUrl: String,
+        token: String,
+        sectionId: String
+    ): List<MediaStation> {
+        val directStations = try {
+            val envelope = getContainer(
+                url = buildEndpointUrl(
+                    baseUrl = baseUrl,
+                    segments = listOf("library", "sections", sectionId, "stations")
+                ),
+                token = token
+            )
+            SonicRadioHelper.extractStationsFromMetadata(envelope.mediaContainer.metadata)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: MediaServerApiException) {
+            if (err.statusCode in STATION_FALLBACK_STATUS_CODES) emptyList() else throw err
+        }
+        if (directStations.isNotEmpty()) return directStations
+
+        val hubsEnvelope = getContainer(
+            url = buildEndpointUrl(
+                baseUrl = baseUrl,
+                segments = listOf("hubs", "sections", sectionId),
+                queryParams = listOf("includeStations" to "1")
+            ),
+            token = token
+        )
+        return SonicRadioHelper.extractStationsFromHubs(hubsEnvelope.mediaContainer.hubs)
+    }
+
+    suspend fun getTracksFromPlayQueue(
+        baseUrl: String,
+        token: String,
+        uri: String,
+        shuffle: Boolean = false,
+        includeRelated: Boolean = true
+    ): List<MediaTrack> {
+        val url = buildEndpointUrl(
+            baseUrl = baseUrl,
+            segments = listOf("playQueues"),
+            queryParams = listOf(
+                "type" to "audio",
+                "own" to "1",
+                "repeat" to "0",
+                "includeRelated" to if (includeRelated) "1" else "0",
+                "shuffle" to if (shuffle) "1" else "0",
+                "uri" to uri
+            )
+        )
+        val request = Request.Builder()
+            .url(url)
+            .header(ProtocolHeaders.ACCEPT, ProtocolHeaders.ACCEPT_JSON)
+            .header(ProtocolHeaders.TOKEN, token)
+            .post(ByteArray(0).toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+            .build()
+        val body = executeString(httpClient, request)
+        val envelope = json.decodeFromString<MediaContainerEnvelopeDto>(body)
+        return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
+    }
+
+    suspend fun getRandomLibraryTracks(
+        baseUrl: String,
+        token: String,
+        sectionId: String,
+        limit: Int = 100
+    ): List<MediaTrack> {
+        val envelope = getContainer(
+            url = buildEndpointUrl(
+                baseUrl = baseUrl,
+                segments = listOf("library", "sections", sectionId, "all"),
+                queryParams = listOf(
+                    "type" to "10",
+                    "sort" to "random",
+                    "X-Plex-Container-Size" to limit.coerceAtLeast(1).toString()
+                )
+            ),
+            token = token
+        )
+        return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
+    }
+
+    suspend fun getTracksByRelativePath(
+        baseUrl: String,
+        token: String,
+        relativePath: String,
+        size: Int = 100
+    ): List<MediaTrack> {
+        require(SonicRadioHelper.isSafeRelativePlexPath(relativePath)) {
+            "Unsafe station path rejected."
+        }
+        val base = MediaUrlBuilder.normalizeBaseUrl(baseUrl).toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid server URL")
+        val target = "$base$relativePath".toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid station path")
+        require(ProtocolHeaders.isTokenAllowedForTarget(base, target)) {
+            "Station path escaped server origin."
+        }
+        val withSize = if (target.queryParameter("X-Plex-Container-Size") == null) {
+            target.newBuilder()
+                .addQueryParameter("X-Plex-Container-Size", size.coerceAtLeast(1).toString())
+                .build()
+        } else {
+            target
+        }
+        val envelope = getContainer(withSize, token)
+        return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
+    }
+
+    suspend fun setTrackRating(
+        baseUrl: String,
+        token: String,
+        ratingKey: String,
+        rating: Float
+    ) {
+        val url = buildEndpointUrl(
+            baseUrl = baseUrl,
+            segments = listOf(":", "rate"),
+            queryParams = listOf(
+                "key" to ratingKey,
+                "identifier" to PLEX_LIBRARY_IDENTIFIER,
+                "rating" to rating.toString()
+            )
+        )
+        val request = Request.Builder()
+            .url(url)
+            .header(ProtocolHeaders.ACCEPT, ProtocolHeaders.ACCEPT_JSON)
+            .header(ProtocolHeaders.TOKEN, token)
+            .put(ByteArray(0).toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+            .build()
+        executeString(httpClient, request)
+    }
+
+    suspend fun reportTimeline(
+        baseUrl: String,
+        token: String,
+        ratingKey: String,
+        state: String,
+        timeMs: Long,
+        durationMs: Long
+    ) {
+        val url = buildEndpointUrl(
+            baseUrl = baseUrl,
+            segments = listOf(":", "timeline"),
+            queryParams = listOf(
+                "ratingKey" to ratingKey,
+                "key" to "/library/metadata/$ratingKey",
+                "identifier" to PLEX_LIBRARY_IDENTIFIER,
+                "state" to state,
+                "time" to timeMs.coerceAtLeast(0L).toString(),
+                "duration" to durationMs.coerceAtLeast(0L).toString()
+            )
+        )
+        val request = Request.Builder()
+            .url(url)
+            .header(ProtocolHeaders.ACCEPT, ProtocolHeaders.ACCEPT_JSON)
+            .header(ProtocolHeaders.TOKEN, token)
+            .get()
+            .build()
+        executeString(httpClient, request)
+    }
+
+    suspend fun scrobbleTrack(
+        baseUrl: String,
+        token: String,
+        ratingKey: String
+    ) {
+        val url = buildEndpointUrl(
+            baseUrl = baseUrl,
+            segments = listOf(":", "scrobble"),
+            queryParams = listOf(
+                "key" to ratingKey,
+                "identifier" to PLEX_LIBRARY_IDENTIFIER
+            )
+        )
+        val request = Request.Builder()
+            .url(url)
+            .header(ProtocolHeaders.ACCEPT, ProtocolHeaders.ACCEPT_JSON)
+            .header(ProtocolHeaders.TOKEN, token)
+            .get()
+            .build()
+        executeString(httpClient, request)
+    }
+
     private suspend fun getContainer(url: HttpUrl, token: String): MediaContainerEnvelopeDto {
         val request = Request.Builder()
             .url(url)
@@ -384,6 +612,8 @@ class MediaServerApi(
         const val LOCAL_PROBE_TIMEOUT_MS = 3_000L
         const val REMOTE_PROBE_TIMEOUT_MS = 5_000L
         private const val PROBE_PEEK_BYTES = 4_096L
+        private const val PLEX_LIBRARY_IDENTIFIER = "com.plexapp.plugins.library"
+        private val STATION_FALLBACK_STATUS_CODES = setOf(400, 404, 405, 501)
 
         val DefaultJson: Json = Json {
             ignoreUnknownKeys = true
@@ -464,7 +694,8 @@ class MediaServerApi(
                 audioCodec = audioCodec,
                 sizeBytes = firstPart?.size,
                 bitrateKbps = firstMedia?.bitrate ?: audioStream?.bitrate,
-                gainDb = audioStream?.parseGainDb()
+                gainDb = audioStream?.parseGainDb(),
+                userRating = userRating
             )
         }
     }

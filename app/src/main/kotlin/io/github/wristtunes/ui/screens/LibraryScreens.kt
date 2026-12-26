@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
@@ -253,8 +254,11 @@ fun TrackListScreen(
     downloadState: DownloadQueueState = DownloadQueueState(),
     onLoadMore: () -> Unit = {},
     onDownloadAll: ((List<MediaTrack>) -> Unit)? = null,
+    onSyncChanges: ((List<MediaTrack>) -> Unit)? = null,
     onDownloadTrack: ((MediaTrack) -> Unit)? = null,
-    onDeleteTrack: ((MediaTrack) -> Unit)? = null
+    onDeleteTrack: ((MediaTrack) -> Unit)? = null,
+    onTrackLongClick: ((MediaTrack) -> Unit)? = null,
+    favoriteOverrides: Map<String, Boolean> = emptyMap()
 ) {
     val columnState = rememberResponsiveColumnState()
     var revealedRowKey by remember(title) { mutableStateOf<String?>(null) }
@@ -412,6 +416,12 @@ fun TrackListScreen(
                                     }
                                 },
                                 onPlayClick = { onPlayTrack(tracks, index) },
+                                isFavorited = favoriteOverrides[track.ratingKey] ?: track.isFavorited,
+                                onLongPress = if (onTrackLongClick != null) {
+                                    { onTrackLongClick(track) }
+                                } else {
+                                    null
+                                },
                                 onActionClick = {
                                     revealedRowKey = null
                                     if (isOfflineMode && onDeleteTrack != null) {
@@ -455,6 +465,8 @@ private fun SwipeableTrackRow(
     isRevealed: Boolean,
     onRevealChange: (Boolean) -> Unit,
     onPlayClick: () -> Unit,
+    isFavorited: Boolean = false,
+    onLongPress: (() -> Unit)? = null,
     onActionClick: () -> Unit
 ) {
     val density = LocalDensity.current
@@ -594,7 +606,7 @@ private fun SwipeableTrackRow(
                             onPlayClick()
                         }
                     },
-                    onLongClick = if (hasTrailingAction) {
+                    onLongClick = onLongPress ?: if (hasTrailingAction) {
                         { onRevealChange(!isRevealed) }
                     } else {
                         null
@@ -618,6 +630,15 @@ private fun SwipeableTrackRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isFavorited) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = "Favorited",
+                            tint = WristTunesPalette.Error,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                    }
                     if (isSaved && !isOfflineMode) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,

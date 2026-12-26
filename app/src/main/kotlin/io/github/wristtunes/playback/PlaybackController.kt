@@ -61,6 +61,9 @@ data class PlaybackUiState(
     val artworkModel: Any? = null,
     val isOfflineTrack: Boolean = false,
     val formatBadge: String = "",
+    val albumRatingKey: String? = null,
+    val userRating: Float? = null,
+    val isFavorited: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val shuffleEnabled: Boolean = false,
@@ -345,6 +348,34 @@ class PlaybackController(
         _uiState.value = _uiState.value.copy(errorMessage = null)
     }
 
+    fun updateTrackUserRating(ratingKey: String, rating: Float) {
+        if (_uiState.value.ratingKey == ratingKey) {
+            val isFav = rating >= MediaTrack.FAVORITE_RATING_THRESHOLD
+            _uiState.value = _uiState.value.copy(
+                userRating = rating.takeIf { it > 0f },
+                isFavorited = isFav
+            )
+        }
+        val player = controller ?: return
+        val count = player.mediaItemCount
+        for (i in 0 until count) {
+            val item = player.getMediaItemAt(i)
+            if (item.mediaId == ratingKey) {
+                val nextExtras = (item.mediaMetadata.extras?.let { android.os.Bundle(it) } ?: android.os.Bundle()).apply {
+                    if (rating > 0f) {
+                        putFloat(PlaybackService.EXTRA_USER_RATING, rating)
+                    } else {
+                        remove(PlaybackService.EXTRA_USER_RATING)
+                    }
+                }
+                val updated = item.buildUpon()
+                    .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(nextExtras).build())
+                    .build()
+                player.replaceMediaItem(i, updated)
+            }
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             syncStateFromPlayer(player)
@@ -403,6 +434,12 @@ class PlaybackController(
         val formatBadge = extras?.getString(PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL)
             ?.takeIf { it.isNotBlank() }
             ?: if (isOffline) "OFFLINE" else ""
+        val albumRatingKey = extras?.getString(PlaybackService.EXTRA_ALBUM_RATING_KEY)
+        val userRating = if (extras != null && extras.containsKey(PlaybackService.EXTRA_USER_RATING)) {
+            extras.getFloat(PlaybackService.EXTRA_USER_RATING)
+        } else {
+            null
+        }
 
         _uiState.value = _uiState.value.copy(
             hasActiveItem = item != null,
@@ -413,6 +450,9 @@ class PlaybackController(
             artworkModel = artworkModel,
             isOfflineTrack = isOffline,
             formatBadge = formatBadge,
+            albumRatingKey = albumRatingKey,
+            userRating = userRating,
+            isFavorited = (userRating ?: 0f) >= MediaTrack.FAVORITE_RATING_THRESHOLD,
             isPlaying = player.isPlaying,
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
             shuffleEnabled = player.shuffleModeEnabled,

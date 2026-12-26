@@ -6,6 +6,7 @@ import io.github.wristtunes.data.api.CrossOriginRedirectTokenGuard
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.offline.DownloadController
 import io.github.wristtunes.data.offline.OfflineRepository
+import io.github.wristtunes.data.offline.SyncQueueManager
 import io.github.wristtunes.data.offline.WristTunesDatabase
 import io.github.wristtunes.data.repository.ServerAuthRepository
 import io.github.wristtunes.data.settings.SettingsRepository
@@ -125,6 +126,12 @@ class AppContainer(context: Context) {
     val offlineRepository = OfflineRepository(
         context = appContext,
         dao = database.offlineDao()
+    )
+
+    val syncQueueManager = SyncQueueManager(
+        api = mediaServerApi,
+        authRepository = authRepository,
+        offlineRepository = offlineRepository
     )
 
     val downloadController = DownloadController(context = appContext)

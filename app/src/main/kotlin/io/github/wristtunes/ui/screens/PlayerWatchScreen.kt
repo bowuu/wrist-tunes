@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
@@ -121,7 +122,8 @@ fun PlayerWatchScreen(
     onCycleRepeat: () -> Unit,
     onDownloadCurrent: () -> Unit,
     onOpenOutputPicker: () -> Unit,
-    onJumpToQueueIndex: (Int) -> Unit
+    onJumpToQueueIndex: (Int) -> Unit,
+    onOpenTrackActions: () -> Unit = {}
 ) {
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
@@ -158,7 +160,8 @@ fun PlayerWatchScreen(
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat,
                     onDownloadCurrent = onDownloadCurrent,
-                    onOpenOutputPicker = onOpenOutputPicker
+                    onOpenOutputPicker = onOpenOutputPicker,
+                    onOpenTrackActions = onOpenTrackActions
                 )
             } else {
                 UpNextQueuePage(
@@ -201,7 +204,8 @@ private fun NowPlayingPage(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onDownloadCurrent: () -> Unit,
-    onOpenOutputPicker: () -> Unit
+    onOpenOutputPicker: () -> Unit,
+    onOpenTrackActions: () -> Unit
 ) {
     val focusRequester = remember { FocusRequester() }
     val view = LocalView.current
@@ -258,6 +262,12 @@ private fun NowPlayingPage(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(
+                            enabled = playbackState.hasActiveItem,
+                            role = Role.Button,
+                            onClick = onOpenTrackActions
+                        )
                         .padding(horizontal = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -305,12 +315,27 @@ private fun NowPlayingPage(
                                 .padding(horizontal = 6.dp)
                         )
                     }
-                    if (playbackState.hasActiveItem && playbackState.formatBadge.isNotBlank()) {
+                    if (playbackState.hasActiveItem && (playbackState.formatBadge.isNotBlank() || playbackState.isFavorited)) {
                         Spacer(modifier = Modifier.height(2.dp))
-                        AudioFormatBadge(
-                            badge = playbackState.formatBadge,
-                            isOffline = playbackState.isOfflineTrack
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (playbackState.formatBadge.isNotBlank()) {
+                                AudioFormatBadge(
+                                    badge = playbackState.formatBadge,
+                                    isOffline = playbackState.isOfflineTrack
+                                )
+                            }
+                            if (playbackState.isFavorited) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Favorite,
+                                    contentDescription = "Favorited",
+                                    tint = WristTunesPalette.Error,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                        }
                     }
                 }
             },

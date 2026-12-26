@@ -12,8 +12,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -210,6 +217,133 @@ fun SpeakerGuardDialog(
                     colors = ButtonDefaults.secondaryButtonColors()
                 ) {
                     Text("Cancel", style = MaterialTheme.typography.caption2)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TrackActionsDialog(
+    show: Boolean,
+    title: String,
+    isFavorited: Boolean,
+    hasServerCredentials: Boolean,
+    hasAlbumKey: Boolean,
+    isDownloaded: Boolean,
+    isOfflineMode: Boolean,
+    onToggleFavorite: () -> Unit,
+    onStartTrackRadio: () -> Unit,
+    onOpenSimilarTracks: () -> Unit,
+    onOpenSimilarAlbums: () -> Unit,
+    onDownloadOrDelete: (() -> Unit)?,
+    onDismiss: () -> Unit
+) {
+    Dialog(showDialog = show, onDismissRequest = onDismiss) {
+        Alert(
+            title = {
+                Text(
+                    text = title.ifBlank { "Track Actions" },
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        ) {
+            item {
+                Chip(
+                    onClick = {
+                        onToggleFavorite()
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(if (isFavorited) "Unfavorite" else "Favorite", maxLines = 1) },
+                    icon = {
+                        Icon(
+                            imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = null,
+                            tint = if (isFavorited) WristTunesPalette.Error else WristTunesPalette.OnSurface
+                        )
+                    },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+            if (hasServerCredentials) {
+                item {
+                    Chip(
+                        onClick = {
+                            onDismiss()
+                            onStartTrackRadio()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Track Radio", maxLines = 1) },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Radio,
+                                contentDescription = null,
+                                tint = WristTunesPalette.Primary
+                            )
+                        },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
+                item {
+                    Chip(
+                        onClick = {
+                            onDismiss()
+                            onOpenSimilarTracks()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Sonically Similar", maxLines = 1) },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = WristTunesPalette.Secondary
+                            )
+                        },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
+                if (hasAlbumKey) {
+                    item {
+                        Chip(
+                            onClick = {
+                                onDismiss()
+                                onOpenSimilarAlbums()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Similar Albums", maxLines = 1) },
+                            icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+                }
+            }
+            if (onDownloadOrDelete != null && (isOfflineMode || !isDownloaded)) {
+                item {
+                    Chip(
+                        onClick = {
+                            onDismiss()
+                            onDownloadOrDelete()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text(
+                                text = if (isOfflineMode) "Remove Offline" else "Download",
+                                maxLines = 1,
+                                color = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.OnSurface
+                            )
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = if (isOfflineMode) Icons.Rounded.Delete else Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.Primary
+                            )
+                        },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
                 }
             }
         }

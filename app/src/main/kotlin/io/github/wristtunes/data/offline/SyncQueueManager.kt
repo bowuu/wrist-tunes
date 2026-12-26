@@ -1,0 +1,149 @@
+package io.github.wristtunes.data.offline
+
+import io.github.wristtunes.data.api.MediaServerApi
+import io.github.wristtunes.data.api.MediaServerApiException
+import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.repository.ServerAuthRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Pure completion policy deciding when a played track should be scrobbled (>= 85% or ended).
+ */
+object ScrobbleCompletionTracker {
+    const val COMPLETION_THRESHOLD_RATIO = 0.85
+    const val MIN_SCROBBLE_DURATION_MS = 10_000L
+
+    fun shouldScrobble(positionMs: Long, durationMs: Long, ended: Boolean = false): Boolean {
+        if (durationMs < MIN_SCROBBLE_DURATION_MS) return ended && durationMs > 0L
+        if (ended) return true
+        return positionMs.toDouble() >= durationMs.toDouble() * COMPLETION_THRESHOLD_RATIO
+    }
+
+    fun remainingMsUntilThreshold(positionMs: Long, durationMs: Long): Long? {
+        if (durationMs < MIN_SCROBBLE_DURATION_MS) return null
+        val thresholdMs = (durationMs.toDouble() * COMPLETION_THRESHOLD_RATIO).toLong()
+        return (thresholdMs - positionMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    }
+}
+
+/**
+ * Manages optimistic offline-safe star ratings and deferred scrobble mutations in Room,
+ * opportunistically flushing to the Plex server when connectivity returns without waking
+ * the cellular radio solely for offline playback.
+ */
+class SyncQueueManager(
+    private val api: MediaServerApi,
+    private val authRepository: ServerAuthRepository,
+    private val offlineRepository: OfflineRepository
+) {
+    private val flushMutex = Mutex()
+
+    val pendingScrobbleCountFlow: Flow<Int> = offlineRepository.pendingScrobbleCountFlow
+    val pendingRatingCountFlow: Flow<Int> = offlineRepository.pendingRatingCountFlow
+
+    suspend fun toggleFavoriteAndQueue(
+        ratingKey: String,
+        targetFavorited: Boolean,
+        isOnline: Boolean
+    ): Float {
+        val targetRating = if (targetFavorited) {
+            MediaTrack.FAVORITE_RATING_VALUE
+        } else {
+            MediaTrack.CLEAR_RATING_VALUE
+        }
+        val storedLocalRating: Float? = if (targetFavorited) MediaTrack.FAVORITE_RATING_VALUE else null
+        val now = System.currentTimeMillis()
+        offlineRepository.updateTrackUserRating(ratingKey, storedLocalRating)
+        offlineRepository.upsertPendingRating(ratingKey, targetRating, now)
+
+        if (isOnline) {
+            try {
+                authRepository.executeWithFailover { url, token ->
+                    api.setTrackRating(url, token, ratingKey, targetRating)
+                }
+                offlineRepository.deletePendingRatingIfUnchanged(ratingKey, now)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep mutation queued for opportunistic flush on next online request.
+            }
+        }
+        return if (targetFavorited) MediaTrack.FAVORITE_RATING_VALUE else 0f
+    }
+
+    suspend fun recordScrobble(
+        ratingKey: String,
+        isOnline: Boolean,
+        playedAtEpochMs: Long = System.currentTimeMillis()
+    ) {
+        if (ratingKey.isBlank()) return
+        if (!isOnline) {
+            offlineRepository.enqueuePendingScrobble(ratingKey, playedAtEpochMs)
+            return
+        }
+        try {
+            authRepository.executeWithFailover { url, token ->
+                api.scrobbleTrack(url, token, ratingKey)
+            }
+            flushPendingMutations()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            offlineRepository.enqueuePendingScrobble(ratingKey, playedAtEpochMs)
+        }
+    }
+
+    suspend fun flushPendingMutations(): Int = flushMutex.withLock {
+        var flushed = 0
+        val ratings = offlineRepository.getPendingRatings()
+        for (item in ratings) {
+            try {
+                authRepository.executeWithFailover { url, token ->
+                    api.setTrackRating(url, token, item.ratingKey, item.rating)
+                }
+                offlineRepository.deletePendingRatingIfUnchanged(item.ratingKey, item.updatedAtEpochMs)
+                flushed++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: MediaServerApiException) {
+                if (err.statusCode in TERMINAL_DROP_STATUS_CODES) {
+                    offlineRepository.deletePendingRatingIfUnchanged(item.ratingKey, item.updatedAtEpochMs)
+                } else {
+                    break
+                }
+            } catch (_: Exception) {
+                // Connectivity issue — stop early and keep remaining mutations queued.
+                return@withLock flushed
+            }
+        }
+
+        val scrobbles = offlineRepository.getPendingScrobbles()
+        for (item in scrobbles) {
+            try {
+                authRepository.executeWithFailover { url, token ->
+                    api.scrobbleTrack(url, token, item.ratingKey)
+                }
+                offlineRepository.deletePendingScrobble(item.id)
+                flushed++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: MediaServerApiException) {
+                if (err.statusCode in TERMINAL_DROP_STATUS_CODES) {
+                    offlineRepository.deletePendingScrobble(item.id)
+                } else {
+                    break
+                }
+            } catch (_: Exception) {
+                break
+            }
+        }
+        flushed
+    }
+
+    companion object {
+        private val TERMINAL_DROP_STATUS_CODES = setOf(400, 404, 410)
+    }
+}

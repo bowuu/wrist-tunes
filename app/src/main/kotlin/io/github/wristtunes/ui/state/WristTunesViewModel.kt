@@ -10,11 +10,13 @@ import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.api.SonicRadioHelper
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.MediaAlbum
 import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaPlaylist
+import io.github.wristtunes.data.model.MediaStation
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.PinChallenge
 import io.github.wristtunes.data.model.SavedServer
@@ -81,6 +83,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val authRepository = container.authRepository
     private val settingsRepository = container.settingsRepository
     private val offlineRepository = container.offlineRepository
+    private val syncQueueManager = container.syncQueueManager
     private val appSelfUpdater = container.appSelfUpdater
     val downloadController = container.downloadController
     val playbackController = container.playbackController
@@ -123,6 +126,12 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    val pendingScrobbleCount: StateFlow<Int> = syncQueueManager.pendingScrobbleCountFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val pendingRatingCount: StateFlow<Int> = syncQueueManager.pendingRatingCountFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     val offlineStorage: StateFlow<OfflineStorageUiState> = combine(
         offlineRepository.usedBytesFlow,
         offlineRepository.downloadedKeysFlow
@@ -157,6 +166,18 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val _tracksState = MutableStateFlow<UiLoadState<List<MediaTrack>>>(UiLoadState.Idle)
     val tracksState: StateFlow<UiLoadState<List<MediaTrack>>> = _tracksState.asStateFlow()
 
+    private val _stationsState = MutableStateFlow<UiLoadState<List<MediaStation>>>(UiLoadState.Idle)
+    val stationsState: StateFlow<UiLoadState<List<MediaStation>>> = _stationsState.asStateFlow()
+
+    private val _similarTracksState = MutableStateFlow<UiLoadState<List<MediaTrack>>>(UiLoadState.Idle)
+    val similarTracksState: StateFlow<UiLoadState<List<MediaTrack>>> = _similarTracksState.asStateFlow()
+
+    private val _similarAlbumsState = MutableStateFlow<UiLoadState<List<MediaAlbum>>>(UiLoadState.Idle)
+    val similarAlbumsState: StateFlow<UiLoadState<List<MediaAlbum>>> = _similarAlbumsState.asStateFlow()
+
+    private val _favoriteOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val favoriteOverrides: StateFlow<Map<String, Boolean>> = _favoriteOverrides.asStateFlow()
+
     private val _trackPagination = MutableStateFlow(TrackListPaginationState())
     val trackPagination: StateFlow<TrackListPaginationState> = _trackPagination.asStateFlow()
 
@@ -181,6 +202,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private var artistsJob: Job? = null
     private var artistAlbumsJob: Job? = null
     private var tracksJob: Job? = null
+    private var stationsJob: Job? = null
+    private var similarTracksJob: Job? = null
+    private var similarAlbumsJob: Job? = null
+    private var radioStartJob: Job? = null
     private var loadMoreTracksJob: Job? = null
     private var playlistExpandJob: Job? = null
     private var playlistDownloadJob: Job? = null
@@ -189,6 +214,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private var recentAlbumsCacheKey: String? = null
     private var artistsCacheKey: String? = null
     private var artistAlbumsCacheKey: String? = null
+    private var stationsCacheKey: String? = null
     private var pendingSpeakerGuardedAction: (() -> Unit)? = null
 
     init {
@@ -205,6 +231,14 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun onAppForeground() {
         playbackController.setUiActive(true)
         appSelfUpdater.maybeAutoCheckOnForeground(hasValidatedInternet = ::hasValidatedInternet)
+        opportunisticallyFlushPendingSync()
+    }
+
+    private fun opportunisticallyFlushPendingSync() {
+        if (!settings.value.hasServerCredentials || !hasValidatedInternet()) return
+        viewModelScope.launch {
+            runCatching { syncQueueManager.flushPendingMutations() }
+        }
     }
 
     fun onAppBackground() {
@@ -662,6 +696,252 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _tracksState.value = UiLoadState.Loading
             offlineRepository.observeTracksForCollection(collectionKey).collect { tracks ->
                 _tracksState.value = UiLoadState.Loaded(tracks)
+            }
+        }
+    }
+
+    // --- Plex Pass Sonic Analysis, Radios & Favorites ---
+
+    fun loadStations(forceRefresh: Boolean = false) {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _stationsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        val key = libraryCacheKey(current)
+        if (!forceRefresh && stationsCacheKey == key && _stationsState.value is UiLoadState.Loaded) {
+            return
+        }
+        stationsJob?.cancel()
+        stationsJob = viewModelScope.launch {
+            _stationsState.value = UiLoadState.Loading
+            runCatching {
+                authRepository.executeWithFailover { url, token ->
+                    val sectionId = ensureMusicSectionId(current, url, token)
+                    sectionId to api.getLibraryStations(url, token, sectionId)
+                }
+            }.onSuccess { (sectionId, stations) ->
+                stationsCacheKey = "${settings.value.activeBaseUrl}|$sectionId"
+                _stationsState.value = UiLoadState.Loaded(stations)
+                opportunisticallyFlushPendingSync()
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                _stationsState.value = UiLoadState.Error(err.message ?: "Failed to load stations")
+            }
+        }
+    }
+
+    fun startLibraryRadio(onStarted: () -> Unit = {}) {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            requestPlayAllOffline(onStarted)
+            return
+        }
+        runWithSpeakerGuard {
+            radioStartJob?.cancel()
+            radioStartJob = viewModelScope.launch {
+                _toastMessage.value = "Starting Library Radio…"
+                val tracks = runCatching {
+                    authRepository.executeWithFailover { url, token ->
+                        val sectionId = ensureMusicSectionId(current, url, token)
+                        val stations = runCatching {
+                            api.getLibraryStations(url, token, sectionId)
+                        }.getOrDefault(emptyList())
+                        val libraryStation = stations.firstOrNull {
+                            it.title.contains("library", ignoreCase = true)
+                        } ?: stations.firstOrNull()
+                        val fromStation = if (libraryStation != null) {
+                            val queueUri = SonicRadioHelper.buildStationPlayQueueUri(
+                                current.activeServerId,
+                                libraryStation
+                            )
+                            runCatching {
+                                api.getTracksFromPlayQueue(url, token, queueUri, shuffle = true, includeRelated = true)
+                            }.getOrNull()?.takeIf { it.isNotEmpty() }
+                                ?: if (SonicRadioHelper.isSafeRelativePlexPath(libraryStation.key)) {
+                                    runCatching {
+                                        api.getTracksByRelativePath(url, token, libraryStation.key)
+                                    }.getOrNull()?.takeIf { it.isNotEmpty() }
+                                } else {
+                                    null
+                                }
+                        } else {
+                            null
+                        }
+                        fromStation ?: api.getRandomLibraryTracks(url, token, sectionId, limit = 100)
+                    }
+                }.getOrDefault(emptyList())
+
+                if (tracks.isNotEmpty()) {
+                    playbackController.playTracks(
+                        tracks = tracks,
+                        startIndex = 0,
+                        offlineOnly = false,
+                        enableShuffle = true
+                    ).onSuccess { onStarted() }
+                        .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
+                } else {
+                    _toastMessage.value = "No radio tracks found"
+                }
+            }
+        }
+    }
+
+    fun playStation(station: MediaStation, onStarted: () -> Unit = {}) {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _toastMessage.value = "Connect a server first"
+            return
+        }
+        runWithSpeakerGuard {
+            radioStartJob?.cancel()
+            radioStartJob = viewModelScope.launch {
+                _toastMessage.value = "Starting ${station.title}…"
+                val tracks = runCatching {
+                    authRepository.executeWithFailover { url, token ->
+                        val queueUri = SonicRadioHelper.buildStationPlayQueueUri(current.activeServerId, station)
+                        val queueTracks = runCatching {
+                            api.getTracksFromPlayQueue(url, token, queueUri, shuffle = false, includeRelated = true)
+                        }.getOrNull()?.takeIf { it.isNotEmpty() }
+                        if (queueTracks != null) return@executeWithFailover queueTracks
+
+                        if (SonicRadioHelper.isSafeRelativePlexPath(station.key)) {
+                            val direct = runCatching {
+                                api.getTracksByRelativePath(url, token, station.key)
+                            }.getOrNull()?.takeIf { it.isNotEmpty() }
+                            if (direct != null) return@executeWithFailover direct
+                        }
+                        val sectionId = ensureMusicSectionId(current, url, token)
+                        api.getRandomLibraryTracks(url, token, sectionId, limit = 100)
+                    }
+                }.getOrDefault(emptyList())
+
+                if (tracks.isNotEmpty()) {
+                    playbackController.playTracks(
+                        tracks = tracks,
+                        startIndex = 0,
+                        offlineOnly = false,
+                        enableShuffle = false
+                    ).onSuccess { onStarted() }
+                        .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
+                } else {
+                    _toastMessage.value = "Station is empty"
+                }
+            }
+        }
+    }
+
+    fun startTrackRadio(ratingKey: String, onStarted: () -> Unit = {}) {
+        val current = settings.value
+        if (!current.hasServerCredentials || ratingKey.isBlank()) {
+            _toastMessage.value = "Connect a server first"
+            return
+        }
+        runWithSpeakerGuard {
+            radioStartJob?.cancel()
+            radioStartJob = viewModelScope.launch {
+                _toastMessage.value = "Starting Track Radio…"
+                val tracks = runCatching {
+                    authRepository.executeWithFailover { url, token ->
+                        val uri = SonicRadioHelper.buildTrackRadioUri(current.activeServerId, ratingKey)
+                        val fromPlayQueue = runCatching {
+                            api.getTracksFromPlayQueue(url, token, uri, shuffle = false, includeRelated = true)
+                        }.getOrNull()?.takeIf { it.size > 1 }
+                        if (fromPlayQueue != null) return@executeWithFailover fromPlayQueue
+
+                        val similar = runCatching {
+                            api.getSonicallySimilarTracks(url, token, ratingKey, limit = 50, maxDistance = 0.25f)
+                        }.getOrDefault(emptyList())
+                        if (similar.isNotEmpty()) {
+                            val seed = runCatching { api.getTrackMetadata(url, token, ratingKey) }.getOrNull()
+                            return@executeWithFailover if (seed != null && similar.none { it.ratingKey == seed.ratingKey }) {
+                                listOf(seed) + similar
+                            } else {
+                                similar
+                            }
+                        }
+                        val sectionId = ensureMusicSectionId(current, url, token)
+                        api.getRandomLibraryTracks(url, token, sectionId, limit = 50)
+                    }
+                }.getOrDefault(emptyList())
+
+                if (tracks.isNotEmpty()) {
+                    playbackController.playTracks(
+                        tracks = tracks,
+                        startIndex = 0,
+                        offlineOnly = false,
+                        enableShuffle = false
+                    ).onSuccess { onStarted() }
+                        .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
+                } else {
+                    _toastMessage.value = "No radio tracks found"
+                }
+            }
+        }
+    }
+
+    fun loadSonicallySimilarTracks(ratingKey: String) {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _similarTracksState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        similarTracksJob?.cancel()
+        similarTracksJob = viewModelScope.launch {
+            _similarTracksState.value = UiLoadState.Loading
+            runCatching {
+                authRepository.executeWithFailover { url, token ->
+                    api.getSonicallySimilarTracks(url, token, ratingKey, limit = 50, maxDistance = 0.25f)
+                }
+            }.onSuccess {
+                _similarTracksState.value = UiLoadState.Loaded(it)
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                _similarTracksState.value = UiLoadState.Error(err.message ?: "Sonic lookup failed")
+            }
+        }
+    }
+
+    fun loadSonicallySimilarAlbums(albumRatingKey: String) {
+        val current = settings.value
+        if (!current.hasServerCredentials) {
+            _similarAlbumsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        similarAlbumsJob?.cancel()
+        similarAlbumsJob = viewModelScope.launch {
+            _similarAlbumsState.value = UiLoadState.Loading
+            runCatching {
+                authRepository.executeWithFailover { url, token ->
+                    api.getSonicallySimilarAlbums(url, token, albumRatingKey, limit = 20)
+                }
+            }.onSuccess {
+                _similarAlbumsState.value = UiLoadState.Loaded(it)
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                _similarAlbumsState.value = UiLoadState.Error(err.message ?: "Sonic lookup failed")
+            }
+        }
+    }
+
+    fun toggleFavoriteTrack(ratingKey: String, currentlyFavorited: Boolean) {
+        if (ratingKey.isBlank()) return
+        val nextFav = !currentlyFavorited
+        _favoriteOverrides.value = _favoriteOverrides.value + (ratingKey to nextFav)
+        val optimisticRating = if (nextFav) MediaTrack.FAVORITE_RATING_VALUE else 0f
+        playbackController.updateTrackUserRating(ratingKey, optimisticRating)
+        viewModelScope.launch {
+            val online = settings.value.hasServerCredentials && hasValidatedInternet()
+            syncQueueManager.toggleFavoriteAndQueue(
+                ratingKey = ratingKey,
+                targetFavorited = nextFav,
+                isOnline = online
+            )
+            _toastMessage.value = when {
+                nextFav && online -> "Favorited"
+                nextFav -> "Favorited (will sync)"
+                online -> "Removed favorite"
+                else -> "Unfavorited (will sync)"
             }
         }
     }

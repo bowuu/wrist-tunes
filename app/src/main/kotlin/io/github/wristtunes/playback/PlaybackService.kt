@@ -39,6 +39,7 @@ import io.github.wristtunes.data.offline.LocalTrackRecord
 import io.github.wristtunes.data.offline.OfflineRepository
 import io.github.wristtunes.data.offline.OfflineTrackLookup
 import io.github.wristtunes.data.offline.OfflineTrackResolver
+import io.github.wristtunes.data.offline.ScrobbleCompletionTracker
 import io.github.wristtunes.playback.StreamCacheKeys
 import io.github.wristtunes.playback.StreamCacheManager
 import io.github.wristtunes.tile.QuickResumeTileService
@@ -80,6 +81,9 @@ class PlaybackService : MediaLibraryService() {
     private var preCacheJob: Job? = null
     private var preCacheForMediaId: String? = null
     private var persistQueueJob: Job? = null
+    private var timelineReportJob: Job? = null
+    private var scrobbleCheckJob: Job? = null
+    private var scrobbledMediaKey: String? = null
     private var idleStopJob: Job? = null
     private var networkCallbackRegistered = false
     @Volatile
@@ -99,6 +103,8 @@ class PlaybackService : MediaLibraryService() {
     private val offlineRepository: OfflineRepository by lazy { app.container.offlineRepository }
     private val settingsRepository by lazy { app.container.settingsRepository }
     private val streamCacheManager by lazy { app.container.streamCacheManager }
+    private val syncQueueManager by lazy { app.container.syncQueueManager }
+    private val mediaServerApi by lazy { app.container.mediaServerApi }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -207,8 +213,14 @@ class PlaybackService : MediaLibraryService() {
                 if (isPlaying) {
                     clearPendingNetworkRetry()
                     scheduleLookaheadPreCacheIfReady()
+                    startOnlineTimelineReporting()
+                    scheduleScrobbleThresholdCheck()
+                    reportCurrentTimelineState("playing")
                 } else {
                     cancelLookaheadPreCache()
+                    stopOnlineTimelineReporting()
+                    cancelScrobbleThresholdCheck()
+                    reportCurrentTimelineState("paused")
                     persistActiveQueueSnapshot(immediate = true)
                 }
                 updateWakeModeFor(player.currentMediaItem)
@@ -237,8 +249,15 @@ class PlaybackService : MediaLibraryService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY && player.isPlaying) {
                     scheduleLookaheadPreCacheIfReady()
+                    scheduleScrobbleThresholdCheck()
                 } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
                     cancelLookaheadPreCache()
+                    stopOnlineTimelineReporting()
+                    cancelScrobbleThresholdCheck()
+                    if (playbackState == Player.STATE_ENDED) {
+                        maybeRecordScrobbleForCurrent(ended = true)
+                        reportCurrentTimelineState("stopped")
+                    }
                 }
                 updateWakeModeFor(player.currentMediaItem)
                 updateIdleStopSchedule()
@@ -256,10 +275,15 @@ class PlaybackService : MediaLibraryService() {
                 if (mediaItem?.mediaId != pendingNetworkRetryMediaId) {
                     clearPendingNetworkRetry()
                 }
+                scrobbledMediaKey = null
+                cancelScrobbleThresholdCheck()
                 updateWakeModeFor(mediaItem)
                 applyLoudnessLeveling(mediaItem)
                 if (player.playbackState == Player.STATE_READY && player.isPlaying) {
                     scheduleLookaheadPreCacheIfReady()
+                    startOnlineTimelineReporting()
+                    scheduleScrobbleThresholdCheck()
+                    reportCurrentTimelineState("playing")
                 }
                 persistActiveQueueSnapshot(immediate = false)
                 if (mediaItem != null) {
@@ -680,6 +704,113 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    private fun hasValidatedInternet(): Boolean = runCatching {
+        val network = connectivityManager.activeNetwork ?: return@runCatching false
+        val caps = connectivityManager.getNetworkCapabilities(network) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }.getOrDefault(false)
+
+    private fun isCurrentItemRemote(): Boolean {
+        if (!::player.isInitialized) return false
+        val scheme = player.currentMediaItem?.localConfiguration?.uri?.scheme
+        return StreamCacheKeys.isRemoteScheme(scheme)
+    }
+
+    private fun reportCurrentTimelineState(state: String) {
+        // Never wake the radio solely for timeline pings when playing offline file:// tracks.
+        if (!isCurrentItemRemote() || !hasValidatedInternet()) return
+        val item = player.currentMediaItem ?: return
+        val ratingKey = item.mediaId.takeIf { it.isNotBlank() } ?: return
+        val timeMs = player.currentPosition.coerceAtLeast(0L)
+        val durationMs = (player.duration.takeIf { it > 0L }
+            ?: item.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L)
+            ?: 0L).coerceAtLeast(0L)
+        app.container.appScope.launch {
+            runCatching {
+                authRepository.executeWithFailover { url, token ->
+                    mediaServerApi.reportTimeline(
+                        baseUrl = url,
+                        token = token,
+                        ratingKey = ratingKey,
+                        state = state,
+                        timeMs = timeMs,
+                        durationMs = durationMs
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startOnlineTimelineReporting() {
+        if (timelineReportJob?.isActive == true) return
+        if (!isCurrentItemRemote()) return
+        timelineReportJob = serviceScope.launch {
+            while (true) {
+                delay(TIMELINE_REPORT_INTERVAL_MS)
+                val stillRemotePlaying = withContext(Dispatchers.Main.immediate) {
+                    ::player.isInitialized && player.isPlaying && isCurrentItemRemote()
+                }
+                if (!stillRemotePlaying) break
+                withContext(Dispatchers.Main.immediate) {
+                    reportCurrentTimelineState("playing")
+                }
+            }
+        }
+    }
+
+    private fun stopOnlineTimelineReporting() {
+        timelineReportJob?.cancel()
+        timelineReportJob = null
+    }
+
+    private fun scheduleScrobbleThresholdCheck() {
+        if (!::player.isInitialized || !player.isPlaying) return
+        val item = player.currentMediaItem ?: return
+        val ratingKey = item.mediaId.takeIf { it.isNotBlank() } ?: return
+        if (scrobbledMediaKey == ratingKey) return
+        val durationMs = player.duration.takeIf { it > 0L }
+            ?: item.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L)
+            ?: 0L
+        val waitMs = ScrobbleCompletionTracker.remainingMsUntilThreshold(
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            durationMs = durationMs
+        ) ?: return
+        scrobbleCheckJob?.cancel()
+        scrobbleCheckJob = serviceScope.launch {
+            delay(waitMs.coerceAtLeast(250L))
+            withContext(Dispatchers.Main.immediate) {
+                if (::player.isInitialized && player.currentMediaItem?.mediaId == ratingKey) {
+                    maybeRecordScrobbleForCurrent(ended = false)
+                }
+            }
+        }
+    }
+
+    private fun cancelScrobbleThresholdCheck() {
+        scrobbleCheckJob?.cancel()
+        scrobbleCheckJob = null
+    }
+
+    private fun maybeRecordScrobbleForCurrent(ended: Boolean) {
+        if (!::player.isInitialized) return
+        val item = player.currentMediaItem ?: return
+        val ratingKey = item.mediaId.takeIf { it.isNotBlank() } ?: return
+        if (scrobbledMediaKey == ratingKey) return
+        val durationMs = player.duration.takeIf { it > 0L }
+            ?: item.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L)
+            ?: 0L
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+        if (!ScrobbleCompletionTracker.shouldScrobble(positionMs, durationMs, ended)) return
+        scrobbledMediaKey = ratingKey
+        val online = isCurrentItemRemote() && hasValidatedInternet()
+        app.container.appScope.launch {
+            runCatching {
+                syncQueueManager.recordScrobble(ratingKey = ratingKey, isOnline = online)
+            }
+        }
+    }
+
     private fun updateIdleStopSchedule() {
         val active = ::player.isInitialized &&
             (player.isPlaying ||
@@ -918,6 +1049,8 @@ class PlaybackService : MediaLibraryService() {
         failoverJob?.cancel()
         failoverJob = null
         cancelLookaheadPreCache()
+        stopOnlineTimelineReporting()
+        cancelScrobbleThresholdCheck()
         persistQueueJob?.cancel()
         persistQueueJob = null
         idleStopJob?.cancel()
@@ -970,6 +1103,7 @@ class PlaybackService : MediaLibraryService() {
         private const val TARGET_BUFFER_BYTES = 6 * 1024 * 1024
         private const val IDLE_STOP_DELAY_MS = 5 * 60 * 1_000L
         private const val PERSIST_DEBOUNCE_MS = 750L
+        private const val TIMELINE_REPORT_INTERVAL_MS = 30_000L
         private const val PRECACHE_LOOKAHEAD_COUNT = 2
         private val FAILOVER_HTTP_STATUS_CODES = setOf(502, 503, 504)
     }

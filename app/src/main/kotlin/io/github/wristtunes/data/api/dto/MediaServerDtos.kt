@@ -58,6 +58,18 @@ data class MediaContainerDto(
     @SerialName("Directory")
     val directories: List<DirectoryDto> = emptyList(),
     @SerialName("Metadata")
+    val metadata: List<MetadataDto> = emptyList(),
+    @SerialName("Hub")
+    val hubs: List<HubDto> = emptyList()
+)
+
+@Serializable
+data class HubDto(
+    val hubIdentifier: String? = null,
+    val title: String? = null,
+    val type: String? = null,
+    val context: String? = null,
+    @SerialName("Metadata")
     val metadata: List<MetadataDto> = emptyList()
 )
 
@@ -93,6 +105,9 @@ data class MetadataDto(
     val duration: Long? = null,
     val leafCount: Int? = null,
     val playlistType: String? = null,
+    val subtype: String? = null,
+    val uri: String? = null,
+    val userRating: Float? = null,
     val addedAt: Long? = null,
     @SerialName("Media")
     val media: List<MediaItemDto> = emptyList()

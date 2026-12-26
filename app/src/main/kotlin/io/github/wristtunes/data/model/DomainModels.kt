@@ -74,6 +74,15 @@ data class MediaPlaylist(
     val durationMs: Long = 0L
 )
 
+data class MediaStation(
+    val key: String,
+    val title: String,
+    val subtitle: String? = null,
+    val thumbPath: String? = null,
+    val uri: String? = null,
+    val stationType: String = "station"
+)
+
 data class MediaTrack(
     val ratingKey: String,
     val title: String,
