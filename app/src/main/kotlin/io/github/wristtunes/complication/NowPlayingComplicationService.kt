@@ -88,8 +88,8 @@ class ComplicationUpdateDeduplicator {
 
 /**
  * Lightweight push-updated Watchface Complication showing the active or last-played track
- * (`Track • Artist`) + full-color green Play / coral-red Pause state icons, deep-linking straight
- * into the watch Player screen.
+ * (`▶️ Track | Artist` / `⏸️ Track | Artist`) using color-emoji variation selectors on text slots,
+ * deep-linking straight into the watch Player screen.
  */
 class NowPlayingComplicationService : SuspendingComplicationDataSourceService() {
 
@@ -175,14 +175,23 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
             artist = artist,
             isPlaying = isPlaying
         ) ?: return null
-        val colorIcon = Icon.createWithBitmap(if (isPlaying) playColorBitmap else pauseColorBitmap)
-        val monoIcon = Icon.createWithResource(this, spec.monoIconRes)
-        val monoImage = MonochromaticImage.Builder(monoIcon)
-            .setAmbientImage(monoIcon)
-            .build()
-        val smallImage = SmallImage.Builder(colorIcon, SmallImageType.ICON)
-            .setAmbientImage(monoIcon)
-            .build()
+        val monoImage = if (spec.includeMonochromaticImage) {
+            val monoIcon = Icon.createWithResource(this, spec.monoIconRes)
+            MonochromaticImage.Builder(monoIcon)
+                .setAmbientImage(monoIcon)
+                .build()
+        } else {
+            null
+        }
+        val smallImage = if (spec.includeSmallImage) {
+            val colorIcon = Icon.createWithBitmap(if (isPlaying) playColorBitmap else pauseColorBitmap)
+            val monoIcon = Icon.createWithResource(this, spec.monoIconRes)
+            SmallImage.Builder(colorIcon, SmallImageType.ICON)
+                .setAmbientImage(monoIcon)
+                .build()
+        } else {
+            null
+        }
         val contentDesc = PlainComplicationText.Builder(spec.contentDescription).build()
 
         return when (type) {
@@ -191,9 +200,10 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
                 contentDescription = contentDesc
             )
                 .apply {
-                    // Omit monochromaticImage so One UI Watch curved slots fall back to full-color SmallImage.
-                    if (spec.includeMonochromaticImage) setMonochromaticImage(monoImage)
-                    if (spec.includeSmallImage) setSmallImage(smallImage)
+                    // Text slots carry ▶️ / ⏸️ inline; omit image fields so curved One UI Watch
+                    // slots drop the monochrome waveform and image-capable slots don't duplicate it.
+                    if (monoImage != null) setMonochromaticImage(monoImage)
+                    if (smallImage != null) setSmallImage(smallImage)
                 }
                 .setTapAction(tapAction)
                 .build()
@@ -203,22 +213,21 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
                 contentDescription = contentDesc
             )
                 .apply {
-                    // Omit monochromaticImage on LONG_TEXT so WFF / One UI Watch does not tint a white mask.
-                    if (spec.includeMonochromaticImage) setMonochromaticImage(monoImage)
-                    if (spec.includeSmallImage) setSmallImage(smallImage)
+                    if (monoImage != null) setMonochromaticImage(monoImage)
+                    if (smallImage != null) setSmallImage(smallImage)
                 }
                 .setTapAction(tapAction)
                 .build()
 
             ComplicationType.MONOCHROMATIC_IMAGE -> MonochromaticImageComplicationData.Builder(
-                monochromaticImage = monoImage,
+                monochromaticImage = requireNotNull(monoImage),
                 contentDescription = contentDesc
             )
                 .setTapAction(tapAction)
                 .build()
 
             ComplicationType.SMALL_IMAGE -> SmallImageComplicationData.Builder(
-                smallImage = smallImage,
+                smallImage = requireNotNull(smallImage),
                 contentDescription = contentDesc
             )
                 .setTapAction(tapAction)
@@ -304,10 +313,12 @@ internal data class ComplicationVisualSpec(
 
 /**
  * Pure mapper used by [NowPlayingComplicationService].
- * Tap action opens the Player screen (status display, not a play/pause toggle), so icons
- * reflect current playback state: vibrant green Play when playing, coral-red Pause when paused.
- * Text slots populate only `SmallImage` (omitting `MonochromaticImage`) so WFF / One UI Watch
- * does not prioritize and tint the monochrome slot white; ambient mode uses `monoIconRes`.
+ * Tap action opens the Player screen (status display, not a play/pause toggle), so state cues
+ * reflect current playback state: Play when playing, Pause when paused.
+ * Text slots omit both `SmallImage` and `MonochromaticImage` and embed color emoji glyphs
+ * (`\u25B6\uFE0F` / `\u23F8\uFE0F`) directly in text so One UI Watch curved slots render color
+ * without wasting horizontal space on a monochrome waveform icon or duplicating the icon on
+ * watchfaces that bind `SmallImage`.
  */
 internal object ComplicationMapper {
     fun map(
@@ -317,8 +328,8 @@ internal object ComplicationMapper {
         isPlaying: Boolean
     ): ComplicationVisualSpec? {
         val (includeSmallImage, includeMonochromaticImage) = when (type) {
-            ComplicationType.LONG_TEXT -> true to false
-            ComplicationType.SHORT_TEXT -> true to false
+            ComplicationType.LONG_TEXT -> false to false
+            ComplicationType.SHORT_TEXT -> false to false
             ComplicationType.SMALL_IMAGE -> true to false
             ComplicationType.MONOCHROMATIC_IMAGE -> false to true
             else -> return null
@@ -353,7 +364,10 @@ internal object ComplicationMapper {
 }
 
 internal object ComplicationTextFormatter {
-    const val SEPARATOR = " • "
+    // VS16 (\uFE0F) forces color-emoji presentation for both states instead of bare monochrome glyphs.
+    const val PLAYING_EMOJI = "\u25B6\uFE0F"
+    const val PAUSED_EMOJI = "\u23F8\uFE0F"
+    const val SEPARATOR = " | "
 
     fun format(
         title: String,
@@ -362,13 +376,13 @@ internal object ComplicationTextFormatter {
     ): ComplicationTextPayload {
         val cleanTitle = title.trim().ifBlank { "WristTunes" }
         val cleanArtist = artist.trim()
-        // Pass the full "Track • Artist" string with no early truncation so the watchface fills
-        // the entire curved slot and ellipsizes cleanly at its physical boundary. The bullet
-        // separator avoids blending into 'I'/'l' on curved watchface fonts.
+        val stateEmoji = if (isPlaying) PLAYING_EMOJI else PAUSED_EMOJI
+        // Keep shortTitle null so One UI Watch curved slots do not insert a "/" or duplicate the icon.
+        // Pass the full "Track | Artist" string with no early truncation so the watchface fills the slot.
         val combined = if (cleanArtist.isNotEmpty()) {
-            "$cleanTitle$SEPARATOR$cleanArtist"
+            "$stateEmoji $cleanTitle$SEPARATOR$cleanArtist"
         } else {
-            cleanTitle
+            "$stateEmoji $cleanTitle"
         }
         val contentDescription = buildString {
             append(if (isPlaying) "Playing " else "Paused ")

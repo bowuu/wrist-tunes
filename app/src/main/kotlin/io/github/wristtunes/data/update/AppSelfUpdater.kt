@@ -5,6 +5,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.provider.Settings
 import androidx.core.net.toUri
@@ -21,18 +25,24 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 /**
  * Streams signed APKs from GitHub Releases directly into Android's [PackageInstaller]
  * session API using the unauthenticated `githubOkHttpClient`.
  *
- * Works identically over LTE, Bluetooth proxy, or Wi-Fi so manual self-updates never stall
- * behind unmetered network gates on Wear OS.
+ * Temporarily requests a validated Wi-Fi network during APK downloads so updates avoid slow
+ * Bluetooth proxy stalls on Wear OS, falling back cleanly to the default connection (LTE or
+ * Bluetooth proxy) if Wi-Fi is unavailable or drops mid-transfer.
  */
 class AppSelfUpdater(
     context: Context,
@@ -194,91 +204,55 @@ class AppSelfUpdater(
             var session: PackageInstaller.Session? = null
             var sessionId = -1
             var committed = false
+            var wifiLease: WifiNetworkLease? = null
+            var wifiPool: ConnectionPool? = null
 
             try {
                 _state.value = UpdateState.Downloading(release, 0f)
 
-                val expectedSha256 = release.sha256Url?.let { shaUrl ->
-                    fetchExpectedSha256(shaUrl)
+                val acquiredWifiLease = acquireWifiNetwork()
+                wifiLease = acquiredWifiLease
+                val activeClient = if (acquiredWifiLease != null) {
+                    val pool = ConnectionPool(1, 30, TimeUnit.SECONDS)
+                    wifiPool = pool
+                    httpClient.newBuilder()
+                        .socketFactory(acquiredWifiLease.network.socketFactory)
+                        .dns { host -> acquiredWifiLease.network.getAllByName(host).toList() }
+                        .connectionPool(pool)
+                        .build()
+                } else {
+                    httpClient
                 }
 
                 // Clear stale/orphaned sessions so interrupted updates never leak watch storage.
                 abandonStaleSessions(packageInstaller)
 
-                val params = PackageInstaller.SessionParams(
-                    PackageInstaller.SessionParams.MODE_FULL_INSTALL
-                ).apply {
-                    setAppPackageName(appContext.packageName)
-                    if (release.apkSizeBytes > 0L) {
-                        setSize(release.apkSizeBytes)
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-                    }
-                }
-
-                sessionId = packageInstaller.createSession(params)
-                session = packageInstaller.openSession(sessionId)
-
-                val request = Request.Builder()
-                    .url(release.apkUrl)
-                    .header(GitHubReleaseChecker.HEADER_USER_AGENT, GitHubReleaseChecker.VALUE_USER_AGENT)
-                    .get()
-                    .build()
-
-                val computedSha256 = httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IOException("Download failed (HTTP ${response.code}).")
-                    }
-                    val body = response.body
-                    val contentLength = body.contentLength()
-                    val totalBytes = when {
-                        contentLength > 0L -> contentLength
-                        release.apkSizeBytes > 0L -> release.apkSizeBytes
-                        else -> -1L
-                    }
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    var copied = 0L
-                    var lastReportedPct = -1
-                    val buffer = ByteArray(16 * 1024)
-
-                    session.openWrite(SESSION_APK_NAME, 0L, totalBytes).use { output ->
-                        body.byteStream().use { input ->
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                                digest.update(buffer, 0, read)
-                                copied += read
-                                if (totalBytes > 0L) {
-                                    val pct = ((copied * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                    if (pct != lastReportedPct && (pct == 100 || pct - lastReportedPct >= 2)) {
-                                        lastReportedPct = pct
-                                        _state.value = UpdateState.Downloading(release, pct / 100f)
-                                    }
-                                }
-                            }
-                        }
-                        if (contentLength > 0L && copied != contentLength) {
-                            throw IOException("Incomplete download ($copied/$contentLength bytes).")
-                        }
-                        if (copied <= 0L) {
-                            throw IOException("Downloaded APK was empty.")
-                        }
-                        output.flush()
-                        session.fsync(output)
-                    }
-
-                    digest.digest().toHexStringLower()
-                }
-
-                if (expectedSha256 != null) {
-                    val expectedBytes = hexToBytes(expectedSha256)
-                    val actualBytes = hexToBytes(computedSha256)
-                    if (!MessageDigest.isEqual(expectedBytes, actualBytes)) {
-                        throw SecurityException("SHA-256 checksum mismatch. Update aborted.")
+                val downloadResult = try {
+                    downloadIntoNewSession(
+                        client = activeClient,
+                        packageInstaller = packageInstaller,
+                        release = release
+                    )
+                } catch (error: IOException) {
+                    if (wifiLease != null && error !is HttpStatusException) {
+                        // Wi-Fi dropped or blocked mid-transfer; release it and retry once on default transport.
+                        wifiPool?.evictAll()
+                        wifiPool = null
+                        wifiLease.release()
+                        wifiLease = null
+                        _state.value = UpdateState.Downloading(release, 0f)
+                        abandonStaleSessions(packageInstaller)
+                        downloadIntoNewSession(
+                            client = httpClient,
+                            packageInstaller = packageInstaller,
+                            release = release
+                        )
+                    } else {
+                        throw error
                     }
                 }
+                sessionId = downloadResult.first
+                session = downloadResult.second
 
                 _state.value = UpdateState.Committing
 
@@ -319,8 +293,192 @@ class AppSelfUpdater(
                         runCatching { packageInstaller.abandonSession(sessionId) }
                     }
                 }
+                wifiPool?.evictAll()
+                wifiLease?.release()
             }
         }
+    }
+
+    private fun downloadIntoNewSession(
+        client: OkHttpClient,
+        packageInstaller: PackageInstaller,
+        release: AvailableUpdate
+    ): Pair<Int, PackageInstaller.Session> {
+        val expectedSha256 = release.sha256Url?.let { shaUrl ->
+            fetchExpectedSha256(client, shaUrl)
+        }
+
+        val params = PackageInstaller.SessionParams(
+            PackageInstaller.SessionParams.MODE_FULL_INSTALL
+        ).apply {
+            setAppPackageName(appContext.packageName)
+            if (release.apkSizeBytes > 0L) {
+                setSize(release.apkSizeBytes)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+        }
+
+        val sessionId = packageInstaller.createSession(params)
+        var session: PackageInstaller.Session? = null
+        try {
+            session = packageInstaller.openSession(sessionId)
+
+            val request = Request.Builder()
+                .url(release.apkUrl)
+                .header(GitHubReleaseChecker.HEADER_USER_AGENT, GitHubReleaseChecker.VALUE_USER_AGENT)
+                .get()
+                .build()
+
+            val computedSha256 = client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw HttpStatusException("Download failed (HTTP ${response.code}).")
+                }
+                val body = response.body
+                val contentLength = body.contentLength()
+                val totalBytes = when {
+                    contentLength > 0L -> contentLength
+                    release.apkSizeBytes > 0L -> release.apkSizeBytes
+                    else -> -1L
+                }
+                val digest = MessageDigest.getInstance("SHA-256")
+                var copied = 0L
+                var lastReportedPct = -1
+                val buffer = ByteArray(16 * 1024)
+
+                session.openWrite(SESSION_APK_NAME, 0L, totalBytes).use { output ->
+                    body.byteStream().use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            copied += read
+                            if (totalBytes > 0L) {
+                                val pct = ((copied * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                if (pct != lastReportedPct && (pct == 100 || pct - lastReportedPct >= 2)) {
+                                    lastReportedPct = pct
+                                    _state.value = UpdateState.Downloading(release, pct / 100f)
+                                }
+                            }
+                        }
+                    }
+                    if (contentLength > 0L && copied != contentLength) {
+                        throw IOException("Incomplete download ($copied/$contentLength bytes).")
+                    }
+                    if (copied <= 0L) {
+                        throw IOException("Downloaded APK was empty.")
+                    }
+                    output.flush()
+                    session.fsync(output)
+                }
+
+                digest.digest().toHexStringLower()
+            }
+
+            if (expectedSha256 != null) {
+                val expectedBytes = hexToBytes(expectedSha256)
+                val actualBytes = hexToBytes(computedSha256)
+                if (!MessageDigest.isEqual(expectedBytes, actualBytes)) {
+                    throw SecurityException("SHA-256 checksum mismatch. Update aborted.")
+                }
+            }
+
+            return sessionId to session
+        } catch (error: Throwable) {
+            runCatching { session?.abandon() }
+            runCatching { session?.close() }
+            runCatching { packageInstaller.abandonSession(sessionId) }
+            throw error
+        }
+    }
+
+    private suspend fun acquireWifiNetwork(): WifiNetworkLease? {
+        val connectivityManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return null
+        val activeCaps = connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
+        if (activeCaps != null &&
+            activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        ) {
+            return null
+        }
+
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+
+        return withTimeoutOrNull(WIFI_ACQUIRE_TIMEOUT_MS) {
+            suspendCancellableCoroutine { cont ->
+                val resumed = AtomicBoolean(false)
+                val released = AtomicBoolean(false)
+                val callback = object : ConnectivityManager.NetworkCallback() {
+                    private fun maybeResumeIfValidated(network: Network, caps: NetworkCapabilities?) {
+                        if (caps == null ||
+                            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        ) {
+                            return
+                        }
+                        if (!resumed.compareAndSet(false, true)) return
+                        if (cont.isActive) {
+                            cont.resume(
+                                WifiNetworkLease(network) {
+                                    if (released.compareAndSet(false, true)) {
+                                        runCatching { connectivityManager.unregisterNetworkCallback(this) }
+                                    }
+                                }
+                            )
+                        } else if (released.compareAndSet(false, true)) {
+                            runCatching { connectivityManager.unregisterNetworkCallback(this) }
+                        }
+                    }
+
+                    override fun onAvailable(network: Network) {
+                        maybeResumeIfValidated(network, connectivityManager.getNetworkCapabilities(network))
+                    }
+
+                    override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                        maybeResumeIfValidated(network, networkCapabilities)
+                    }
+
+                    override fun onUnavailable() {
+                        if (!resumed.compareAndSet(false, true)) return
+                        if (released.compareAndSet(false, true)) {
+                            runCatching { connectivityManager.unregisterNetworkCallback(this) }
+                        }
+                        if (cont.isActive) {
+                            cont.resume(null)
+                        }
+                    }
+                }
+                cont.invokeOnCancellation {
+                    if (!resumed.get() && released.compareAndSet(false, true)) {
+                        runCatching { connectivityManager.unregisterNetworkCallback(callback) }
+                    }
+                }
+                try {
+                    connectivityManager.requestNetwork(request, callback, WIFI_ACQUIRE_TIMEOUT_MS.toInt())
+                } catch (_: SecurityException) {
+                    released.set(true)
+                    if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(null)
+                } catch (_: RuntimeException) {
+                    released.set(true)
+                    if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(null)
+                }
+            }
+        }
+    }
+
+    private class HttpStatusException(message: String) : IOException(message)
+
+    private class WifiNetworkLease(
+        val network: Network,
+        private val onRelease: () -> Unit
+    ) {
+        fun release() = onRelease()
     }
 
     // Launched from Application context (non-Activity), where Android requires FLAG_ACTIVITY_NEW_TASK.
@@ -350,7 +508,7 @@ class AppSelfUpdater(
         _state.value = UpdateState.UpToDate(BuildConfig.VERSION_NAME)
     }
 
-    private fun fetchExpectedSha256(sha256Url: String): String {
+    private fun fetchExpectedSha256(client: OkHttpClient, sha256Url: String): String {
         if (!GitHubReleaseChecker.isAllowedUrl(sha256Url, allowInsecureHttp)) {
             throw SecurityException("Blocked non-HTTPS checksum URL.")
         }
@@ -359,9 +517,9 @@ class AppSelfUpdater(
             .header(GitHubReleaseChecker.HEADER_USER_AGENT, GitHubReleaseChecker.VALUE_USER_AGENT)
             .get()
             .build()
-        return httpClient.newCall(request).execute().use { response ->
+        return client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("Unable to fetch checksum (HTTP ${response.code}).")
+                throw HttpStatusException("Unable to fetch checksum (HTTP ${response.code}).")
             }
             val body = response.body
             val bytes = body.byteStream().use { input ->
@@ -393,6 +551,7 @@ class AppSelfUpdater(
     companion object {
         private const val SESSION_APK_NAME = "wristtunes_ota.apk"
         private const val MAX_SHA256_BYTES = 64 * 1024
+        private const val WIFI_ACQUIRE_TIMEOUT_MS = 10_000L
         private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
 
         internal fun parseSha256Checksum(raw: String): String? {
