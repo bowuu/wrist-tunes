@@ -119,6 +119,8 @@ fun PlayerWatchScreen(
     audioRoutingGuard: AudioRoutingGuard,
     backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
     isAuthReady: Boolean = true,
+    hasActiveOverlay: Boolean = false,
+    onNowPlayingVisibleChanged: (Boolean) -> Unit = {},
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -134,7 +136,11 @@ fun PlayerWatchScreen(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val isUiActive = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val isUiActive = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+
+    LaunchedEffect(isUiActive, pagerState.currentPage) {
+        onNowPlayingVisibleChanged(isUiActive && pagerState.currentPage == 0)
+    }
 
     val pageIndicatorState = remember(pagerState) {
         object : PageIndicatorState {
@@ -160,6 +166,7 @@ fun PlayerWatchScreen(
                     isPageActive = isUiActive && pagerState.currentPage == 0,
                     isUiActive = isUiActive,
                     isAuthReady = isAuthReady,
+                    hasActiveOverlay = hasActiveOverlay,
                     backgroundMode = backgroundMode,
                     audioRoutingGuard = audioRoutingGuard,
                     onTogglePlayPause = onTogglePlayPause,
@@ -178,6 +185,7 @@ fun PlayerWatchScreen(
                     currentQueueIndex = currentQueueIndex,
                     downloadedKeys = downloadedKeys,
                     isPageActive = isUiActive && pagerState.currentPage == 1,
+                    hasActiveOverlay = hasActiveOverlay,
                     onJumpToIndex = { index ->
                         onJumpToQueueIndex(index)
                         scope.launch { pagerState.animateScrollToPage(0) }
@@ -209,6 +217,7 @@ private fun NowPlayingPage(
     isPageActive: Boolean,
     isUiActive: Boolean,
     isAuthReady: Boolean,
+    hasActiveOverlay: Boolean,
     backgroundMode: PlayerBackgroundMode,
     audioRoutingGuard: AudioRoutingGuard,
     onTogglePlayPause: () -> Unit,
@@ -232,15 +241,16 @@ private fun NowPlayingPage(
     val ringSize = if (isLargeWatch) 58.dp else 54.dp
     val playButtonSize = if (isLargeWatch) 48.dp else 44.dp
     val playIconSize = if (isLargeWatch) 26.dp else 24.dp
-    val skipButtonSize = if (isLargeWatch) 38.dp else 36.dp
+    val skipButtonSize = if (isLargeWatch) 48.dp else 44.dp
     val skipIconSize = if (isLargeWatch) 26.dp else 24.dp
-    val sideGap = if (isLargeWatch) 12.dp else 10.dp
+    val sideGap = if (isLargeWatch) 8.dp else 6.dp
     val actionCircleSize = if (isLargeWatch) 36.dp else 34.dp
     val actionIconSize = if (isLargeWatch) 20.dp else 18.dp
-    val actionGap = if (isLargeWatch) 8.dp else 6.dp
+    val actionGap = if (isLargeWatch) 8.dp else 4.dp
+    val animateMarquee = isPageActive && playbackState.isPlaying
 
-    LaunchedEffect(isPageActive) {
-        if (isPageActive) {
+    LaunchedEffect(isPageActive, hasActiveOverlay) {
+        if (isPageActive && !hasActiveOverlay) {
             runCatching { focusRequester.requestFocus() }
         }
     }
@@ -311,11 +321,16 @@ private fun NowPlayingPage(
                         color = WristTunesPalette.OnBackground,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.basicMarquee(
-                            iterations = Int.MAX_VALUE,
-                            initialDelayMillis = 1500
-                        )
+                        modifier = if (animateMarquee) {
+                            Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                initialDelayMillis = 1500
+                            )
+                        } else {
+                            Modifier
+                        }
                     )
                 }
                 if (playbackState.artist.isNotBlank()) {
@@ -333,11 +348,16 @@ private fun NowPlayingPage(
                             color = Color.White.copy(alpha = 0.78f),
                             maxLines = 1,
                             softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.basicMarquee(
-                                iterations = Int.MAX_VALUE,
-                                initialDelayMillis = 1500
-                            )
+                            modifier = if (animateMarquee) {
+                                Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    initialDelayMillis = 1500
+                                )
+                            } else {
+                                Modifier
+                            }
                         )
                     }
                 }
@@ -426,7 +446,7 @@ private fun NowPlayingPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(actionGap, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -536,32 +556,39 @@ private fun NowPlayingPage(
                 if (playbackState.hasActiveItem) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(width = 40.dp, height = 32.dp)
                             .clip(CircleShape)
-                            .background(
-                                if (playbackState.isFavorited) {
-                                    WristTunesPalette.Error.copy(alpha = 0.18f)
-                                } else {
-                                    Color.White.copy(alpha = 0.08f)
-                                }
-                            )
                             .clickable(role = Role.Button, onClick = onToggleFavorite),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (playbackState.isFavorited) {
-                                Icons.Rounded.Favorite
-                            } else {
-                                Icons.Rounded.FavoriteBorder
-                            },
-                            contentDescription = if (playbackState.isFavorited) "Unfavorite" else "Favorite",
-                            tint = if (playbackState.isFavorited) {
-                                WristTunesPalette.Error
-                            } else {
-                                Color.White.copy(alpha = 0.72f)
-                            },
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (playbackState.isFavorited) {
+                                        WristTunesPalette.Error.copy(alpha = 0.18f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.08f)
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (playbackState.isFavorited) {
+                                    Icons.Rounded.Favorite
+                                } else {
+                                    Icons.Rounded.FavoriteBorder
+                                },
+                                contentDescription = if (playbackState.isFavorited) "Unfavorite" else "Favorite",
+                                tint = if (playbackState.isFavorited) {
+                                    WristTunesPalette.Error
+                                } else {
+                                    Color.White.copy(alpha = 0.72f)
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -584,18 +611,23 @@ internal fun UpNextQueuePage(
     currentQueueIndex: Int,
     downloadedKeys: Set<String>,
     isPageActive: Boolean = true,
+    hasActiveOverlay: Boolean = false,
     onJumpToIndex: (Int) -> Unit,
     onRemoveIndex: ((Int) -> Unit)? = null
 ) {
     val columnState = rememberResponsiveColumnState()
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(currentQueueIndex, queueItems.size) {
-        if (queueItems.isNotEmpty() && currentQueueIndex in queueItems.indices) {
+    LaunchedEffect(isPageActive, currentQueueIndex) {
+        if (isPageActive &&
+            !columnState.state.isScrollInProgress &&
+            queueItems.isNotEmpty() &&
+            currentQueueIndex in queueItems.indices
+        ) {
             columnState.state.scrollToItem((currentQueueIndex + 1).coerceAtLeast(0))
         }
     }
-    LaunchedEffect(isPageActive) {
-        if (isPageActive) {
+    LaunchedEffect(isPageActive, hasActiveOverlay) {
+        if (isPageActive && !hasActiveOverlay) {
             runCatching { focusRequester.requestFocus() }
         }
     }
@@ -712,21 +744,27 @@ internal fun UpNextQueuePage(
                             }
                         }
                         if (!isCurrent && onRemoveIndex != null) {
-                            Spacer(modifier = Modifier.width(4.dp))
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.08f))
                                     .clickable(role = Role.Button) { onRemoveIndex(item.index) },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Remove ${item.title} from queue",
-                                    tint = WristTunesPalette.OnSurfaceMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.08f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove ${item.title} from queue",
+                                        tint = WristTunesPalette.OnSurfaceMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -768,11 +806,10 @@ private fun PlayerBackdrop(
     isAuthReady: Boolean
 ) {
     if (backgroundMode == PlayerBackgroundMode.PURE_BLACK) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black))
         return
     }
     val context = LocalContext.current
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize()) {
         if (artworkModel != null && isAuthReady) {
             val backdropRequest = remember(context, artworkModel, isAuthReady) {
                 ImageRequest.Builder(context)

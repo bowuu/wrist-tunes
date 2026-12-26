@@ -44,6 +44,7 @@ import io.github.wristtunes.playback.QueueItemUi
 import io.github.wristtunes.playback.SleepTimerPreset
 import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -55,9 +56,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 sealed interface UiLoadState<out T> {
@@ -163,13 +166,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     val offlineStorage: StateFlow<OfflineStorageUiState> = combine(
         offlineRepository.usedBytesFlow,
         offlineRepository.downloadedKeysFlow,
-        settings
-    ) { used, keys, currentSettings ->
+        settings.map { it.offlineStorageLimit }.distinctUntilChanged()
+    ) { used, keys, limit ->
         OfflineStorageUiState(
             usedBytes = used,
             availableBytes = offlineRepository.readAvailableBytes(),
             trackCount = keys.size,
-            limit = currentSettings.offlineStorageLimit
+            limit = limit
         )
     }.conflate()
         .stateIn(
@@ -339,40 +342,43 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         onAllowed: () -> Unit
     ) {
         if (tracksToDownload.isEmpty()) return
-        val currentSettings = settings.value
-        val onWifi = isOnWifiNetwork()
-        val onCellular = isOnCellularNetwork()
-        if (StorageGuard.isBlockedByWifiOnly(
-                isCellular = onCellular,
-                isWifi = onWifi,
-                wifiOnlyEnabled = currentSettings.downloadOnWifiOnly
+        viewModelScope.launch {
+            container.ensureInitialized()
+            val currentSettings = settingsRepository.settingsFlow.first()
+            val onWifi = isOnWifiNetwork()
+            val onCellular = isOnCellularNetwork()
+            if (StorageGuard.isBlockedByWifiOnly(
+                    isCellular = onCellular,
+                    isWifi = onWifi,
+                    wifiOnlyEnabled = currentSettings.downloadOnWifiOnly
+                )
+            ) {
+                _toastMessage.value = "Wi-Fi only enabled. Connect to Wi-Fi or turn off in Settings."
+                return@launch
+            }
+            val usedBytes = offlineRepository.usedBytesFlow.first()
+            val incomingEstimate = StorageGuard.estimateCollectionBytes(
+                tracks = tracksToDownload,
+                quality = currentSettings.downloadQuality
             )
-        ) {
-            _toastMessage.value = "Wi-Fi only enabled. Connect to Wi-Fi or turn off in Settings."
-            return
+            if (!StorageGuard.canDownload(usedBytes, incomingEstimate, currentSettings.offlineStorageLimit)) {
+                _toastMessage.value = "Storage limit reached (${currentSettings.offlineStorageLimit.shortLabel})"
+                return@launch
+            }
+            if (!bypassLtePrompt && StorageGuard.shouldWarnLargeLteDownload(
+                    isCellular = onCellular,
+                    trackCount = tracksToDownload.size,
+                    warnEnabled = currentSettings.warnLargeLteDownloads
+                )
+            ) {
+                _pendingLteDownload.value = PendingLteDownload(
+                    trackCount = tracksToDownload.size,
+                    action = onAllowed
+                )
+                return@launch
+            }
+            onAllowed()
         }
-        val usedBytes = offlineStorage.value.usedBytes
-        val incomingEstimate = StorageGuard.estimateCollectionBytes(
-            tracks = tracksToDownload,
-            quality = currentSettings.downloadQuality
-        )
-        if (!StorageGuard.canDownload(usedBytes, incomingEstimate, currentSettings.offlineStorageLimit)) {
-            _toastMessage.value = "Storage limit reached (${currentSettings.offlineStorageLimit.shortLabel})"
-            return
-        }
-        if (!bypassLtePrompt && StorageGuard.shouldWarnLargeLteDownload(
-                isCellular = onCellular,
-                trackCount = tracksToDownload.size,
-                warnEnabled = currentSettings.warnLargeLteDownloads
-            )
-        ) {
-            _pendingLteDownload.value = PendingLteDownload(
-                trackCount = tracksToDownload.size,
-                action = onAllowed
-            )
-            return
-        }
-        onAllowed()
     }
 
     private fun opportunisticallyFlushPendingSync() {
@@ -990,19 +996,22 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             _searchState.value = UiLoadState.Loading
-            val current = settings.value
-            val offlineFallback = runCatching {
-                val needle = clean.lowercase()
-                val matches = offlineRepository.getAllOfflineTracks().filter { track ->
-                    track.title.lowercase().contains(needle) ||
-                        track.artist.lowercase().contains(needle) ||
-                        track.album.lowercase().contains(needle)
-                }
-                SearchResults(tracks = matches)
-            }.getOrDefault(SearchResults())
+            container.ensureInitialized()
+            val current = settingsRepository.settingsFlow.first()
+
+            suspend fun queryOffline(): SearchResults = withContext(Dispatchers.Default) {
+                runCatching {
+                    val matches = offlineRepository.getAllOfflineTracks().filter { track ->
+                        track.title.contains(clean, ignoreCase = true) ||
+                            track.artist.contains(clean, ignoreCase = true) ||
+                            track.album.contains(clean, ignoreCase = true)
+                    }
+                    SearchResults(tracks = matches)
+                }.getOrDefault(SearchResults())
+            }
 
             if (!current.hasServerCredentials || !hasValidatedInternet()) {
-                _searchState.value = UiLoadState.Loaded(offlineFallback)
+                _searchState.value = UiLoadState.Loaded(queryOffline())
                 return@launch
             }
 
@@ -1012,10 +1021,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     api.searchLibrary(url, token, sectionId, clean, limit = 25)
                 }
             }.onSuccess { results ->
-                val finalResults = if (results.isEmpty && !offlineFallback.isEmpty) offlineFallback else results
+                val finalResults = if (results.isEmpty) {
+                    queryOffline().takeUnless { it.isEmpty } ?: results
+                } else {
+                    results
+                }
                 _searchState.value = UiLoadState.Loaded(finalResults)
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
+                val offlineFallback = queryOffline()
                 if (!offlineFallback.isEmpty) {
                     _searchState.value = UiLoadState.Loaded(offlineFallback)
                 } else {
@@ -1065,14 +1079,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun startLibraryRadio(onStarted: () -> Unit = {}) {
-        val current = settings.value
-        if (!current.hasServerCredentials) {
-            requestPlayAllOffline(onStarted)
-            return
-        }
         runWithSpeakerGuard {
             radioStartJob?.cancel()
             radioStartJob = viewModelScope.launch {
+                container.ensureInitialized()
+                val current = settingsRepository.settingsFlow.first()
+                if (!current.hasServerCredentials) {
+                    requestPlayAllOffline(onStarted)
+                    return@launch
+                }
                 _toastMessage.value = "Starting Library Radio…"
                 val tracks = runCatching {
                     authRepository.executeWithFailover { url, token ->
@@ -1463,13 +1478,14 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         viewModelScope.launch {
+            container.ensureInitialized()
             val offlineKey = OfflineCollectionEntity.playlistKey(cleanKey)
             val localTracks = offlineRepository.getTracksForCollection(offlineKey)
             if (localTracks.isNotEmpty()) {
                 requestPlayTracks(localTracks, startIndex = 0, offlineOnly = true, onStarted = onStarted)
                 return@launch
             }
-            val current = settings.value
+            val current = settingsRepository.settingsFlow.first()
             if (!current.hasServerCredentials || !hasValidatedInternet()) {
                 _toastMessage.value = "Playlist not downloaded"
                 return@launch
@@ -1667,11 +1683,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                             tracks = snapshot.items,
                             startIndex = snapshot.currentIndex.coerceIn(0, snapshot.items.lastIndex),
                             offlineOnly = snapshot.offlineOnly,
-                            enableShuffle = snapshot.shuffleMode
+                            enableShuffle = snapshot.shuffleMode,
+                            startPositionMs = snapshot.positionMs,
+                            repeatMode = snapshot.repeatMode
                         ).onSuccess {
-                            if (snapshot.positionMs > 0L) {
-                                playbackController.seekTo(snapshot.positionMs)
-                            }
                             onStarted()
                         }.onFailure { err ->
                             _toastMessage.value = err.message ?: "Unable to resume"
@@ -1918,13 +1933,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         silent: Boolean = false
     ) {
         val localInCollection = offlineRepository.getTracksForCollection(collectionKey).map { it.ratingKey }
-        val validLocalKeys = offlineRepository.getAllOfflineTracks()
-            .filter { track ->
-                val path = track.localFilePath
-                !path.isNullOrBlank() && java.io.File(path).let { it.exists() && it.length() > 0L }
-            }
-            .map { it.ratingKey }
-            .toSet()
+        val validLocalKeys = withContext(Dispatchers.IO) {
+            offlineRepository.getAllOfflineTracks()
+                .filter { track ->
+                    val path = track.localFilePath
+                    !path.isNullOrBlank() && java.io.File(path).let { it.exists() && it.length() > 0L }
+                }
+                .map { it.ratingKey }
+                .toSet()
+        }
 
         val diff = PlaylistDiffSync.compute(
             localCollectionKeys = localInCollection,

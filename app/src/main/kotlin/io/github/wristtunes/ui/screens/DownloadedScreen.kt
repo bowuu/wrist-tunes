@@ -1,6 +1,7 @@
 package io.github.wristtunes.ui.screens
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +62,7 @@ fun DownloadedScreen(
     onDeleteAll: () -> Unit
 ) {
     val columnState = rememberResponsiveColumnState()
+    val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
     var confirmClearAll by remember { mutableStateOf(false) }
 
     ScreenScaffold(scrollState = columnState) {
@@ -132,6 +135,16 @@ fun DownloadedScreen(
                         item.localThumbPath?.takeIf { it.isNotBlank() }?.let(::File)
                     }
 
+                    val subtitleText = if (
+                        item.subtitle.endsWith(" tracks", ignoreCase = true) ||
+                        item.subtitle.endsWith(" track", ignoreCase = true)
+                    ) {
+                        "${item.trackCount} ${if (item.trackCount == 1) "track" else "tracks"}"
+                    } else {
+                        "${item.subtitle} · ${item.trackCount}"
+                    }
+                    val actionButtonSize = if (isCompactRound) 36.dp else 44.dp
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -139,12 +152,13 @@ fun DownloadedScreen(
                         Chip(
                             onClick = { onOpenCollection(item) },
                             modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                             label = {
                                 Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
                             secondaryLabel = {
                                 Text(
-                                    text = "${item.subtitle} · ${item.trackCount}",
+                                    text = subtitleText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -160,9 +174,10 @@ fun DownloadedScreen(
                             colors = ChipDefaults.secondaryChipColors()
                         )
                         if (canSync && (item.type == "playlist" || item.type == "album")) {
-                            Spacer(modifier = Modifier.width(3.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
                             CompactButton(
                                 onClick = { onSyncCollection(item) },
+                                modifier = Modifier.size(actionButtonSize),
                                 colors = ButtonDefaults.secondaryButtonColors()
                             ) {
                                 Icon(
@@ -173,9 +188,10 @@ fun DownloadedScreen(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(3.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
                         CompactButton(
                             onClick = { onDeleteCollection(item.collectionKey) },
+                            modifier = Modifier.size(actionButtonSize),
                             colors = ButtonDefaults.secondaryButtonColors()
                         ) {
                             Icon(

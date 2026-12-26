@@ -7,15 +7,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.playback.PlaybackService
 import io.github.wristtunes.tile.WristTunesTileService
 import io.github.wristtunes.ui.navigation.TileLaunchRequest
 import io.github.wristtunes.ui.navigation.WristTunesNavHost
 import io.github.wristtunes.ui.state.WristTunesViewModel
 import io.github.wristtunes.ui.theme.WristTunesTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
 
@@ -30,8 +34,11 @@ class MainActivity : ComponentActivity() {
         consumeLaunchIntent(intent)
 
         setContent {
-            val settings by viewModel.settings.collectAsStateWithLifecycle()
-            WristTunesTheme(accentColor = settings.accentColor) {
+            val accentColorFlow = remember(viewModel) {
+                viewModel.settings.map { it.accentColor }.distinctUntilChanged()
+            }
+            val accentColor by accentColorFlow.collectAsStateWithLifecycle(initialValue = AccentColor.DEFAULT)
+            WristTunesTheme(accentColor = accentColor) {
                 WristTunesNavHost(
                     viewModel = viewModel,
                     openPlayerOnStart = openPlayerOnStart,

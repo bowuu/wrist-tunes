@@ -29,12 +29,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
@@ -68,6 +70,7 @@ fun SearchScreen(
     onAlbumClick: (MediaAlbum) -> Unit
 ) {
     val columnState = rememberResponsiveColumnState()
+    val buttonSize = if (LocalConfiguration.current.screenWidthDp >= 210) 48.dp else 44.dp
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -106,8 +109,10 @@ fun SearchScreen(
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { innerTextField ->
                         Box(
+                            contentAlignment = Alignment.CenterStart,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(14.dp))
                                 .border(
                                     1.dp,
@@ -142,7 +147,7 @@ fun SearchScreen(
                     Button(
                         onClick = { onSubmitSearch(query) },
                         colors = ButtonDefaults.primaryButtonColors(),
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(buttonSize)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
@@ -162,7 +167,7 @@ fun SearchScreen(
                             runCatching { voiceLauncher.launch(intent) }
                         },
                         colors = ButtonDefaults.secondaryButtonColors(),
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(buttonSize)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Mic,
@@ -175,7 +180,7 @@ fun SearchScreen(
                         Button(
                             onClick = onClear,
                             colors = ButtonDefaults.secondaryButtonColors(),
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(buttonSize)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -223,8 +228,7 @@ fun SearchScreen(
                             item {
                                 ResponsiveListHeader { Text("Tracks") }
                             }
-                            items(results.tracks, key = { "tr_${it.ratingKey}" }) { track ->
-                                val idx = results.tracks.indexOf(track).coerceAtLeast(0)
+                            itemsIndexed(results.tracks, key = { _, it -> "tr_${it.ratingKey}" }) { idx, track ->
                                 Chip(
                                     onClick = { onPlayTrack(results.tracks, idx) },
                                     modifier = Modifier

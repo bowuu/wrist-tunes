@@ -197,7 +197,6 @@ class WristTunesTileService : SuspendingTileService() {
                             ) {
                                 buttonGroupItem {
                                     tileActionButton(
-                                        id = "shuffle_offline",
                                         label = "Shuffle",
                                         clickable = launchClickable(
                                             context = context,
@@ -209,7 +208,6 @@ class WristTunesTileService : SuspendingTileService() {
                                 }
                                 buttonGroupItem {
                                     tileActionButton(
-                                        id = "library_radio",
                                         label = "Radio",
                                         clickable = launchClickable(
                                             context = context,
@@ -226,7 +224,7 @@ class WristTunesTileService : SuspendingTileService() {
                                 .setHeight(DimensionBuilders.dp(6f))
                                 .build()
                         )
-                        .addContent(buildPlaylistsRow(context, topPlaylists))
+                        .addContent(buildPlaylistsRow(context, topPlaylists, deviceParams))
                         .build()
                 },
                 bottomSlot = {
@@ -257,16 +255,17 @@ class WristTunesTileService : SuspendingTileService() {
 
     private fun MaterialScope.buildPlaylistsRow(
         context: Context,
-        topPlaylists: List<TilePlaylistItem>
+        topPlaylists: List<TilePlaylistItem>,
+        deviceParams: DeviceParametersBuilders.DeviceParameters
     ): LayoutElementBuilders.LayoutElement {
+        val rowHeightDp = if (deviceParams.screenHeightDp >= 210) 46f else 42f
         if (topPlaylists.isEmpty()) {
             return buttonGroup(
-                height = DimensionBuilders.dp(42f),
+                height = DimensionBuilders.dp(rowHeightDp),
                 spacing = 6f
             ) {
                 buttonGroupItem {
                     tileActionButton(
-                        id = "open_downloaded",
                         label = "Downloaded",
                         clickable = launchClickable(
                             context = context,
@@ -279,13 +278,12 @@ class WristTunesTileService : SuspendingTileService() {
             }
         }
         return buttonGroup(
-            height = DimensionBuilders.dp(42f),
+            height = DimensionBuilders.dp(rowHeightDp),
             spacing = 6f
         ) {
             topPlaylists.forEachIndexed { idx, playlist ->
                 buttonGroupItem {
                     tileActionButton(
-                        id = "playlist_$idx",
                         label = truncateLabel(playlist.title, 12),
                         clickable = launchClickable(
                             context = context,
@@ -301,7 +299,6 @@ class WristTunesTileService : SuspendingTileService() {
     }
 
     private fun MaterialScope.tileActionButton(
-        id: String,
         label: String,
         clickable: ModifiersBuilders.Clickable,
         filledPrimary: Boolean

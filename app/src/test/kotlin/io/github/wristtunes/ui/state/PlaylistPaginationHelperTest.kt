@@ -113,4 +113,25 @@ class PlaylistPaginationHelperTest {
             ).isEmpty()
         )
     }
+
+    @Test
+    fun `collectAllPages handles 20500 track playlist without truncating at 20000`() = runTest {
+        val total = 20_500
+        var calls = 0
+        val result = PlaylistPaginationHelper.collectAllPages(
+            initial = emptyList(),
+            totalHint = total,
+            pageSize = PlaylistPaginationHelper.DEFAULT_FULL_FETCH_PAGE_SIZE
+        ) { start, size ->
+            calls++
+            val end = (start + size).coerceAtMost(total)
+            val slice = (start until end).map(::fakeTrack)
+            TrackPage(tracks = slice, totalSize = total, offset = start)
+        }
+
+        assertEquals(205, calls)
+        assertEquals(total, result.size)
+        assertEquals("t0", result.first().ratingKey)
+        assertEquals("t20499", result.last().ratingKey)
+    }
 }

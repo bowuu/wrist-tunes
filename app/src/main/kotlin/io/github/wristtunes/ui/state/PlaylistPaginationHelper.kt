@@ -10,7 +10,7 @@ import io.github.wristtunes.data.model.MediaTrack
 object PlaylistPaginationHelper {
 
     const val DEFAULT_FULL_FETCH_PAGE_SIZE = 100
-    private const val MAX_PAGES = 200
+    private const val MAX_PAGES = 300
 
     /**
      * Detects when a server ignores `X-Plex-Container-Start` and repeats tracks from index 0

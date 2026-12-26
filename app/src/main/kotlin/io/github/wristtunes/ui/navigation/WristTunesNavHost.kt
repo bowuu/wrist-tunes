@@ -44,10 +44,17 @@ import io.github.wristtunes.ui.screens.TrackActionsDialog
 import io.github.wristtunes.ui.screens.TrackListScreen
 import io.github.wristtunes.ui.screens.UpNextQueuePage
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.PlayerBackgroundMode
 import io.github.wristtunes.tile.WristTunesTileService
 import io.github.wristtunes.ui.state.WristTunesViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+
+private data class DialogSettingsSlice(
+    val hasServerCredentials: Boolean = false,
+    val playerBackgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
+    val pinnedPlaylistKeys: Set<String> = emptySet()
+)
 
 private object Routes {
     const val HOME = "home"
@@ -124,7 +131,19 @@ fun WristTunesNavHost(
     val pendingLteDownload by viewModel.pendingLteDownload.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val favoriteOverrides by viewModel.favoriteOverrides.collectAsStateWithLifecycle()
-    val settingsForDialogs by viewModel.settings.collectAsStateWithLifecycle()
+    val dialogSettingsFlow = remember(viewModel) {
+        viewModel.settings
+            .map {
+                DialogSettingsSlice(
+                    hasServerCredentials = it.hasServerCredentials,
+                    playerBackgroundMode = it.playerBackgroundMode,
+                    pinnedPlaylistKeys = it.pinnedPlaylistKeys
+                )
+            }
+            .distinctUntilChanged()
+    }
+    val settingsForDialogs by dialogSettingsFlow.collectAsStateWithLifecycle(initialValue = DialogSettingsSlice())
+    val isAuthInitialized by viewModel.isAuthInitialized.collectAsStateWithLifecycle()
     val downloadedKeysForDialogs by viewModel.downloadedKeys.collectAsStateWithLifecycle()
     val offlineCollectionsForDialogs by viewModel.offlineCollections.collectAsStateWithLifecycle()
     val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
@@ -133,11 +152,15 @@ fun WristTunesNavHost(
     var actionTrackFormatBadge by remember { mutableStateOf("") }
     var actionTrackOfflineMode by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
+    val hasActiveOverlay = showSpeakerGuard ||
+        pendingLteDownload != null ||
+        actionTrack != null ||
+        showSleepTimerDialog
 
-    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.onAppForeground()
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
         viewModel.onAppBackground()
     }
 
@@ -159,8 +182,12 @@ fun WristTunesNavHost(
         viewModel.downloadController.clearLastError()
     }
 
-    LaunchedEffect(tileLaunchRequest?.nonce) {
+    LaunchedEffect(tileLaunchRequest?.nonce, isAuthInitialized) {
         val req = tileLaunchRequest ?: return@LaunchedEffect
+        val needsAuthCheck = req.action == WristTunesTileService.TILE_ACTION_LIBRARY_RADIO ||
+            req.action == WristTunesTileService.TILE_ACTION_PLAY_PLAYLIST ||
+            req.action == WristTunesTileService.TILE_ACTION_RESUME
+        if (needsAuthCheck && !isAuthInitialized) return@LaunchedEffect
         val openPlayer = {
             navController.navigate(Routes.PLAYER) {
                 launchSingleTop = true
@@ -769,6 +796,10 @@ fun WristTunesNavHost(
                     audioRoutingGuard = viewModel.audioRoutingGuard,
                     backgroundMode = settingsForDialogs.playerBackgroundMode,
                     isAuthReady = isAuthInitialized || playbackState.isOfflineTrack,
+                    hasActiveOverlay = hasActiveOverlay,
+                    onNowPlayingVisibleChanged = { visible ->
+                        viewModel.playbackController.setPlayerVisible(visible)
+                    },
                     onTogglePlayPause = { viewModel.togglePlayPauseGuarded() },
                     onSkipPrevious = { viewModel.playbackController.seekToPrevious() },
                     onSkipNext = { viewModel.playbackController.seekToNext() },
