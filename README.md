@@ -8,7 +8,8 @@ A clean, native, standalone open-source music client and offline sync player for
 
 - **100% Standalone Playback:** Runs directly on your watch over Wi-Fi or LTE with no companion phone app required.
 - **True Airplane-Mode Offline Sync:** Downloads individual tracks, full albums, or full playlists into app-private storage indexed by Room. When playing from **Downloaded** (or whenever a queued track exists locally on disk), WristTunes resolves the local `file://` URI directly with **zero network requests**.
-- **LTE Data-Saver Mode:** Toggle between `128 kbps LTE` transcoded MP3 streaming/downloads and `Original` direct play.
+- **LTE-First Streaming & Smooth Handoff:** Defaults to `128 kbps LTE` transcoded MP3 streaming/downloads (toggleable to `Original` direct play), prioritizes remote `plex.direct` HTTPS endpoints over local LAN IPs for smooth Wi-Fi → LTE driveway handoffs, drops `WifiLock` on cellular to avoid clinging to dying Wi-Fi, and recovers automatically across network interface switches.
+- **OTA Self-Updates (GitHub Releases):** Checks `bowuu/wrist-tunes` GitHub Releases via a separate unauthenticated `OkHttpClient` (media server tokens are never sent to GitHub). Periodic 24-hour background checks run on the charger over `NetworkType.CONNECTED` (compatible with Wear OS Bluetooth-proxy and LTE connections) to cache and badge new releases only; manual checks and installs work directly over LTE using Android's `PackageInstaller` session API with SHA-256 verification.
 - **Header-Only Auth Security:** Authentication tokens (`X-Plex-Token`) are injected strictly via an OkHttp header interceptor shared across REST calls, Media3 `OkHttpDataSource.Factory`, and Coil 3 image loading—never appended to URL query strings.
 - **Speaker Blast Protection:** Uses Horologist `SystemAudioRepository` plus `AudioManager` output checks to prompt before blasting audio through the watch speaker when no Bluetooth headset is paired (with a one-time speaker override).
 - **Round-Screen UX & Rotary Volume:** Built with Horologist `AppScaffold`, `ScreenScaffold`, `ScalingLazyColumn`, `PlayerScreen`, and `VolumePositionIndicator`. Turning the bezel or crown on the Player screen adjusts media volume directly.
@@ -28,7 +29,8 @@ app/src/main/kotlin/io/github/wristtunes/
 │   ├── model/                      # Domain models & settings enums
 │   ├── offline/                    # Room DB, DAO, OfflineTrackResolver, OfflineDownloadService
 │   ├── repository/                 # ServerAuthRepository (PIN polling & server discovery)
-│   └── settings/                   # Jetpack DataStore preferences
+│   ├── settings/                   # Jetpack DataStore preferences
+│   └── update/                     # GitHubReleaseChecker, AppSelfUpdater, receivers, UpdateCheckWorker
 ├── playback/
 │   ├── PlaybackService.kt          # Foreground MediaLibraryService + ExoPlayer (dynamic wake mode)
 │   ├── PlaybackController.kt       # MediaController bridge with strict offline-first resolution
@@ -64,7 +66,7 @@ If provided, debug builds seed these credentials into DataStore on first launch 
 1. Open **Connect Server** on the watch (or **Settings → Media Server**).
 2. WristTunes displays a 4-character code and polls every 2.5 seconds.
 3. Visit `plex.tv/link` in any browser and enter the code.
-4. WristTunes discovers owned and shared media servers on the account, tests all connection endpoints concurrently (3-second local, 5-second remote/relay timeout), prefers reachable main Plex remote access (direct HTTPS → direct HTTP → Plex Relay) with local IP endpoints as backup, automatically fails over between saved endpoints on connectivity errors for smooth Wi-Fi ↔ LTE handoff, and falls back to the **Servers** picker if needed.
+4. WristTunes discovers owned and shared media servers on the account, tests all connection endpoints concurrently (3-second local, 5-second remote/relay timeout), strictly prioritizes reachable remote `plex.direct` HTTPS endpoints over local LAN IPs (direct HTTPS → direct HTTP → Plex Relay → local backup) for smooth Wi-Fi → LTE driveway handoffs without clinging to local IPs, automatically fails over between saved endpoints on connectivity errors, and falls back to the **Servers** picker if needed.
 
 ## Build & Verify
 
@@ -80,10 +82,33 @@ If provided, debug builds seed these credentials into DataStore on first launch 
    adb pair <watch-ip>:<pairing-port>
    adb connect <watch-ip>:<connect-port>
    ```
-3. Install the debug APK:
+3. Install the signed GitHub release APK once and grant the one-time Wear OS self-update permission (Wear OS omits the "Install unknown apps" Settings screen):
    ```bash
-   adb install -r app/build/outputs/apk/debug/app-debug.apk
+   adb install -r wrist-tunes-vX.Y.Z.apk
+   adb shell appops set io.github.wristtunes REQUEST_INSTALL_PACKAGES allow
    ```
+   After this one-time setup, future releases can be installed directly from **Settings → App Updates** on the watch (including over LTE).
+
+   *(For local development builds, you can install `app/build/outputs/apk/debug/app-debug.apk` instead; note that switching between a local debug key and the signed GitHub release key requires uninstalling the old build once.)*
+
+## Automated Releases (GitHub Actions)
+
+CI runs `./gradlew assembleDebug testDebugUnitTest lintDebug` on every push to `main` and pull request.
+
+To publish signed GitHub Releases automatically with `.github/workflows/release.yml`, configure these 4 repository secrets under **Settings → Secrets and variables → Actions**:
+
+- `RELEASE_KEYSTORE_BASE64` — base64-encoded `.jks` release keystore
+- `RELEASE_KEYSTORE_PASSWORD` — keystore password
+- `RELEASE_KEY_ALIAS` — signing key alias
+- `RELEASE_KEY_PASSWORD` — signing key password
+
+Then tag and push a semantic release:
+
+```bash
+git tag vX.Y.Z && git push origin vX.Y.Z
+```
+
+The workflow runs unit tests and lint, builds the signed release APK with a monotonic `versionCode`, generates a `.sha256` checksum, and publishes both assets to GitHub Releases.
 
 ## Privacy & Security
 

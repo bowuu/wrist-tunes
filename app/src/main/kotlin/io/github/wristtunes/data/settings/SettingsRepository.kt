@@ -14,6 +14,7 @@ import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.StreamQuality
+import io.github.wristtunes.data.update.AvailableUpdate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -40,6 +41,14 @@ class SettingsRepository(
             emptyList()
         }
 
+        val cachedUpdateJson = prefs[KEY_CACHED_UPDATE_JSON]
+        val cachedUpdate = if (!cachedUpdateJson.isNullOrBlank()) {
+            runCatching { json.decodeFromString<AvailableUpdate>(cachedUpdateJson) }
+                .getOrNull()
+        } else {
+            null
+        }
+
         AppSettings(
             activeBaseUrl = prefs[KEY_ACTIVE_BASE_URL].orEmpty(),
             activeToken = prefs[KEY_ACTIVE_TOKEN].orEmpty(),
@@ -57,7 +66,9 @@ class SettingsRepository(
             lastPlayedTitle = prefs[KEY_LAST_TITLE].orEmpty(),
             lastPlayedArtist = prefs[KEY_LAST_ARTIST].orEmpty(),
             lastPlayedAlbum = prefs[KEY_LAST_ALBUM].orEmpty(),
-            lastPlayedOfflineOnly = prefs[KEY_LAST_OFFLINE_ONLY] ?: false
+            lastPlayedOfflineOnly = prefs[KEY_LAST_OFFLINE_ONLY] ?: false,
+            autoCheckUpdates = prefs[KEY_AUTO_CHECK_UPDATES] ?: true,
+            cachedAvailableUpdate = cachedUpdate
         )
     }
 
@@ -77,7 +88,7 @@ class SettingsRepository(
             val devUrl = BuildConfig.MEDIA_SERVER_URL
             val devToken = BuildConfig.MEDIA_SERVER_TOKEN
 
-            if (!signedOut && !hasCreds && devUrl.isNotBlank() && devToken.isNotBlank()) {
+            if (BuildConfig.DEBUG && !signedOut && !hasCreds && devUrl.isNotBlank() && devToken.isNotBlank()) {
                 prefs[KEY_ACTIVE_BASE_URL] = MediaUrlBuilder.normalizeBaseUrl(devUrl)
                 prefs[KEY_ACTIVE_TOKEN] = devToken.trim()
                 prefs[KEY_ACTIVE_SERVER_NAME] = "Dev Server"
@@ -197,6 +208,24 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_AUTO_CHECK_UPDATES] = enabled
+        }
+    }
+
+    suspend fun setCachedAvailableUpdate(update: AvailableUpdate) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_CACHED_UPDATE_JSON] = json.encodeToString(update)
+        }
+    }
+
+    suspend fun clearCachedAvailableUpdate() {
+        context.settingsDataStore.edit { prefs ->
+            prefs.remove(KEY_CACHED_UPDATE_JSON)
+        }
+    }
+
     suspend fun updateLastPlayed(
         trackKey: String,
         title: String,
@@ -247,5 +276,7 @@ class SettingsRepository(
         private val KEY_LAST_ARTIST = stringPreferencesKey("last_artist")
         private val KEY_LAST_ALBUM = stringPreferencesKey("last_album")
         private val KEY_LAST_OFFLINE_ONLY = booleanPreferencesKey("last_offline_only")
+        private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        private val KEY_CACHED_UPDATE_JSON = stringPreferencesKey("cached_available_update_json")
     }
 }

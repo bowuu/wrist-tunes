@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,6 +28,7 @@ import com.google.android.horologist.compose.material.ListHeaderDefaults
 import com.google.android.horologist.compose.material.ResponsiveListHeader
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.offline.DownloadQueueState
+import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.playback.PlaybackUiState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 
@@ -36,6 +38,7 @@ fun HomeScreen(
     playbackState: PlaybackUiState,
     downloadState: DownloadQueueState,
     offlineTrackCount: Int,
+    availableUpdate: AvailableUpdate?,
     onOpenPlayer: () -> Unit,
     onOpenDownloaded: () -> Unit,
     onOpenPlaylists: () -> Unit,
@@ -219,6 +222,31 @@ fun HomeScreen(
                     icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
+            }
+
+            if (availableUpdate != null) {
+                item {
+                    Chip(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text(
+                                text = "Update v${availableUpdate.versionName}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        secondaryLabel = { Text("Tap for Settings", maxLines = 1) },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = WristTunesPalette.Primary
+                            )
+                        },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
             }
         }
     }

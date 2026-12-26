@@ -3,6 +3,7 @@ package io.github.wristtunes.ui.state
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.AppSettings
@@ -19,6 +20,10 @@ import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.data.repository.PinPollState
 import io.github.wristtunes.data.repository.ServerSelectionResult
+import io.github.wristtunes.data.update.AvailableUpdate
+import io.github.wristtunes.data.update.UpdateCheckWorker
+import io.github.wristtunes.data.update.UpdateState
+import io.github.wristtunes.data.update.VersionComparator
 import io.github.wristtunes.playback.PlaybackUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,12 +64,29 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val authRepository = container.authRepository
     private val settingsRepository = container.settingsRepository
     private val offlineRepository = container.offlineRepository
+    private val appSelfUpdater = container.appSelfUpdater
     val downloadController = container.downloadController
     val playbackController = container.playbackController
     val audioRoutingGuard = container.audioRoutingGuard
 
     val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    val updateState: StateFlow<UpdateState> = appSelfUpdater.state
+
+    val availableUpdate: StateFlow<AvailableUpdate?> = combine(
+        updateState,
+        settings
+    ) { state, currentSettings ->
+        when (state) {
+            is UpdateState.UpdateAvailable -> state.release
+            is UpdateState.Downloading -> state.release
+            is UpdateState.UpToDate -> null
+            else -> currentSettings.cachedAvailableUpdate?.takeIf { cached ->
+                VersionComparator.isNewer(cached.tagName, BuildConfig.VERSION_NAME)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
 
@@ -628,6 +650,28 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleRequireBluetooth() {
         viewModelScope.launch {
             settingsRepository.setRequireBluetooth(!settings.value.requireBluetoothForPlayback)
+        }
+    }
+
+    // --- OTA Self-Updates ---
+
+    fun checkForUpdates() {
+        appSelfUpdater.checkForUpdates()
+    }
+
+    fun installUpdate(release: AvailableUpdate) {
+        appSelfUpdater.startUpdate(release)
+    }
+
+    fun toggleAutoCheckUpdates() {
+        viewModelScope.launch {
+            val next = !settings.value.autoCheckUpdates
+            settingsRepository.setAutoCheckUpdates(next)
+            UpdateCheckWorker.syncSchedule(
+                context = getApplication(),
+                enabled = next,
+                replaceExisting = true
+            )
         }
     }
 }

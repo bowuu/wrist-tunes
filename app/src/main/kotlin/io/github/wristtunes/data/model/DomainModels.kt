@@ -1,5 +1,6 @@
 package io.github.wristtunes.data.model
 
+import io.github.wristtunes.data.update.AvailableUpdate
 import kotlinx.serialization.Serializable
 
 enum class StreamQuality(val maxBitrateKbps: Int?, val label: String) {
@@ -115,7 +116,9 @@ data class AppSettings(
     val lastPlayedTitle: String = "",
     val lastPlayedArtist: String = "",
     val lastPlayedAlbum: String = "",
-    val lastPlayedOfflineOnly: Boolean = false
+    val lastPlayedOfflineOnly: Boolean = false,
+    val autoCheckUpdates: Boolean = true,
+    val cachedAvailableUpdate: AvailableUpdate? = null
 ) {
     val hasServerCredentials: Boolean
         get() = activeBaseUrl.isNotBlank() && activeToken.isNotBlank()

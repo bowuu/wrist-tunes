@@ -1,7 +1,11 @@
 package io.github.wristtunes.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
@@ -18,6 +22,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -46,8 +51,11 @@ import java.io.IOException
 /**
  * Standalone foreground [MediaLibraryService] backed by Media3 [ExoPlayer].
  *
- * - Dynamically uses [C.WAKE_MODE_LOCAL] for offline `file://` tracks and [C.WAKE_MODE_NETWORK]
- *   for remote streams so Wi-Fi is not held awake unnecessarily during offline playback.
+ * - Uses [C.WAKE_MODE_NETWORK] only for remote streams while on Wi-Fi, dropping to
+ *   [C.WAKE_MODE_LOCAL] for offline `file://` tracks, cellular (LTE), and Wi-Fi → LTE transitions
+ *   so the watch is never trapped holding a dying Wi-Fi lock.
+ * - Monitors [ConnectivityManager] default network switches to evict stale pooled sockets and
+ *   automatically recover a remote stream that errored during a Wi-Fi → LTE driveway handoff.
  * - Handles audio focus and becoming-noisy pauses automatically.
  * - Uses [DefaultDataSource.Factory] wrapping [OkHttpDataSource.Factory] so local `file://` URIs
  *   read straight from watch flash with zero network usage, while remote HTTP(S) streams receive
@@ -59,6 +67,15 @@ class PlaybackService : MediaLibraryService() {
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var failoverJob: Job? = null
     private var failoverMediaId: String? = null
+    private var networkCallbackRegistered = false
+    @Volatile
+    private var activeNetwork: Network? = null
+    @Volatile
+    private var isOnWifi: Boolean = false
+    private var pendingNetworkRetryMediaId: String? = null
+    private var pendingNetworkRetryPositionMs: Long = 0L
+    private var retriedOnNetwork: Network? = null
+    private lateinit var connectivityManager: ConnectivityManager
     private lateinit var player: ExoPlayer
 
     private val app by lazy { application as WristTunesApp }
@@ -66,13 +83,59 @@ class PlaybackService : MediaLibraryService() {
     private val offlineRepository: OfflineRepository by lazy { app.container.offlineRepository }
     private val settingsRepository by lazy { app.container.settingsRepository }
 
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            val previous = activeNetwork
+            val switched = previous != null && previous != network
+            activeNetwork = network
+            isOnWifi = hasWifiTransport(network)
+            serviceScope.launch(Dispatchers.Main.immediate) {
+                if (!::player.isInitialized) return@launch
+                updateWakeModeFor(player.currentMediaItem)
+                if (switched) {
+                    serviceScope.launch(Dispatchers.IO) {
+                        app.container.httpClient.connectionPool.evictAll()
+                    }
+                    retryPendingStreamAfterNetworkSwitch(network)
+                }
+            }
+        }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            if (network != activeNetwork) return
+            isOnWifi = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            serviceScope.launch(Dispatchers.Main.immediate) {
+                if (::player.isInitialized) {
+                    updateWakeModeFor(player.currentMediaItem)
+                }
+            }
+        }
+
+        override fun onLost(network: Network) {
+            if (network != activeNetwork) return
+            activeNetwork = null
+            isOnWifi = false
+            serviceScope.launch(Dispatchers.Main.immediate) {
+                if (::player.isInitialized) {
+                    // Release WifiLock immediately while LTE attaches.
+                    updateWakeModeFor(player.currentMediaItem)
+                }
+            }
+        }
+    }
+
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
 
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        activeNetwork = connectivityManager.activeNetwork
+        isOnWifi = activeNetwork?.let(::hasWifiTransport) ?: false
+
         val httpDataSourceFactory = OkHttpDataSource.Factory(app.container.httpClient)
         val schemeAwareDataSourceFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(schemeAwareDataSourceFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(MIN_LOADABLE_RETRY_COUNT))
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -86,12 +149,25 @@ class PlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
+        networkCallbackRegistered = runCatching {
+            connectivityManager.registerDefaultNetworkCallback(networkCallback)
+        }.isSuccess
+
         player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    clearPendingNetworkRetry()
+                }
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (mediaItem?.mediaId != failoverMediaId) {
                     failoverJob?.cancel()
                     failoverJob = null
                     failoverMediaId = null
+                }
+                if (mediaItem?.mediaId != pendingNetworkRetryMediaId) {
+                    clearPendingNetworkRetry()
                 }
                 updateWakeModeFor(mediaItem)
                 if (mediaItem != null) {
@@ -145,45 +221,34 @@ class PlaybackService : MediaLibraryService() {
                                     return@withContext
                                 }
                                 if (alternateBaseUrl != null) {
-                                    val rebasedStream = MediaUrlBuilder.rebaseUrl(currentUri, alternateBaseUrl)
-                                    if (rebasedStream != null) {
-                                        val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
-                                            putStringArrayList(EXTRA_TRIED_BASE_URLS, triedUrls)
-                                            getString(EXTRA_DIRECT_FALLBACK_URL)?.let { fb ->
-                                                MediaUrlBuilder.rebaseUrl(fb, alternateBaseUrl)
-                                                    ?.let { putString(EXTRA_DIRECT_FALLBACK_URL, it) }
-                                            }
-                                            getString(EXTRA_ARTWORK_URL)?.let { art ->
-                                                MediaUrlBuilder.rebaseUrl(art, alternateBaseUrl)
-                                                    ?.let { putString(EXTRA_ARTWORK_URL, it) }
-                                            }
-                                        }
-                                        val updatedItem = active.buildUpon()
-                                            .setUri(rebasedStream.toUri())
-                                            .setMediaMetadata(
-                                                active.mediaMetadata.buildUpon()
-                                                    .setArtworkUri(nextExtras.getString(EXTRA_ARTWORK_URL)?.toUri())
-                                                    .setExtras(nextExtras)
-                                                    .build()
-                                            )
-                                            .build()
+                                    val updatedItem = rebaseMediaItem(
+                                        item = active,
+                                        newBaseUrl = alternateBaseUrl,
+                                        triedUrls = triedUrls
+                                    )
+                                    if (updatedItem != null) {
+                                        rebaseUpcomingRemoteItems(failedIndex + 1, alternateBaseUrl)
+                                        clearPendingNetworkRetry()
                                         replaceAndResume(failedIndex, failedPositionMs, updatedItem)
                                         return@withContext
                                     }
                                 }
-                                tryDirectFallback(active, extras, failedIndex, failedPositionMs)
+                                if (!tryDirectFallback(active, extras, failedIndex, failedPositionMs)) {
+                                    scheduleNetworkRetry(active.mediaId, failedPositionMs)
+                                }
                             }
                         }
                         return
                     }
                 }
 
-                tryDirectFallback(
-                    current = current,
-                    extras = extras,
-                    index = player.currentMediaItemIndex,
-                    positionMs = player.currentPosition.coerceAtLeast(0L)
-                )
+                val fallbackIndex = player.currentMediaItemIndex
+                val fallbackPositionMs = player.currentPosition.coerceAtLeast(0L)
+                if (!tryDirectFallback(current, extras, fallbackIndex, fallbackPositionMs) &&
+                    isPlaybackFailoverEligible(error)
+                ) {
+                    scheduleNetworkRetry(current.mediaId, fallbackPositionMs)
+                }
             }
         })
 
@@ -208,10 +273,10 @@ class PlaybackService : MediaLibraryService() {
         extras: Bundle?,
         index: Int,
         positionMs: Long
-    ) {
+    ): Boolean {
         val fallbackUrl = extras?.getString(EXTRA_DIRECT_FALLBACK_URL)
         val alreadyUsedFallback = extras?.getBoolean(EXTRA_USED_DIRECT_FALLBACK, false) ?: false
-        if (alreadyUsedFallback || fallbackUrl.isNullOrBlank()) return
+        if (alreadyUsedFallback || fallbackUrl.isNullOrBlank()) return false
         val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
             remove(EXTRA_DIRECT_FALLBACK_URL)
             putBoolean(EXTRA_USED_DIRECT_FALLBACK, true)
@@ -225,7 +290,87 @@ class PlaybackService : MediaLibraryService() {
             )
             .build()
         replaceAndResume(index, positionMs, updatedItem)
+        return true
     }
+
+    private fun rebaseMediaItem(
+        item: MediaItem,
+        newBaseUrl: String,
+        triedUrls: ArrayList<String>? = null
+    ): MediaItem? {
+        val uri = item.localConfiguration?.uri ?: return null
+        val scheme = uri.scheme ?: return null
+        if (!scheme.equals("http", ignoreCase = true) && !scheme.equals("https", ignoreCase = true)) {
+            return null
+        }
+        val rebasedStream = MediaUrlBuilder.rebaseUrl(uri.toString(), newBaseUrl) ?: return null
+        val extras = item.mediaMetadata.extras
+        val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
+            if (triedUrls != null) {
+                putStringArrayList(EXTRA_TRIED_BASE_URLS, triedUrls)
+            }
+            getString(EXTRA_DIRECT_FALLBACK_URL)?.let { fb ->
+                MediaUrlBuilder.rebaseUrl(fb, newBaseUrl)
+                    ?.let { putString(EXTRA_DIRECT_FALLBACK_URL, it) }
+            }
+            getString(EXTRA_ARTWORK_URL)?.let { art ->
+                MediaUrlBuilder.rebaseUrl(art, newBaseUrl)
+                    ?.let { putString(EXTRA_ARTWORK_URL, it) }
+            }
+        }
+        return item.buildUpon()
+            .setUri(rebasedStream.toUri())
+            .setMediaMetadata(
+                item.mediaMetadata.buildUpon()
+                    .setArtworkUri(nextExtras.getString(EXTRA_ARTWORK_URL)?.toUri())
+                    .setExtras(nextExtras)
+                    .build()
+            )
+            .build()
+    }
+
+    private fun rebaseUpcomingRemoteItems(startIndex: Int, newBaseUrl: String) {
+        val count = player.mediaItemCount
+        for (i in startIndex until count) {
+            val item = player.getMediaItemAt(i)
+            val rebased = rebaseMediaItem(item, newBaseUrl) ?: continue
+            player.replaceMediaItem(i, rebased)
+        }
+    }
+
+    private fun scheduleNetworkRetry(mediaId: String, positionMs: Long) {
+        pendingNetworkRetryMediaId = mediaId
+        pendingNetworkRetryPositionMs = positionMs
+    }
+
+    private fun clearPendingNetworkRetry() {
+        pendingNetworkRetryMediaId = null
+        pendingNetworkRetryPositionMs = 0L
+        retriedOnNetwork = null
+    }
+
+    private fun retryPendingStreamAfterNetworkSwitch(newNetwork: Network) {
+        val targetMediaId = pendingNetworkRetryMediaId ?: return
+        val current = player.currentMediaItem ?: return
+        val currentError = player.playerError ?: return
+        if (current.mediaId != targetMediaId ||
+            current.localConfiguration?.uri?.scheme == "file" ||
+            !isPlaybackFailoverEligible(currentError) ||
+            retriedOnNetwork == newNetwork
+        ) {
+            return
+        }
+        retriedOnNetwork = newNetwork
+        val resumeMs = pendingNetworkRetryPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
+        player.seekTo(player.currentMediaItemIndex, resumeMs)
+        player.prepare()
+        player.play()
+    }
+
+    private fun hasWifiTransport(network: Network): Boolean = runCatching {
+        connectivityManager.getNetworkCapabilities(network)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    }.getOrDefault(false)
 
     private fun replaceAndResume(index: Int, positionMs: Long, updatedItem: MediaItem) {
         player.replaceMediaItem(index, updatedItem)
@@ -256,7 +401,9 @@ class PlaybackService : MediaLibraryService() {
         val isRemote = mediaItem?.localConfiguration?.uri?.scheme
             ?.let { it.equals("http", ignoreCase = true) || it.equals("https", ignoreCase = true) }
             ?: false
-        player.setWakeMode(if (isRemote) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
+        // Hold WifiLock only for remote streaming over Wi-Fi; keep WAKE_MODE_LOCAL on LTE or
+        // during Wi-Fi -> LTE handoffs so the watch never clings to a dying Wi-Fi radio.
+        player.setWakeMode(if (isRemote && isOnWifi) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
     }
 
     private val libraryCallback = object : MediaLibrarySession.Callback {
@@ -385,6 +532,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        if (networkCallbackRegistered) {
+            runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+            networkCallbackRegistered = false
+        }
         failoverJob?.cancel()
         failoverJob = null
         mediaLibrarySession?.run {
@@ -406,6 +557,7 @@ class PlaybackService : MediaLibraryService() {
         const val EXTRA_LOCAL_THUMB_PATH = "extra_local_thumb_path"
         const val EXTRA_ARTWORK_URL = "extra_artwork_url"
         const val EXTRA_OPEN_PLAYER = "extra_open_player"
+        private const val MIN_LOADABLE_RETRY_COUNT = 4
         private val FAILOVER_HTTP_STATUS_CODES = setOf(502, 503, 504)
     }
 }

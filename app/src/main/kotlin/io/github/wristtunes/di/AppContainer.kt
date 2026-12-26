@@ -9,6 +9,8 @@ import io.github.wristtunes.data.offline.OfflineRepository
 import io.github.wristtunes.data.offline.WristTunesDatabase
 import io.github.wristtunes.data.repository.ServerAuthRepository
 import io.github.wristtunes.data.settings.SettingsRepository
+import io.github.wristtunes.data.update.AppSelfUpdater
+import io.github.wristtunes.data.update.GitHubReleaseChecker
 import io.github.wristtunes.playback.AudioRoutingGuard
 import io.github.wristtunes.playback.PlaybackController
 import kotlinx.coroutines.CoroutineScope
@@ -91,6 +93,25 @@ class AppContainer(context: Context) {
         .build()
 
     val mediaServerApi = MediaServerApi(httpClient = httpClient)
+
+    // Strictly unauthenticated client for GitHub Releases API and APK downloads
+    // so media server tokens and client headers NEVER leak to github.com / githubusercontent.com.
+    val githubOkHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    val releaseChecker = GitHubReleaseChecker(httpClient = githubOkHttpClient)
+
+    val appSelfUpdater = AppSelfUpdater(
+        context = appContext,
+        httpClient = githubOkHttpClient,
+        releaseChecker = releaseChecker,
+        settingsRepository = settingsRepository
+    )
 
     val authRepository = ServerAuthRepository(
         api = mediaServerApi,

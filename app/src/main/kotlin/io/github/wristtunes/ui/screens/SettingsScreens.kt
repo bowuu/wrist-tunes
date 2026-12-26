@@ -1,11 +1,17 @@
 package io.github.wristtunes.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Dns
@@ -13,6 +19,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,13 +27,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Switch
@@ -45,14 +55,22 @@ import io.github.wristtunes.R
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.StreamQuality
+import io.github.wristtunes.data.update.AvailableUpdate
+import io.github.wristtunes.data.update.UpdateState
 import io.github.wristtunes.ui.theme.WristTunesPalette
+import io.github.wristtunes.ui.util.FormatUtils
 
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    updateState: UpdateState,
+    availableUpdate: AvailableUpdate?,
     onToggleStreamQuality: () -> Unit,
     onToggleDownloadQuality: () -> Unit,
     onToggleRequireBluetooth: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onInstallUpdate: (AvailableUpdate) -> Unit,
+    onToggleAutoCheckUpdates: () -> Unit,
     onOpenServers: () -> Unit,
     onOpenAuth: () -> Unit,
     onOpenManual: () -> Unit,
@@ -165,6 +183,199 @@ fun SettingsScreen(
             }
 
             item {
+                ResponsiveListHeader {
+                    Text("App Updates")
+                }
+            }
+
+            item {
+                val installedVersion = BuildConfig.VERSION_NAME
+                val sizeLabel = availableUpdate
+                    ?.takeIf { it.apkSizeBytes > 0L }
+                    ?.let { FormatUtils.formatBytes(it.apkSizeBytes) }
+
+                when {
+                    updateState is UpdateState.Checking -> {
+                        Chip(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Checking…", maxLines = 1) },
+                            secondaryLabel = { Text("v$installedVersion", maxLines = 1) },
+                            icon = {
+                                CircularProgressIndicator(
+                                    indicatorColor = WristTunesPalette.Primary,
+                                    trackColor = WristTunesPalette.SurfaceElevated,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+
+                    updateState is UpdateState.Downloading -> {
+                        val pct = (updateState.progress * 100f).toInt().coerceIn(0, 100)
+                        Chip(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Downloading… $pct%", maxLines = 1) },
+                            secondaryLabel = {
+                                Text(
+                                    text = "v${updateState.release.versionName}",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            icon = {
+                                CircularProgressIndicator(
+                                    progress = updateState.progress.coerceIn(0f, 1f),
+                                    indicatorColor = WristTunesPalette.Primary,
+                                    trackColor = WristTunesPalette.SurfaceElevated,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+
+                    updateState is UpdateState.Committing -> {
+                        Chip(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Installing…", maxLines = 1) },
+                            secondaryLabel = {
+                                Text(
+                                    text = availableUpdate?.let { "v${it.versionName}" } ?: "Applying update",
+                                    maxLines = 1
+                                )
+                            },
+                            icon = {
+                                CircularProgressIndicator(
+                                    indicatorColor = WristTunesPalette.Primary,
+                                    trackColor = WristTunesPalette.SurfaceElevated,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+
+                    availableUpdate != null -> {
+                        Chip(
+                            onClick = { onInstallUpdate(availableUpdate) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = {
+                                Text(
+                                    text = "Install Update v${availableUpdate.versionName}",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            secondaryLabel = {
+                                Text(
+                                    text = if (updateState is UpdateState.AwaitingUserConfirmation) {
+                                        "Confirm system prompt"
+                                    } else if (sizeLabel != null) {
+                                        "$sizeLabel · v$installedVersion"
+                                    } else {
+                                        "v$installedVersion → v${availableUpdate.versionName}"
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                            colors = ChipDefaults.primaryChipColors()
+                        )
+                    }
+
+                    else -> {
+                        val subtitle = when (updateState) {
+                            is UpdateState.UpToDate -> "Up to date (v${updateState.currentVersion})"
+                            else -> "v$installedVersion"
+                        }
+                        Chip(
+                            onClick = onCheckForUpdates,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Check for Updates", maxLines = 1) },
+                            secondaryLabel = {
+                                Text(
+                                    text = subtitle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+                }
+            }
+
+            if (updateState is UpdateState.RequiresPermission) {
+                item {
+                    UpdateHelperCard(
+                        title = "Allow Self-Updates",
+                        body = "Run once via ADB:",
+                        command = "adb shell appops set io.github.wristtunes REQUEST_INSTALL_PACKAGES allow"
+                    )
+                }
+            }
+
+            if (updateState is UpdateState.Error) {
+                item {
+                    if (updateState.isSignatureMismatch) {
+                        UpdateHelperCard(
+                            title = "Signing Key Mismatch",
+                            body = "Uninstall this build once, then install the GitHub release APK:",
+                            command = "adb install -r wrist-tunes-vX.Y.Z.apk"
+                        )
+                    } else {
+                        Text(
+                            text = updateState.message,
+                            style = MaterialTheme.typography.caption2,
+                            color = WristTunesPalette.Error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            item {
+                ToggleChip(
+                    checked = settings.autoCheckUpdates,
+                    onCheckedChange = { onToggleAutoCheckUpdates() },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            text = "Auto-Check on Charger",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = if (settings.autoCheckUpdates) "Daily while charging" else "Manual only",
+                            maxLines = 1
+                        )
+                    },
+                    appIcon = { Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null) },
+                    toggleControl = {
+                        Switch(checked = settings.autoCheckUpdates)
+                    },
+                    colors = ToggleChipDefaults.toggleChipColors()
+                )
+            }
+
+            item {
                 Chip(
                     onClick = onOpenAbout,
                     modifier = Modifier.fillMaxWidth(),
@@ -225,6 +436,51 @@ fun SettingsScreen(
                 color = WristTunesPalette.OnSurfaceMuted
             )
         }
+    }
+}
+
+@Composable
+private fun UpdateHelperCard(
+    title: String,
+    body: String,
+    command: String
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(12.dp))
+            .border(
+                1.dp,
+                WristTunesPalette.Primary.copy(alpha = 0.5f),
+                RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.caption1,
+            color = WristTunesPalette.Primary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = body,
+            style = MaterialTheme.typography.caption3,
+            color = WristTunesPalette.OnSurfaceMuted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = command,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            lineHeight = 13.sp,
+            color = WristTunesPalette.OnSurface,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

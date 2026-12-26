@@ -24,6 +24,32 @@ fun String.escapeForBuildConfig(): String =
 val devServerUrl = localProps.getProperty("MEDIA_SERVER_URL", "").trim().escapeForBuildConfig()
 val devServerToken = localProps.getProperty("MEDIA_SERVER_TOKEN", "").trim().escapeForBuildConfig()
 
+fun resolveConfigValue(name: String): String =
+    (project.findProperty(name) as String?)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: localProps.getProperty(name, "").trim()
+
+val appVersionName = (project.findProperty("APP_VERSION_NAME") as String?)?.trim()?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: "0.1.0"
+
+val appVersionCode = (
+    (project.findProperty("APP_VERSION_CODE") as String?)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: System.getenv("APP_VERSION_CODE")?.trim()?.takeIf { it.isNotEmpty() }
+    )?.let { raw ->
+        raw.toIntOrNull() ?: error("Invalid APP_VERSION_CODE '$raw'; expected an integer.")
+    } ?: 1
+
+val releaseKeystorePath = resolveConfigValue("RELEASE_KEYSTORE_PATH")
+val releaseKeystorePassword = resolveConfigValue("RELEASE_KEYSTORE_PASSWORD")
+val releaseKeyAlias = resolveConfigValue("RELEASE_KEY_ALIAS")
+val releaseKeyPassword = resolveConfigValue("RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = releaseKeystorePath.isNotEmpty() &&
+    releaseKeystorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty() &&
+    file(releaseKeystorePath).exists()
+
 android {
     namespace = "io.github.wristtunes"
     compileSdk = 36
@@ -32,17 +58,31 @@ android {
         applicationId = "io.github.wristtunes"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         buildConfigField("String", "MEDIA_SERVER_URL", "\"\"")
         buildConfigField("String", "MEDIA_SERVER_TOKEN", "\"\"")
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -131,6 +171,7 @@ dependencies {
     ksp(libs.room.compiler)
 
     implementation(libs.datastore.preferences)
+    implementation(libs.work.runtime.ktx)
 
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)

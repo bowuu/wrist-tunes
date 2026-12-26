@@ -68,6 +68,8 @@ fun WristTunesNavHost(
     val context = LocalContext.current
 
     val settings by viewModel.settings.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
+    val availableUpdate by viewModel.availableUpdate.collectAsState()
     val playbackState by viewModel.playbackState.collectAsState()
     val downloadState by viewModel.downloadState.collectAsState()
     val offlineCollections by viewModel.offlineCollections.collectAsState()
@@ -123,6 +125,7 @@ fun WristTunesNavHost(
                     playbackState = playbackState,
                     downloadState = downloadState,
                     offlineTrackCount = offlineStorage.trackCount,
+                    availableUpdate = availableUpdate,
                     onOpenPlayer = { navController.navigate(Routes.PLAYER) },
                     onOpenDownloaded = { navController.navigate(Routes.DOWNLOADED) },
                     onOpenPlaylists = { navController.navigate(Routes.PLAYLISTS) },
@@ -384,9 +387,14 @@ fun WristTunesNavHost(
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     settings = settings,
+                    updateState = updateState,
+                    availableUpdate = availableUpdate,
                     onToggleStreamQuality = { viewModel.toggleStreamQuality() },
                     onToggleDownloadQuality = { viewModel.toggleDownloadQuality() },
                     onToggleRequireBluetooth = { viewModel.toggleRequireBluetooth() },
+                    onCheckForUpdates = { viewModel.checkForUpdates() },
+                    onInstallUpdate = { release -> viewModel.installUpdate(release) },
+                    onToggleAutoCheckUpdates = { viewModel.toggleAutoCheckUpdates() },
                     onOpenServers = { navController.navigate(Routes.SERVERS) },
                     onOpenAuth = {
                         viewModel.resetAuthState()
