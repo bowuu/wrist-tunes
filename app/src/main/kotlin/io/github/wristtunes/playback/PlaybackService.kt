@@ -9,7 +9,6 @@ import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
-import androidx.core.os.bundleOf
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -683,9 +682,9 @@ class PlaybackService : MediaLibraryService() {
         val transcodeFallbackUrl = extras?.getString(EXTRA_TRANSCODE_FALLBACK_URL)
         val alreadyUsedTranscodeFallback = extras?.getBoolean(EXTRA_USED_TRANSCODE_FALLBACK, false) ?: false
         if (!alreadyUsedTranscodeFallback && !transcodeFallbackUrl.isNullOrBlank()) {
-            val fallbackBadge = extras?.getString(EXTRA_TRANSCODE_FALLBACK_BADGE) ?: "MP3"
-            val fallbackCacheKey = extras?.getString(EXTRA_TRANSCODE_FALLBACK_CACHE_KEY)
-            val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
+            val fallbackBadge = extras.getString(EXTRA_TRANSCODE_FALLBACK_BADGE) ?: "MP3"
+            val fallbackCacheKey = extras.getString(EXTRA_TRANSCODE_FALLBACK_CACHE_KEY)
+            val nextExtras = Bundle(extras).apply {
                 remove(EXTRA_TRANSCODE_FALLBACK_URL)
                 putBoolean(EXTRA_USED_TRANSCODE_FALLBACK, true)
                 putString(EXTRA_PLAYBACK_FORMAT_LABEL, fallbackBadge)
@@ -710,9 +709,9 @@ class PlaybackService : MediaLibraryService() {
         val fallbackUrl = extras?.getString(EXTRA_DIRECT_FALLBACK_URL)
         val alreadyUsedFallback = extras?.getBoolean(EXTRA_USED_DIRECT_FALLBACK, false) ?: false
         if (alreadyUsedFallback || fallbackUrl.isNullOrBlank()) return false
-        val directBadge = extras?.getString(EXTRA_DIRECT_FALLBACK_BADGE) ?: "DIRECT"
-        val directCacheKey = extras?.getString(EXTRA_DIRECT_FALLBACK_CACHE_KEY)
-        val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
+        val directBadge = extras.getString(EXTRA_DIRECT_FALLBACK_BADGE) ?: "DIRECT"
+        val directCacheKey = extras.getString(EXTRA_DIRECT_FALLBACK_CACHE_KEY)
+        val nextExtras = Bundle(extras).apply {
             remove(EXTRA_DIRECT_FALLBACK_URL)
             putBoolean(EXTRA_USED_DIRECT_FALLBACK, true)
             putString(EXTRA_PLAYBACK_FORMAT_LABEL, directBadge)
@@ -1405,12 +1404,11 @@ class PlaybackService : MediaLibraryService() {
                                         .setIsPlayable(true)
                                         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                                         .setExtras(
-                                            bundleOf(
-                                                EXTRA_IS_OFFLINE to true,
-                                                EXTRA_LOCAL_THUMB_PATH to track.localThumbPath,
-                                                EXTRA_PLAYBACK_FORMAT_LABEL to "OFFLINE",
-                                                EXTRA_DURATION_MS to track.durationMs
-                                            ).apply {
+                                            Bundle().apply {
+                                                putBoolean(EXTRA_IS_OFFLINE, true)
+                                                putString(EXTRA_LOCAL_THUMB_PATH, track.localThumbPath)
+                                                putString(EXTRA_PLAYBACK_FORMAT_LABEL, "OFFLINE")
+                                                putLong(EXTRA_DURATION_MS, track.durationMs)
                                                 track.gainDb?.let { putFloat(EXTRA_GAIN_DB, it) }
                                             }
                                         )

@@ -637,7 +637,7 @@ class OfflineDownloadService : Service() {
                 if (!response.isSuccessful) {
                     throw MediaServerApiException(response.code, "Download HTTP ${response.code}")
                 }
-                val body = response.body ?: throw IllegalStateException("Empty response body")
+                val body = response.body
                 val expectedBytes = body.contentLength()
                 var copied = 0L
                 var lastReportedPct = -1
@@ -708,7 +708,7 @@ class OfflineDownloadService : Service() {
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                val bytes = resp.body?.bytes() ?: return null
+                val bytes = resp.body.bytes()
                 if (bytes.isEmpty()) return null
                 temp.writeBytes(bytes)
                 if (dest.exists()) dest.delete()

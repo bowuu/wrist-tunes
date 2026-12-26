@@ -61,7 +61,7 @@ class AudioQualityEngineTest {
         assertFalse(flacHighPlan.primaryUrl.contains("X-Plex-Token"))
         assertNotNull(flacHighPlan.transcodeFallbackUrl)
         assertTrue(flacHighPlan.transcodeFallbackUrl!!.contains("/music/:/transcode/universal/start.mp3?"))
-        assertFalse(flacHighPlan.transcodeFallbackUrl!!.contains("X-Plex-Client-Profile-Extra"))
+        assertFalse(flacHighPlan.transcodeFallbackUrl.contains("X-Plex-Client-Profile-Extra"))
         assertEquals("MP3 192", flacHighPlan.transcodeFallbackBadge)
         assertEquals("mp3", flacHighPlan.transcodeFallbackExtension)
         assertEquals("$baseUrl/library/parts/10/file.flac", flacHighPlan.directFallbackUrl)

@@ -677,7 +677,7 @@ class MediaServerApi(
 
     private suspend fun executeString(client: OkHttpClient, request: Request): String =
         executeCancellable(client, request) { response ->
-            val payload = response.body?.string().orEmpty()
+            val payload = response.body.string()
             if (!response.isSuccessful) {
                 val message = when (response.code) {
                     401, 403 -> "Session expired or unauthorized (HTTP ${response.code}). Sign in again."

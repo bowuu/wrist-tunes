@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
@@ -26,6 +28,10 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
@@ -95,19 +101,35 @@ fun SearchScreen(
             }
 
             item {
+                val searchFieldState = rememberTextFieldState(initialText = query)
+                val latestQuery by rememberUpdatedState(query)
+                val latestOnQueryChange by rememberUpdatedState(onQueryChange)
+
+                LaunchedEffect(query) {
+                    if (searchFieldState.text.toString() != query) {
+                        searchFieldState.setTextAndPlaceCursorAtEnd(query)
+                    }
+                }
+                LaunchedEffect(searchFieldState) {
+                    snapshotFlow { searchFieldState.text.toString() }.collect { current ->
+                        if (current != latestQuery) {
+                            latestOnQueryChange(current)
+                        }
+                    }
+                }
+
                 BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
+                    state = searchFieldState,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     cursorBrush = SolidColor(WristTunesPalette.Primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(query) }),
+                    onKeyboardAction = { onSubmitSearch(searchFieldState.text.toString()) },
                     textStyle = TextStyle(
                         color = WristTunesPalette.OnSurface,
                         fontSize = 13.sp
                     ),
                     modifier = Modifier.fillMaxWidth(),
-                    decorationBox = { innerTextField ->
+                    decorator = { innerTextField ->
                         Box(
                             contentAlignment = Alignment.CenterStart,
                             modifier = Modifier
@@ -121,7 +143,7 @@ fun SearchScreen(
                                 )
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
-                            if (query.isEmpty()) {
+                            if (searchFieldState.text.isEmpty()) {
                                 Text(
                                     text = "Track, artist, album",
                                     style = MaterialTheme.typography.caption2,

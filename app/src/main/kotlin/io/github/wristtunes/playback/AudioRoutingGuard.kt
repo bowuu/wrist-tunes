@@ -59,6 +59,8 @@ class AudioRoutingGuard(private val context: Context) {
         _volumeChangedEvents.tryEmit(Unit)
     }
 
+    // Launched from Application context (non-Activity), where Android requires FLAG_ACTIVITY_NEW_TASK.
+    @SuppressLint("WearRecents")
     fun openBluetoothSettings() {
         val launchedViaHorologist = runCatching {
             systemAudioRepository.launchOutputSelection(closeOnConnect = true)

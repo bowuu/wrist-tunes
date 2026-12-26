@@ -46,7 +46,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,15 +73,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.media3.common.Player
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.pager.HorizontalPager
-import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
-import androidx.wear.compose.material.HorizontalPageIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.PageIndicatorState
 import androidx.wear.compose.material.Text
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -106,15 +101,11 @@ import io.github.wristtunes.playback.QueueItemUi
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 
 @Composable
 fun PlayerWatchScreen(
     playbackState: PlaybackUiState,
     positionState: StateFlow<PlaybackPositionState>,
-    queueItems: List<QueueItemUi>,
-    currentQueueIndex: Int,
-    downloadedKeys: Set<String>,
     isCurrentDownloaded: Boolean,
     audioRoutingGuard: AudioRoutingGuard,
     backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
@@ -128,83 +119,36 @@ fun PlayerWatchScreen(
     onCycleRepeat: () -> Unit,
     onDownloadCurrent: () -> Unit,
     onOpenOutputPicker: () -> Unit,
-    onJumpToQueueIndex: (Int) -> Unit,
-    onRemoveQueueIndex: ((Int) -> Unit)? = null,
     onToggleFavorite: () -> Unit = {},
     onOpenTrackActions: () -> Unit = {}
 ) {
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
-    val scope = rememberCoroutineScope()
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isUiActive = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
 
-    LaunchedEffect(isUiActive, pagerState.currentPage) {
-        onNowPlayingVisibleChanged(isUiActive && pagerState.currentPage == 0)
-    }
-
-    val pageIndicatorState = remember(pagerState) {
-        object : PageIndicatorState {
-            override val selectedPage: Int
-                get() = pagerState.currentPage
-            override val pageOffset: Float
-                get() = pagerState.currentPageOffsetFraction
-            override val pageCount: Int
-                get() = pagerState.pageCount
-        }
+    LaunchedEffect(isUiActive) {
+        onNowPlayingVisibleChanged(isUiActive)
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize()
-        ) { page ->
-            if (page == 0) {
-                NowPlayingPage(
-                    playbackState = playbackState,
-                    positionState = positionState,
-                    isCurrentDownloaded = isCurrentDownloaded,
-                    isPageActive = isUiActive && pagerState.currentPage == 0,
-                    isUiActive = isUiActive,
-                    isAuthReady = isAuthReady,
-                    hasActiveOverlay = hasActiveOverlay,
-                    backgroundMode = backgroundMode,
-                    audioRoutingGuard = audioRoutingGuard,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onSkipPrevious = onSkipPrevious,
-                    onSkipNext = onSkipNext,
-                    onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat,
-                    onDownloadCurrent = onDownloadCurrent,
-                    onOpenOutputPicker = onOpenOutputPicker,
-                    onToggleFavorite = onToggleFavorite,
-                    onOpenTrackActions = onOpenTrackActions
-                )
-            } else {
-                UpNextQueuePage(
-                    queueItems = queueItems,
-                    currentQueueIndex = currentQueueIndex,
-                    downloadedKeys = downloadedKeys,
-                    isPageActive = isUiActive && pagerState.currentPage == 1,
-                    hasActiveOverlay = hasActiveOverlay,
-                    onJumpToIndex = { index ->
-                        onJumpToQueueIndex(index)
-                        scope.launch { pagerState.animateScrollToPage(0) }
-                    },
-                    onRemoveIndex = onRemoveQueueIndex
-                )
-            }
-        }
-
-        // Unobtrusive 2-dot page indicator below the bottom control row (Now Playing | Up Next).
-        HorizontalPageIndicator(
-            pageIndicatorState = pageIndicatorState,
-            selectedColor = WristTunesPalette.Primary,
-            unselectedColor = Color.White.copy(alpha = 0.28f),
-            indicatorSize = 4.dp,
-            spacing = 4.dp,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 3.dp)
+        NowPlayingPage(
+            playbackState = playbackState,
+            positionState = positionState,
+            isCurrentDownloaded = isCurrentDownloaded,
+            isPageActive = isUiActive,
+            isUiActive = isUiActive,
+            isAuthReady = isAuthReady,
+            hasActiveOverlay = hasActiveOverlay,
+            backgroundMode = backgroundMode,
+            audioRoutingGuard = audioRoutingGuard,
+            onTogglePlayPause = onTogglePlayPause,
+            onSkipPrevious = onSkipPrevious,
+            onSkipNext = onSkipNext,
+            onToggleShuffle = onToggleShuffle,
+            onCycleRepeat = onCycleRepeat,
+            onDownloadCurrent = onDownloadCurrent,
+            onOpenOutputPicker = onOpenOutputPicker,
+            onToggleFavorite = onToggleFavorite,
+            onOpenTrackActions = onOpenTrackActions
         )
     }
 }

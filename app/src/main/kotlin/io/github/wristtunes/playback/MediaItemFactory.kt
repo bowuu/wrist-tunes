@@ -4,7 +4,6 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
-import androidx.core.os.bundleOf
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -44,20 +43,19 @@ object MediaItemFactory {
                         .setIsBrowsable(false)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                         .setExtras(
-                            bundleOf(
-                                PlaybackService.EXTRA_IS_OFFLINE to true,
-                                PlaybackService.EXTRA_OFFLINE_ONLY_QUEUE to offlineOnlyQueue,
-                                PlaybackService.EXTRA_LOCAL_THUMB_PATH to resolved.localThumbPath,
-                                PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL to resolved.formatBadge,
-                                PlaybackService.EXTRA_DURATION_MS to track.durationMs,
-                                PlaybackService.EXTRA_ALBUM_RATING_KEY to track.albumRatingKey,
-                                PlaybackService.EXTRA_ARTIST_RATING_KEY to track.artistRatingKey,
-                                PlaybackService.EXTRA_THUMB_PATH to track.thumbPath,
-                                PlaybackService.EXTRA_PART_KEY to track.partKey,
-                                PlaybackService.EXTRA_CONTAINER to track.container,
-                                PlaybackService.EXTRA_AUDIO_CODEC to track.audioCodec,
-                                PlaybackService.EXTRA_LOCAL_FILE_PATH to resolved.path
-                            ).apply {
+                            Bundle().apply {
+                                putBoolean(PlaybackService.EXTRA_IS_OFFLINE, true)
+                                putBoolean(PlaybackService.EXTRA_OFFLINE_ONLY_QUEUE, offlineOnlyQueue)
+                                putString(PlaybackService.EXTRA_LOCAL_THUMB_PATH, resolved.localThumbPath)
+                                putString(PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL, resolved.formatBadge)
+                                putLong(PlaybackService.EXTRA_DURATION_MS, track.durationMs)
+                                putString(PlaybackService.EXTRA_ALBUM_RATING_KEY, track.albumRatingKey)
+                                putString(PlaybackService.EXTRA_ARTIST_RATING_KEY, track.artistRatingKey)
+                                putString(PlaybackService.EXTRA_THUMB_PATH, track.thumbPath)
+                                putString(PlaybackService.EXTRA_PART_KEY, track.partKey)
+                                putString(PlaybackService.EXTRA_CONTAINER, track.container)
+                                putString(PlaybackService.EXTRA_AUDIO_CODEC, track.audioCodec)
+                                putString(PlaybackService.EXTRA_LOCAL_FILE_PATH, resolved.path)
                                 track.bitrateKbps?.let { putInt(PlaybackService.EXTRA_BITRATE_KBPS, it) }
                                 resolved.gainDb?.let { putFloat(PlaybackService.EXTRA_GAIN_DB, it) }
                                 track.userRating?.let { putFloat(PlaybackService.EXTRA_USER_RATING, it) }
@@ -90,26 +88,25 @@ object MediaItemFactory {
                         .setIsBrowsable(false)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                         .setExtras(
-                            bundleOf(
-                                PlaybackService.EXTRA_IS_OFFLINE to false,
-                                PlaybackService.EXTRA_OFFLINE_ONLY_QUEUE to offlineOnlyQueue,
-                                PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL to resolved.formatBadge,
-                                PlaybackService.EXTRA_CACHE_KEY to resolved.cacheKey,
-                                PlaybackService.EXTRA_TRANSCODE_FALLBACK_URL to resolved.transcodeFallbackUrl,
-                                PlaybackService.EXTRA_TRANSCODE_FALLBACK_BADGE to resolved.transcodeFallbackBadge,
-                                PlaybackService.EXTRA_TRANSCODE_FALLBACK_CACHE_KEY to resolved.transcodeFallbackCacheKey,
-                                PlaybackService.EXTRA_DIRECT_FALLBACK_URL to resolved.directFallbackUrl,
-                                PlaybackService.EXTRA_DIRECT_FALLBACK_BADGE to resolved.directFallbackBadge,
-                                PlaybackService.EXTRA_DIRECT_FALLBACK_CACHE_KEY to resolved.directFallbackCacheKey,
-                                PlaybackService.EXTRA_ARTWORK_URL to artworkUrl,
-                                PlaybackService.EXTRA_DURATION_MS to track.durationMs,
-                                PlaybackService.EXTRA_ALBUM_RATING_KEY to track.albumRatingKey,
-                                PlaybackService.EXTRA_ARTIST_RATING_KEY to track.artistRatingKey,
-                                PlaybackService.EXTRA_THUMB_PATH to track.thumbPath,
-                                PlaybackService.EXTRA_PART_KEY to track.partKey,
-                                PlaybackService.EXTRA_CONTAINER to track.container,
-                                PlaybackService.EXTRA_AUDIO_CODEC to track.audioCodec
-                            ).apply {
+                            Bundle().apply {
+                                putBoolean(PlaybackService.EXTRA_IS_OFFLINE, false)
+                                putBoolean(PlaybackService.EXTRA_OFFLINE_ONLY_QUEUE, offlineOnlyQueue)
+                                putString(PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL, resolved.formatBadge)
+                                putString(PlaybackService.EXTRA_CACHE_KEY, resolved.cacheKey)
+                                putString(PlaybackService.EXTRA_TRANSCODE_FALLBACK_URL, resolved.transcodeFallbackUrl)
+                                putString(PlaybackService.EXTRA_TRANSCODE_FALLBACK_BADGE, resolved.transcodeFallbackBadge)
+                                putString(PlaybackService.EXTRA_TRANSCODE_FALLBACK_CACHE_KEY, resolved.transcodeFallbackCacheKey)
+                                putString(PlaybackService.EXTRA_DIRECT_FALLBACK_URL, resolved.directFallbackUrl)
+                                putString(PlaybackService.EXTRA_DIRECT_FALLBACK_BADGE, resolved.directFallbackBadge)
+                                putString(PlaybackService.EXTRA_DIRECT_FALLBACK_CACHE_KEY, resolved.directFallbackCacheKey)
+                                putString(PlaybackService.EXTRA_ARTWORK_URL, artworkUrl)
+                                putLong(PlaybackService.EXTRA_DURATION_MS, track.durationMs)
+                                putString(PlaybackService.EXTRA_ALBUM_RATING_KEY, track.albumRatingKey)
+                                putString(PlaybackService.EXTRA_ARTIST_RATING_KEY, track.artistRatingKey)
+                                putString(PlaybackService.EXTRA_THUMB_PATH, track.thumbPath)
+                                putString(PlaybackService.EXTRA_PART_KEY, track.partKey)
+                                putString(PlaybackService.EXTRA_CONTAINER, track.container)
+                                putString(PlaybackService.EXTRA_AUDIO_CODEC, track.audioCodec)
                                 track.bitrateKbps?.let { putInt(PlaybackService.EXTRA_BITRATE_KBPS, it) }
                                 resolved.gainDb?.let { putFloat(PlaybackService.EXTRA_GAIN_DB, it) }
                                 track.userRating?.let { putFloat(PlaybackService.EXTRA_USER_RATING, it) }

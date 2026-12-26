@@ -1,5 +1,6 @@
 package io.github.wristtunes.data.update
 
+import android.annotation.SuppressLint
 import android.app.job.JobScheduler
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -20,6 +21,8 @@ import kotlinx.coroutines.launch
  */
 class UpdateInstallReceiver : BroadcastReceiver() {
 
+    // BroadcastReceiver context (non-Activity) requires FLAG_ACTIVITY_NEW_TASK for the installer prompt.
+    @SuppressLint("WearRecents")
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_INSTALL_STATUS) return
         val updater = (context.applicationContext as? WristTunesApp)?.container?.appSelfUpdater

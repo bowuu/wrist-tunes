@@ -776,8 +776,6 @@ fun WristTunesNavHost(
 
             composable(Routes.PLAYER) {
                 val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
-                val queueItems by viewModel.queueState.collectAsStateWithLifecycle()
-                val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
                 val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
                 val isAuthInitialized by viewModel.isAuthInitialized.collectAsStateWithLifecycle()
                 DisposableEffect(Unit) {
@@ -789,9 +787,6 @@ fun WristTunesNavHost(
                 PlayerWatchScreen(
                     playbackState = playbackState,
                     positionState = viewModel.playbackController.positionState,
-                    queueItems = queueItems,
-                    currentQueueIndex = currentQueueIndex,
-                    downloadedKeys = downloadedKeys,
                     isCurrentDownloaded = playbackState.ratingKey in downloadedKeys,
                     audioRoutingGuard = viewModel.audioRoutingGuard,
                     backgroundMode = settingsForDialogs.playerBackgroundMode,
@@ -807,8 +802,6 @@ fun WristTunesNavHost(
                     onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
                     onDownloadCurrent = { viewModel.downloadCurrentTrack() },
                     onOpenOutputPicker = { viewModel.openBluetoothOutputPicker() },
-                    onJumpToQueueIndex = { index -> viewModel.jumpToQueueIndex(index) },
-                    onRemoveQueueIndex = { index -> viewModel.removeQueueItem(index) },
                     onToggleFavorite = {
                         if (playbackState.hasActiveItem && playbackState.ratingKey.isNotBlank()) {
                             val isFav = favoriteOverrides[playbackState.ratingKey] ?: playbackState.isFavorited

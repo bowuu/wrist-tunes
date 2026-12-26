@@ -122,7 +122,7 @@ class GitHubReleaseChecker(
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         val result = response.use { resp ->
-                            resp.code to resp.body?.string().orEmpty()
+                            resp.code to resp.body.string()
                         }
                         if (cont.isActive) {
                             cont.resume(result)

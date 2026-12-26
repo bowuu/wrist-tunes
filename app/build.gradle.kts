@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
@@ -31,14 +30,14 @@ fun resolveConfigValue(name: String): String =
 
 val appVersionName = (project.findProperty("APP_VERSION_NAME") as String?)?.trim()?.takeIf { it.isNotEmpty() }
     ?: System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
-    ?: "0.5.3"
+    ?: "0.6.0"
 
 val appVersionCode = (
     (project.findProperty("APP_VERSION_CODE") as String?)?.trim()?.takeIf { it.isNotEmpty() }
         ?: System.getenv("APP_VERSION_CODE")?.trim()?.takeIf { it.isNotEmpty() }
     )?.let { raw ->
         raw.toIntOrNull() ?: error("Invalid APP_VERSION_CODE '$raw'; expected an integer.")
-    } ?: 12
+    } ?: 13
 
 val releaseKeystorePath = resolveConfigValue("RELEASE_KEYSTORE_PATH")
 val releaseKeystorePassword = resolveConfigValue("RELEASE_KEYSTORE_PASSWORD")
@@ -52,12 +51,17 @@ val hasReleaseSigning = releaseKeystorePath.isNotEmpty() &&
 
 android {
     namespace = "io.github.wristtunes"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "io.github.wristtunes"
         minSdk = 30
-        targetSdk = 35
+        targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
 

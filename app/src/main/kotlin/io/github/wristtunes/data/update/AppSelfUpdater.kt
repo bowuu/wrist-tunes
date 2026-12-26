@@ -1,5 +1,6 @@
 package io.github.wristtunes.data.update
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -229,7 +230,7 @@ class AppSelfUpdater(
                     if (!response.isSuccessful) {
                         throw IOException("Download failed (HTTP ${response.code}).")
                     }
-                    val body = response.body ?: throw IOException("Empty APK response.")
+                    val body = response.body
                     val contentLength = body.contentLength()
                     val totalBytes = when {
                         contentLength > 0L -> contentLength
@@ -322,6 +323,8 @@ class AppSelfUpdater(
         }
     }
 
+    // Launched from Application context (non-Activity), where Android requires FLAG_ACTIVITY_NEW_TASK.
+    @SuppressLint("WearRecents")
     fun openInstallPermissionSettings(): Boolean {
         return runCatching {
             val intent = Intent(
@@ -360,7 +363,7 @@ class AppSelfUpdater(
             if (!response.isSuccessful) {
                 throw IOException("Unable to fetch checksum (HTTP ${response.code}).")
             }
-            val body = response.body ?: throw IOException("Empty checksum response.")
+            val body = response.body
             val bytes = body.byteStream().use { input ->
                 val out = ByteArray(MAX_SHA256_BYTES + 1)
                 var total = 0

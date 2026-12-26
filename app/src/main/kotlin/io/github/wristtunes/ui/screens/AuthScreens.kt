@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Dns
@@ -231,8 +234,8 @@ fun ManualServerScreen(
     onSave: (url: String, token: String) -> Unit
 ) {
     val columnState = rememberResponsiveColumnState()
-    var urlText by rememberSaveable { mutableStateOf(initialUrl.ifBlank { "http://192.168.1." }) }
-    var tokenText by rememberSaveable { mutableStateOf("") }
+    val urlState = rememberTextFieldState(initialText = initialUrl.ifBlank { "http://192.168.1." })
+    val tokenState = rememberTextFieldState(initialText = "")
 
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
@@ -251,8 +254,7 @@ fun ManualServerScreen(
                         modifier = Modifier.padding(start = 8.dp, bottom = 2.dp)
                     )
                     WatchInputBox(
-                        value = urlText,
-                        onValueChange = { urlText = it },
+                        state = urlState,
                         placeholder = "http://host:32400",
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Uri,
@@ -272,8 +274,7 @@ fun ManualServerScreen(
                         modifier = Modifier.padding(start = 8.dp, bottom = 2.dp)
                     )
                     WatchInputBox(
-                        value = tokenText,
-                        onValueChange = { tokenText = it },
+                        state = tokenState,
                         placeholder = "Paste server token",
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Ascii,
@@ -300,7 +301,7 @@ fun ManualServerScreen(
 
             item {
                 Chip(
-                    onClick = { onSave(urlText, tokenText) },
+                    onClick = { onSave(urlState.text.toString(), tokenState.text.toString()) },
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth(),
                     label = {
@@ -316,15 +317,13 @@ fun ManualServerScreen(
 
 @Composable
 private fun WatchInputBox(
-    value: String,
-    onValueChange: (String) -> Unit,
+    state: TextFieldState,
     placeholder: String,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default
 ) {
     BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
+        state = state,
+        lineLimits = TextFieldLineLimits.SingleLine,
         keyboardOptions = keyboardOptions,
         cursorBrush = SolidColor(WristTunesPalette.Primary),
         textStyle = TextStyle(
@@ -332,7 +331,7 @@ private fun WatchInputBox(
             fontSize = 12.sp
         ),
         modifier = Modifier.fillMaxWidth(),
-        decorationBox = { innerTextField ->
+        decorator = { innerTextField ->
             Box(
                 contentAlignment = Alignment.CenterStart,
                 modifier = Modifier
@@ -346,7 +345,7 @@ private fun WatchInputBox(
                     )
                     .padding(horizontal = 12.dp, vertical = 12.dp)
             ) {
-                if (value.isEmpty()) {
+                if (state.text.isEmpty()) {
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.caption2,
