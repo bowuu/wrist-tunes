@@ -13,12 +13,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CellTower
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.runtime.Composable
@@ -56,19 +58,26 @@ import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.R
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
+import io.github.wristtunes.data.model.OfflineStorageLimit
 import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
+import io.github.wristtunes.ui.state.OfflineStorageUiState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
 
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    storage: OfflineStorageUiState,
+    streamCacheBytes: Long,
     updateState: UpdateState,
     availableUpdate: AvailableUpdate?,
     onSelectStreamQuality: (StreamQuality) -> Unit,
     onSelectDownloadQuality: (DownloadQuality) -> Unit,
+    onSelectStorageLimit: (OfflineStorageLimit) -> Unit,
+    onToggleWarnLargeLteDownloads: () -> Unit,
+    onClearStreamCache: () -> Unit,
     onToggleLoudnessLeveling: () -> Unit,
     onToggleRequireBluetooth: () -> Unit,
     onCheckForUpdates: () -> Unit,
@@ -85,6 +94,7 @@ fun SettingsScreen(
     var confirmLogout by remember { mutableStateOf(false) }
     var showStreamQualityDialog by remember { mutableStateOf(false) }
     var showDownloadQualityDialog by remember { mutableStateOf(false) }
+    var showStorageLimitDialog by remember { mutableStateOf(false) }
 
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
@@ -151,6 +161,70 @@ fun SettingsScreen(
                     appIcon = { Icon(Icons.Rounded.Bluetooth, contentDescription = null) },
                     toggleControl = {
                         Switch(checked = settings.requireBluetoothForPlayback)
+                    },
+                    colors = ToggleChipDefaults.toggleChipColors()
+                )
+            }
+
+            item {
+                ResponsiveListHeader {
+                    Text("Offline Storage")
+                }
+            }
+
+            item {
+                val limitText = if (settings.offlineStorageLimit.limitBytes != null) {
+                    "${FormatUtils.formatBytes(storage.usedBytes)} / ${settings.offlineStorageLimit.shortLabel}"
+                } else {
+                    "${FormatUtils.formatBytes(storage.usedBytes)} used · No limit"
+                }
+                Chip(
+                    onClick = { showStorageLimitDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Storage Limit", maxLines = 1) },
+                    secondaryLabel = {
+                        Text(
+                            text = "$limitText · ${FormatUtils.formatBytes(storage.availableBytes)} free",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = { Icon(Icons.Rounded.Storage, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                Chip(
+                    onClick = onClearStreamCache,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Clear Stream Cache", maxLines = 1) },
+                    secondaryLabel = {
+                        Text(
+                            text = "${FormatUtils.formatBytes(streamCacheBytes)} / 64.0 MB",
+                            maxLines = 1
+                        )
+                    },
+                    icon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                ToggleChip(
+                    checked = settings.warnLargeLteDownloads,
+                    onCheckedChange = { onToggleWarnLargeLteDownloads() },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Warn Large LTE DL", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = if (settings.warnLargeLteDownloads) "Prompt > 15 tracks" else "Off",
+                            maxLines = 1
+                        )
+                    },
+                    appIcon = { Icon(Icons.Rounded.CellTower, contentDescription = null) },
+                    toggleControl = {
+                        Switch(checked = settings.warnLargeLteDownloads)
                     },
                     colors = ToggleChipDefaults.toggleChipColors()
                 )
@@ -472,6 +546,30 @@ fun SettingsScreen(
                             Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         },
                         toggleControl = { RadioButton(selected = settings.downloadQuality == preset) },
+                        colors = ToggleChipDefaults.toggleChipColors()
+                    )
+                }
+            }
+        }
+    }
+
+    Dialog(showDialog = showStorageLimitDialog, onDismissRequest = { showStorageLimitDialog = false }) {
+        Alert(title = { Text("Storage Limit", textAlign = TextAlign.Center) }) {
+            OfflineStorageLimit.entries.forEach { preset ->
+                item {
+                    ToggleChip(
+                        checked = settings.offlineStorageLimit == preset,
+                        onCheckedChange = {
+                            onSelectStorageLimit(preset)
+                            showStorageLimitDialog = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(preset.label, maxLines = 1) },
+                        secondaryLabel = {
+                            val hint = if (preset == OfflineStorageLimit.FOUR_GB) "Default" else null
+                            if (hint != null) Text(hint, maxLines = 1)
+                        },
+                        toggleControl = { RadioButton(selected = settings.offlineStorageLimit == preset) },
                         colors = ToggleChipDefaults.toggleChipColors()
                     )
                 }

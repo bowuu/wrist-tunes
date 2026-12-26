@@ -18,12 +18,15 @@ import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaPlaylist
 import io.github.wristtunes.data.model.MediaStation
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.OfflineStorageLimit
 import io.github.wristtunes.data.model.PinChallenge
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.SavedServerConnection
 import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
+import io.github.wristtunes.data.offline.PlaylistDiffSync
+import io.github.wristtunes.data.offline.StorageGuard
 import io.github.wristtunes.data.repository.PinPollState
 import io.github.wristtunes.data.repository.ServerSelectionResult
 import io.github.wristtunes.data.update.AvailableUpdate
@@ -64,7 +67,13 @@ sealed interface AuthUiState {
 data class OfflineStorageUiState(
     val usedBytes: Long = 0L,
     val availableBytes: Long = 0L,
-    val trackCount: Int = 0
+    val trackCount: Int = 0,
+    val limit: OfflineStorageLimit = OfflineStorageLimit.FOUR_GB
+)
+
+data class PendingLteDownload(
+    val trackCount: Int,
+    val action: () -> Unit
 )
 
 data class TrackListPaginationState(
@@ -84,6 +93,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val settingsRepository = container.settingsRepository
     private val offlineRepository = container.offlineRepository
     private val syncQueueManager = container.syncQueueManager
+    private val streamCacheManager = container.streamCacheManager
     private val appSelfUpdater = container.appSelfUpdater
     val downloadController = container.downloadController
     val playbackController = container.playbackController
@@ -132,14 +142,18 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     val pendingRatingCount: StateFlow<Int> = syncQueueManager.pendingRatingCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    val streamCacheUsedBytes: StateFlow<Long> = streamCacheManager.usedBytes
+
     val offlineStorage: StateFlow<OfflineStorageUiState> = combine(
         offlineRepository.usedBytesFlow,
-        offlineRepository.downloadedKeysFlow
-    ) { used, keys ->
+        offlineRepository.downloadedKeysFlow,
+        settings
+    ) { used, keys, currentSettings ->
         OfflineStorageUiState(
             usedBytes = used,
             availableBytes = offlineRepository.readAvailableBytes(),
-            trackCount = keys.size
+            trackCount = keys.size,
+            limit = currentSettings.offlineStorageLimit
         )
     }.conflate()
         .stateIn(
@@ -193,6 +207,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val _showSpeakerGuardDialog = MutableStateFlow(false)
     val showSpeakerGuardDialog: StateFlow<Boolean> = _showSpeakerGuardDialog.asStateFlow()
 
+    private val _pendingLteDownload = MutableStateFlow<PendingLteDownload?>(null)
+    val pendingLteDownload: StateFlow<PendingLteDownload?> = _pendingLteDownload.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -232,6 +249,58 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         playbackController.setUiActive(true)
         appSelfUpdater.maybeAutoCheckOnForeground(hasValidatedInternet = ::hasValidatedInternet)
         opportunisticallyFlushPendingSync()
+        viewModelScope.launch { streamCacheManager.refreshUsedBytes() }
+    }
+
+    private fun isOnCellularNetwork(): Boolean {
+        val cm = getApplication<Application>()
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
+    fun confirmPendingLteDownload() {
+        val pending = _pendingLteDownload.value ?: return
+        _pendingLteDownload.value = null
+        pending.action()
+    }
+
+    fun dismissPendingLteDownload() {
+        _pendingLteDownload.value = null
+    }
+
+    private fun runWithDownloadGuardrails(
+        tracksToDownload: List<MediaTrack>,
+        bypassLtePrompt: Boolean = false,
+        onAllowed: () -> Unit
+    ) {
+        if (tracksToDownload.isEmpty()) return
+        val currentSettings = settings.value
+        val usedBytes = offlineStorage.value.usedBytes
+        val incomingEstimate = StorageGuard.estimateCollectionBytes(
+            tracks = tracksToDownload,
+            quality = currentSettings.downloadQuality
+        )
+        if (!StorageGuard.canDownload(usedBytes, incomingEstimate, currentSettings.offlineStorageLimit)) {
+            _toastMessage.value = "Storage limit reached (${currentSettings.offlineStorageLimit.shortLabel})"
+            return
+        }
+        if (!bypassLtePrompt && StorageGuard.shouldWarnLargeLteDownload(
+                isCellular = isOnCellularNetwork(),
+                trackCount = tracksToDownload.size,
+                warnEnabled = currentSettings.warnLargeLteDownloads
+            )
+        ) {
+            _pendingLteDownload.value = PendingLteDownload(
+                trackCount = tracksToDownload.size,
+                action = onAllowed
+            )
+            return
+        }
+        onAllowed()
     }
 
     private fun opportunisticallyFlushPendingSync() {
@@ -1149,8 +1218,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _toastMessage.value = "Connect a server first"
             return
         }
-        downloadController.enqueueTrack(track)
-        _toastMessage.value = "Queued ${track.title}"
+        runWithDownloadGuardrails(listOf(track), bypassLtePrompt = true) {
+            downloadController.enqueueTrack(track)
+            _toastMessage.value = "Queued ${track.title}"
+        }
     }
 
     fun downloadCurrentTrack() {
@@ -1179,14 +1250,16 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _toastMessage.value = "Connect a server first"
             return
         }
-        downloadController.enqueueCollection(
-            collectionKey = OfflineCollectionEntity.albumKey(albumKey),
-            collectionType = "album",
-            collectionTitle = title,
-            collectionSubtitle = subtitle,
-            tracks = tracks
-        )
-        _toastMessage.value = "Downloading album"
+        runWithDownloadGuardrails(tracks) {
+            downloadController.enqueueCollection(
+                collectionKey = OfflineCollectionEntity.albumKey(albumKey),
+                collectionType = "album",
+                collectionTitle = title,
+                collectionSubtitle = subtitle,
+                tracks = tracks
+            )
+            _toastMessage.value = "Downloading album"
+        }
     }
 
     fun downloadPlaylist(playlistKey: String, title: String, tracks: List<MediaTrack>) {
@@ -1197,7 +1270,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         val pagination = _trackPagination.value
         if (pagination.isPlaylist && pagination.playlistKey == playlistKey && pagination.hasMore) {
             playlistDownloadJob?.cancel()
-            _toastMessage.value = "Queuing full playlist…"
+            _toastMessage.value = "Checking full playlist…"
             playlistDownloadJob = viewModelScope.launch {
                 val fullResult = runCatching {
                     fetchAllPlaylistTracks(
@@ -1207,28 +1280,175 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 val allTracks = fullResult.getOrDefault(tracks)
+                runWithDownloadGuardrails(allTracks) {
+                    downloadController.enqueueCollection(
+                        collectionKey = OfflineCollectionEntity.playlistKey(playlistKey),
+                        collectionType = "playlist",
+                        collectionTitle = title,
+                        collectionSubtitle = "${allTracks.size} tracks",
+                        tracks = allTracks
+                    )
+                    _toastMessage.value = if (fullResult.isSuccess) {
+                        "Downloading ${allTracks.size} tracks"
+                    } else {
+                        "Full fetch failed; queuing ${allTracks.size} loaded"
+                    }
+                }
+            }
+        } else {
+            runWithDownloadGuardrails(tracks) {
                 downloadController.enqueueCollection(
                     collectionKey = OfflineCollectionEntity.playlistKey(playlistKey),
                     collectionType = "playlist",
                     collectionTitle = title,
-                    collectionSubtitle = "${allTracks.size} tracks",
-                    tracks = allTracks
+                    collectionSubtitle = "${tracks.size} tracks",
+                    tracks = tracks
                 )
-                _toastMessage.value = if (fullResult.isSuccess) {
-                    "Downloading ${allTracks.size} tracks"
-                } else {
-                    "Full fetch failed; queuing ${allTracks.size} loaded"
-                }
+                _toastMessage.value = "Downloading playlist"
             }
-        } else {
-            downloadController.enqueueCollection(
-                collectionKey = OfflineCollectionEntity.playlistKey(playlistKey),
+        }
+    }
+
+    fun syncOfflineCollection(collection: OfflineCollectionEntity) {
+        val rawKey = collection.collectionKey
+        when {
+            rawKey.startsWith("playlist:") -> {
+                syncPlaylistChanges(
+                    playlistKey = rawKey.removePrefix("playlist:"),
+                    title = collection.title
+                )
+            }
+            rawKey.startsWith("album:") -> {
+                syncAlbumChanges(
+                    albumKey = rawKey.removePrefix("album:"),
+                    title = collection.title,
+                    subtitle = collection.subtitle
+                )
+            }
+        }
+    }
+
+    fun syncPlaylistChanges(playlistKey: String, title: String) {
+        if (!settings.value.hasServerCredentials) {
+            _toastMessage.value = "Connect a server first"
+            return
+        }
+        val collectionKey = OfflineCollectionEntity.playlistKey(playlistKey)
+        playlistDownloadJob?.cancel()
+        _toastMessage.value = "Syncing changes…"
+        playlistDownloadJob = viewModelScope.launch {
+            val remoteTracks = runCatching {
+                fetchAllPlaylistTracks(playlistKey = playlistKey, initial = emptyList(), totalHint = null)
+            }.getOrElse { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                _toastMessage.value = err.message ?: "Sync failed"
+                return@launch
+            }
+            applyIncrementalDiffSync(
+                collectionKey = collectionKey,
                 collectionType = "playlist",
-                collectionTitle = title,
-                collectionSubtitle = "${tracks.size} tracks",
-                tracks = tracks
+                title = title,
+                subtitle = "${remoteTracks.size} tracks",
+                remoteTracks = remoteTracks
             )
-            _toastMessage.value = "Downloading playlist"
+        }
+    }
+
+    fun syncAlbumChanges(albumKey: String, title: String, subtitle: String) {
+        if (!settings.value.hasServerCredentials) {
+            _toastMessage.value = "Connect a server first"
+            return
+        }
+        val collectionKey = OfflineCollectionEntity.albumKey(albumKey)
+        playlistDownloadJob?.cancel()
+        _toastMessage.value = "Syncing album…"
+        playlistDownloadJob = viewModelScope.launch {
+            val remoteTracks = runCatching {
+                authRepository.executeWithFailover { url, token ->
+                    api.getAlbumTracks(url, token, albumKey)
+                }
+            }.getOrElse { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                _toastMessage.value = err.message ?: "Sync failed"
+                return@launch
+            }
+            applyIncrementalDiffSync(
+                collectionKey = collectionKey,
+                collectionType = "album",
+                title = title,
+                subtitle = subtitle,
+                remoteTracks = remoteTracks
+            )
+        }
+    }
+
+    private suspend fun applyIncrementalDiffSync(
+        collectionKey: String,
+        collectionType: String,
+        title: String,
+        subtitle: String,
+        remoteTracks: List<MediaTrack>
+    ) {
+        val localInCollection = offlineRepository.getTracksForCollection(collectionKey).map { it.ratingKey }
+        val validLocalKeys = offlineRepository.getAllOfflineTracks()
+            .filter { track ->
+                val path = track.localFilePath
+                !path.isNullOrBlank() && java.io.File(path).let { it.exists() && it.length() > 0L }
+            }
+            .map { it.ratingKey }
+            .toSet()
+
+        val diff = PlaylistDiffSync.compute(
+            localCollectionKeys = localInCollection,
+            allValidLocalTrackKeys = validLocalKeys,
+            remoteTracks = remoteTracks
+        )
+
+        val positionsByKey = diff.orderedEntries.toMap()
+        val linkTasks = diff.alreadyDownloadedElsewhere.map { (track, pos) -> track to pos }
+        if (linkTasks.isNotEmpty()) {
+            downloadController.enqueueTracksWithPositions(
+                collectionKey = collectionKey,
+                collectionType = collectionType,
+                collectionTitle = title,
+                collectionSubtitle = subtitle,
+                collectionTrackCount = diff.orderedEntries.size,
+                tracksWithPositions = linkTasks
+            )
+        }
+
+        // Only update/prune cross-refs for removed + unchanged entries immediately; newly
+        // downloaded tracks add their cross-refs atomically as they complete.
+        val existingOrdered = diff.orderedEntries.filter { (key, _) ->
+            key in validLocalKeys
+        }
+        offlineRepository.syncCollectionCrossRefsAndPrune(
+            collectionKey = collectionKey,
+            newTitle = title,
+            newSubtitle = subtitle,
+            orderedKeys = existingOrdered,
+            toRemoveKeys = diff.toRemoveKeys
+        )
+
+        if (diff.toDownload.isNotEmpty()) {
+            val newWithPositions = diff.toDownload.mapNotNull { track ->
+                positionsByKey[track.ratingKey]?.let { pos -> track to pos }
+            }
+            runWithDownloadGuardrails(diff.toDownload) {
+                downloadController.enqueueTracksWithPositions(
+                    collectionKey = collectionKey,
+                    collectionType = collectionType,
+                    collectionTitle = title,
+                    collectionSubtitle = subtitle,
+                    collectionTrackCount = diff.orderedEntries.size,
+                    tracksWithPositions = newWithPositions
+                )
+                _toastMessage.value = "+${diff.addedCount} added, -${diff.removedCount} removed"
+            }
+        } else if (diff.removedCount > 0 || diff.alreadyDownloadedElsewhere.isNotEmpty()) {
+            _toastMessage.value = "Synced (-${diff.removedCount}, linked ${diff.alreadyDownloadedElsewhere.size})"
+        } else {
+            _toastMessage.value = "Already in sync"
         }
     }
 
@@ -1297,6 +1517,25 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleRequireBluetooth() {
         viewModelScope.launch {
             settingsRepository.setRequireBluetooth(!settings.value.requireBluetoothForPlayback)
+        }
+    }
+
+    fun setOfflineStorageLimit(limit: OfflineStorageLimit) {
+        viewModelScope.launch {
+            settingsRepository.setOfflineStorageLimit(limit)
+        }
+    }
+
+    fun toggleWarnLargeLteDownloads() {
+        viewModelScope.launch {
+            settingsRepository.setWarnLargeLteDownloads(!settings.value.warnLargeLteDownloads)
+        }
+    }
+
+    fun clearStreamCache() {
+        viewModelScope.launch {
+            streamCacheManager.clear()
+            _toastMessage.value = "Cleared stream cache"
         }
     }
 

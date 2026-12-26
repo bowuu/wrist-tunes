@@ -24,6 +24,7 @@ import io.github.wristtunes.ui.screens.AlbumsScreen
 import io.github.wristtunes.ui.screens.ArtistsScreen
 import io.github.wristtunes.ui.screens.DownloadedScreen
 import io.github.wristtunes.ui.screens.HomeScreen
+import io.github.wristtunes.ui.screens.LteDownloadConfirmDialog
 import io.github.wristtunes.ui.screens.ManualServerScreen
 import io.github.wristtunes.ui.screens.PinAuthScreen
 import io.github.wristtunes.ui.screens.PlayerWatchScreen
@@ -96,6 +97,7 @@ fun WristTunesNavHost(
     val playbackError by playbackErrorFlow.collectAsStateWithLifecycle(initialValue = null)
     val downloadError by downloadErrorFlow.collectAsStateWithLifecycle(initialValue = null)
     val showSpeakerGuard by viewModel.showSpeakerGuardDialog.collectAsStateWithLifecycle()
+    val pendingLteDownload by viewModel.pendingLteDownload.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val favoriteOverrides by viewModel.favoriteOverrides.collectAsStateWithLifecycle()
     val settingsForDialogs by viewModel.settings.collectAsStateWithLifecycle()
@@ -239,9 +241,11 @@ fun WristTunesNavHost(
             composable(Routes.DOWNLOADED) {
                 val offlineCollections by viewModel.offlineCollections.collectAsStateWithLifecycle()
                 val offlineStorage by viewModel.offlineStorage.collectAsStateWithLifecycle()
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
                 DownloadedScreen(
                     collections = offlineCollections,
                     storage = offlineStorage,
+                    canSync = settings.hasServerCredentials,
                     onPlayAllOffline = {
                         viewModel.requestPlayAllOffline {
                             navController.navigate(Routes.PLAYER)
@@ -258,6 +262,7 @@ fun WristTunesNavHost(
                             )
                         }
                     },
+                    onSyncCollection = { collection -> viewModel.syncOfflineCollection(collection) },
                     onDeleteCollection = { key -> viewModel.deleteOfflineCollection(key) },
                     onDeleteAll = { viewModel.deleteAllOffline() }
                 )
@@ -442,6 +447,12 @@ fun WristTunesNavHost(
                         val artist = tracks.firstOrNull()?.artist ?: "Album"
                         viewModel.downloadAlbum(albumKey, albumTitle, artist, tracks)
                     },
+                    onSyncChanges = if (settingsForDialogs.hasServerCredentials) {
+                        { tracks ->
+                            val artist = tracks.firstOrNull()?.artist ?: "Album"
+                            viewModel.syncAlbumChanges(albumKey, albumTitle, artist)
+                        }
+                    } else null,
                     onDownloadTrack = { track -> viewModel.downloadTrack(track) },
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = false
@@ -497,6 +508,9 @@ fun WristTunesNavHost(
                     onDownloadAll = { tracks ->
                         viewModel.downloadPlaylist(playlistKey, playlistTitle, tracks)
                     },
+                    onSyncChanges = if (settingsForDialogs.hasServerCredentials) {
+                        { _ -> viewModel.syncPlaylistChanges(playlistKey, playlistTitle) }
+                    } else null,
                     onDownloadTrack = { track -> viewModel.downloadTrack(track) },
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = false
@@ -591,14 +605,21 @@ fun WristTunesNavHost(
 
             composable(Routes.SETTINGS) {
                 val settings by viewModel.settings.collectAsStateWithLifecycle()
+                val storage by viewModel.offlineStorage.collectAsStateWithLifecycle()
+                val streamCacheBytes by viewModel.streamCacheUsedBytes.collectAsStateWithLifecycle()
                 val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                 val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
                 SettingsScreen(
                     settings = settings,
+                    storage = storage,
+                    streamCacheBytes = streamCacheBytes,
                     updateState = updateState,
                     availableUpdate = availableUpdate,
                     onSelectStreamQuality = { viewModel.setStreamQuality(it) },
                     onSelectDownloadQuality = { viewModel.setDownloadQuality(it) },
+                    onSelectStorageLimit = { viewModel.setOfflineStorageLimit(it) },
+                    onToggleWarnLargeLteDownloads = { viewModel.toggleWarnLargeLteDownloads() },
+                    onClearStreamCache = { viewModel.clearStreamCache() },
                     onToggleLoudnessLeveling = { viewModel.toggleLoudnessLeveling() },
                     onToggleRequireBluetooth = { viewModel.toggleRequireBluetooth() },
                     onCheckForUpdates = { viewModel.checkForUpdates() },
@@ -636,6 +657,14 @@ fun WristTunesNavHost(
         onConnectBluetooth = { viewModel.openBluetoothOutputPicker() },
         onPlayOnSpeaker = { viewModel.confirmPlayOnSpeaker() },
         onDismiss = { viewModel.dismissSpeakerGuard() }
+    )
+
+    val ltePrompt = pendingLteDownload
+    LteDownloadConfirmDialog(
+        show = ltePrompt != null,
+        trackCount = ltePrompt?.trackCount ?: 0,
+        onConfirm = { viewModel.confirmPendingLteDownload() },
+        onDismiss = { viewModel.dismissPendingLteDownload() }
     )
 
     val selectedActionTrack = actionTrack

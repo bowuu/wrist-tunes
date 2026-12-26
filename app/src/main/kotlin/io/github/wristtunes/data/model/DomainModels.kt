@@ -43,6 +43,23 @@ enum class DownloadQuality(
     }
 }
 
+enum class OfflineStorageLimit(
+    val limitBytes: Long?,
+    val label: String,
+    val shortLabel: String
+) {
+    ONE_GB(1L * 1024L * 1024L * 1024L, "1 GB", "1 GB"),
+    TWO_GB(2L * 1024L * 1024L * 1024L, "2 GB", "2 GB"),
+    FOUR_GB(4L * 1024L * 1024L * 1024L, "4 GB", "4 GB"),
+    EIGHT_GB(8L * 1024L * 1024L * 1024L, "8 GB", "8 GB"),
+    UNLIMITED(null, "Unlimited", "No limit");
+
+    companion object {
+        fun fromStored(value: String?): OfflineStorageLimit =
+            entries.firstOrNull { it.name == value } ?: FOUR_GB
+    }
+}
+
 data class LibrarySection(
     val id: String,
     val title: String,
@@ -152,6 +169,8 @@ data class AppSettings(
     val downloadQuality: DownloadQuality = DownloadQuality.HIGH,
     val loudnessLevelingEnabled: Boolean = true,
     val requireBluetoothForPlayback: Boolean = true,
+    val offlineStorageLimit: OfflineStorageLimit = OfflineStorageLimit.FOUR_GB,
+    val warnLargeLteDownloads: Boolean = true,
     val clientIdentifier: String = "",
     val savedServers: List<SavedServer> = emptyList(),
     val lastPlayedTrackKey: String = "",

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,8 +52,10 @@ import java.io.File
 fun DownloadedScreen(
     collections: List<OfflineCollectionEntity>,
     storage: OfflineStorageUiState,
+    canSync: Boolean = false,
     onPlayAllOffline: () -> Unit,
     onOpenCollection: (OfflineCollectionEntity) -> Unit,
+    onSyncCollection: (OfflineCollectionEntity) -> Unit = {},
     onDeleteCollection: (String) -> Unit,
     onDeleteAll: () -> Unit
 ) {
@@ -75,8 +78,13 @@ fun DownloadedScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "${FormatUtils.formatBytes(storage.usedBytes)} used · " +
-                            "${FormatUtils.formatBytes(storage.availableBytes)} free",
+                        text = buildString {
+                            append(FormatUtils.formatBytes(storage.usedBytes))
+                            if (storage.limit.limitBytes != null) {
+                                append(" / ${storage.limit.shortLabel}")
+                            }
+                            append(" · ${FormatUtils.formatBytes(storage.availableBytes)} free")
+                        },
                         style = MaterialTheme.typography.caption2,
                         color = WristTunesPalette.Primary,
                         textAlign = TextAlign.Center
@@ -145,7 +153,21 @@ fun DownloadedScreen(
                             },
                             colors = ChipDefaults.secondaryChipColors()
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        if (canSync && (item.type == "playlist" || item.type == "album")) {
+                            Spacer(modifier = Modifier.width(3.dp))
+                            CompactButton(
+                                onClick = { onSyncCollection(item) },
+                                colors = ButtonDefaults.secondaryButtonColors()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Sync,
+                                    contentDescription = "Sync ${item.title}",
+                                    tint = WristTunesPalette.Primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(3.dp))
                         CompactButton(
                             onClick = { onDeleteCollection(item.collectionKey) },
                             colors = ButtonDefaults.secondaryButtonColors()
@@ -154,7 +176,7 @@ fun DownloadedScreen(
                                 imageVector = Icons.Rounded.Delete,
                                 contentDescription = "Delete ${item.title}",
                                 tint = WristTunesPalette.Error,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }

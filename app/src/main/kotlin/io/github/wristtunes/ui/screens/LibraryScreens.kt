@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -364,6 +365,25 @@ fun TrackListScreen(
                                     // Balance Shuffle on the left so Play stays dead-center.
                                     Spacer(modifier = Modifier.size(44.dp))
                                 }
+                            }
+                        }
+
+                        if (onSyncChanges != null && !isOfflineMode) {
+                            item {
+                                Chip(
+                                    onClick = { onSyncChanges(tracks) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Sync Changes", maxLines = 1) },
+                                    secondaryLabel = { Text("Diff by track ID", maxLines = 1) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Sync,
+                                            contentDescription = null,
+                                            tint = WristTunesPalette.Primary
+                                        )
+                                    },
+                                    colors = ChipDefaults.secondaryChipColors()
+                                )
                             }
                         }
 

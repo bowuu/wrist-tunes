@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
@@ -346,6 +347,55 @@ fun TrackActionsDialog(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun LteDownloadConfirmDialog(
+    show: Boolean,
+    trackCount: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(showDialog = show, onDismissRequest = onDismiss) {
+        Alert(
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.CellTower,
+                    contentDescription = null,
+                    tint = WristTunesPalette.Secondary
+                )
+            },
+            title = {
+                Text(
+                    text = "Download $trackCount tracks over LTE?",
+                    textAlign = TextAlign.Center
+                )
+            },
+            negativeButton = {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.secondaryButtonColors()
+                ) {
+                    Text("Cancel", style = MaterialTheme.typography.caption2)
+                }
+            },
+            positiveButton = {
+                Button(
+                    onClick = onConfirm,
+                    colors = ButtonDefaults.primaryButtonColors()
+                ) {
+                    Text("Download", style = MaterialTheme.typography.caption2)
+                }
+            }
+        ) {
+            Text(
+                text = "Large downloads over cellular can use data and battery.",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.caption3,
+                color = WristTunesPalette.OnSurfaceMuted
+            )
         }
     }
 }

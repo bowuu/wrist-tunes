@@ -13,6 +13,7 @@ import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
+import io.github.wristtunes.data.model.OfflineStorageLimit
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.update.AvailableUpdate
@@ -87,6 +88,8 @@ class SettingsRepository(
             downloadQuality = DownloadQuality.fromStored(prefs[KEY_DOWNLOAD_QUALITY]),
             loudnessLevelingEnabled = prefs[KEY_LOUDNESS_LEVELING] ?: true,
             requireBluetoothForPlayback = prefs[KEY_REQUIRE_BLUETOOTH] ?: true,
+            offlineStorageLimit = OfflineStorageLimit.fromStored(prefs[KEY_OFFLINE_STORAGE_LIMIT]),
+            warnLargeLteDownloads = prefs[KEY_WARN_LARGE_LTE_DOWNLOADS] ?: true,
             clientIdentifier = prefs[KEY_CLIENT_ID].orEmpty(),
             savedServers = savedServers,
             lastPlayedTrackKey = prefs[KEY_LAST_TRACK_KEY].orEmpty(),
@@ -257,6 +260,18 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setOfflineStorageLimit(limit: OfflineStorageLimit) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_OFFLINE_STORAGE_LIMIT] = limit.name
+        }
+    }
+
+    suspend fun setWarnLargeLteDownloads(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_WARN_LARGE_LTE_DOWNLOADS] = enabled
+        }
+    }
+
     suspend fun setAutoCheckUpdates(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_AUTO_CHECK_UPDATES] = enabled
@@ -324,6 +339,8 @@ class SettingsRepository(
         private val KEY_DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
         private val KEY_LOUDNESS_LEVELING = booleanPreferencesKey("loudness_leveling_enabled")
         private val KEY_REQUIRE_BLUETOOTH = booleanPreferencesKey("require_bluetooth")
+        private val KEY_OFFLINE_STORAGE_LIMIT = stringPreferencesKey("offline_storage_limit")
+        private val KEY_WARN_LARGE_LTE_DOWNLOADS = booleanPreferencesKey("warn_large_lte_downloads")
         private val KEY_CLIENT_ID = stringPreferencesKey("client_identifier")
         private val KEY_SAVED_SERVERS = stringPreferencesKey("saved_servers_json")
         private val KEY_MANUAL_SIGN_OUT = booleanPreferencesKey("manual_sign_out")

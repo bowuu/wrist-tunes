@@ -115,6 +115,29 @@ class DownloadController(
         enqueueTasks(tasks)
     }
 
+    fun enqueueTracksWithPositions(
+        collectionKey: String,
+        collectionType: String,
+        collectionTitle: String,
+        collectionSubtitle: String,
+        collectionTrackCount: Int,
+        tracksWithPositions: List<Pair<MediaTrack, Int>>
+    ) {
+        if (tracksWithPositions.isEmpty()) return
+        val tasks = tracksWithPositions.map { (track, position) ->
+            DownloadTask(
+                track = track,
+                collectionKey = collectionKey,
+                collectionType = collectionType,
+                collectionTitle = collectionTitle,
+                collectionSubtitle = collectionSubtitle,
+                collectionTrackCount = collectionTrackCount,
+                position = position
+            )
+        }
+        enqueueTasks(tasks)
+    }
+
     private fun enqueueTasks(tasks: List<DownloadTask>) {
         if (tasks.isEmpty()) return
         val addedCount: Int
@@ -363,11 +386,18 @@ class OfflineDownloadService : Service() {
                     title = task.collectionTitle,
                     subtitle = task.collectionSubtitle,
                     localThumbPath = existing.localThumbPath,
-                    trackCount = 1
+                    trackCount = task.collectionTrackCount
                 ),
                 position = task.position
             )
             return
+        }
+
+        // Enforce Offline Storage Limit before pulling any new bytes over network/cache.
+        val usedBytes = offlineRepository.usedBytesFlow.first()
+        val estimateBytes = StorageGuard.estimateTrackBytes(task.track, quality)
+        if (!StorageGuard.canDownload(usedBytes, estimateBytes, settings.offlineStorageLimit)) {
+            throw IllegalStateException("Storage cap (${settings.offlineStorageLimit.shortLabel}) reached")
         }
 
         val triedBaseUrls = mutableSetOf<String>()
