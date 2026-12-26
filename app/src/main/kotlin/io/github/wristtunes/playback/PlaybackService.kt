@@ -23,6 +23,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
@@ -34,6 +35,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import io.github.wristtunes.MainActivity
 import io.github.wristtunes.R
 import io.github.wristtunes.WristTunesApp
+import io.github.wristtunes.complication.NowPlayingSnapshot
+import io.github.wristtunes.complication.NowPlayingSnapshotHolder
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.offline.LocalTrackRecord
 import io.github.wristtunes.data.offline.OfflineRepository
@@ -59,6 +62,18 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.io.IOException
 import kotlin.random.Random
+
+internal object NetworkRetryBackoff {
+    const val MAX_ATTEMPTS = 4
+    private const val BASE_DELAY_MS = 1_000L
+    private const val MAX_DELAY_MS = 8_000L
+
+    fun delayForAttemptMs(attempt: Int): Long? {
+        if (attempt < 0 || attempt >= MAX_ATTEMPTS) return null
+        val shifted = BASE_DELAY_MS shl attempt.coerceAtMost(4)
+        return shifted.coerceAtMost(MAX_DELAY_MS)
+    }
+}
 
 internal object PlaybackServiceHelpers {
     const val NEAR_EOF_TOLERANCE_MS = 5_000L
@@ -149,6 +164,8 @@ class PlaybackService : MediaLibraryService() {
     private var loudnessLevelingEnabled: Boolean = true
     private var pendingNetworkRetryMediaId: String? = null
     private var pendingNetworkRetryPositionMs: Long = 0L
+    private var networkRetryAttempt: Int = 0
+    private var networkRetryJob: Job? = null
     private var retriedOnNetwork: Network? = null
     private var lastQueueMediaIds: List<String> = emptyList()
     private lateinit var connectivityManager: ConnectivityManager
@@ -178,6 +195,9 @@ class PlaybackService : MediaLibraryService() {
                 if (switched) {
                     app.container.httpClient.connectionPool.evictAll()
                 }
+                if (switched || isValidated) {
+                    opportunisticallyFlushOfflineSync()
+                }
                 withContext(Dispatchers.Main.immediate) {
                     if (!::player.isInitialized) return@withContext
                     updateWakeModeFor(player.currentMediaItem)
@@ -198,6 +218,7 @@ class PlaybackService : MediaLibraryService() {
             serviceScope.launch {
                 if (regainedInternet) {
                     app.container.httpClient.connectionPool.evictAll()
+                    opportunisticallyFlushOfflineSync()
                 }
                 withContext(Dispatchers.Main.immediate) {
                     if (!isValidated) {
@@ -236,8 +257,14 @@ class PlaybackService : MediaLibraryService() {
         isOnWifi = activeNetwork?.let(::hasWifiTransport) ?: false
         lastNetworkWasValidated = hasValidatedInternet()
 
+        val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(MIN_LOADABLE_RETRY_COUNT) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val base = NetworkRetryBackoff.delayForAttemptMs((loadErrorInfo.errorCount - 1).coerceAtLeast(0))
+                return base ?: C.TIME_UNSET
+            }
+        }
         val mediaSourceFactory = DefaultMediaSourceFactory(streamCacheManager.playbackDataSourceFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(MIN_LOADABLE_RETRY_COUNT))
+            .setLoadErrorHandlingPolicy(loadErrorPolicy)
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -284,6 +311,15 @@ class PlaybackService : MediaLibraryService() {
             connectivityManager.registerDefaultNetworkCallback(networkCallback)
         }.isSuccess
 
+        app.container.sleepTimerController.setOnExpireListener {
+            serviceScope.launch(Dispatchers.Main.immediate) {
+                if (::player.isInitialized) {
+                    player.pause()
+                    pushComplicationSnapshot()
+                }
+            }
+        }
+
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
@@ -299,7 +335,7 @@ class PlaybackService : MediaLibraryService() {
                     reportCurrentTimelineState("paused")
                     persistActiveQueueSnapshot(immediate = true)
                 }
-                WristTunesSurfaceUpdater.requestComplicationUpdate(this@PlaybackService)
+                pushComplicationSnapshot()
                 updateWakeModeFor(player.currentMediaItem)
                 updateIdleStopSchedule()
             }
@@ -349,12 +385,21 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) {
+                    cancelNetworkRetryJob()
+                }
+                pushComplicationSnapshot()
                 updateWakeModeFor(player.currentMediaItem)
                 updateIdleStopSchedule()
             }
 
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                pushComplicationSnapshot()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY && player.isPlaying) {
+                    clearPendingNetworkRetry()
                     scheduleLookaheadPreCacheIfReady()
                     scheduleScrobbleThresholdCheck()
                 } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
@@ -363,21 +408,40 @@ class PlaybackService : MediaLibraryService() {
                     cancelScrobbleThresholdCheck()
                     if (playbackState == Player.STATE_ENDED) {
                         maybeRecordScrobbleForCurrent(ended = true)
+                        if (app.container.sleepTimerController.onTrackBoundary()) {
+                            player.pause()
+                            pushComplicationSnapshot()
+                            updateWakeModeFor(player.currentMediaItem)
+                            updateIdleStopSchedule()
+                            return
+                        }
                         // Guard against premature EOS on Plex live-transcode streams stalling the queue.
                         if (player.playWhenReady && player.hasNextMediaItem()) {
                             player.seekToNextMediaItem()
                             player.prepare()
                             player.play()
+                            pushComplicationSnapshot()
                             return
                         }
                         reportCurrentTimelineState("stopped")
                     }
                 }
+                pushComplicationSnapshot()
                 updateWakeModeFor(player.currentMediaItem)
                 updateIdleStopSchedule()
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    app.container.sleepTimerController.onTrackBoundary()
+                ) {
+                    player.pause()
+                    player.seekTo(0L)
+                    pushComplicationSnapshot()
+                    updateWakeModeFor(mediaItem)
+                    updateIdleStopSchedule()
+                    return
+                }
                 if (mediaItem?.mediaId != failoverMediaId) {
                     failoverJob?.cancel()
                     failoverJob = null
@@ -392,6 +456,7 @@ class PlaybackService : MediaLibraryService() {
                 if (!StreamCacheKeys.isRemoteScheme(mediaItem?.localConfiguration?.uri?.scheme)) {
                     stopOnlineTimelineReporting()
                 }
+                pushComplicationSnapshot()
                 updateWakeModeFor(mediaItem)
                 applyLoudnessLeveling(mediaItem)
                 if (player.playbackState == Player.STATE_READY && player.isPlaying) {
@@ -404,6 +469,7 @@ class PlaybackService : MediaLibraryService() {
                 if (mediaItem != null) {
                     val extras = mediaItem.mediaMetadata.extras
                     val offlineOnly = extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false
+                    val recentTrack = MediaItemFactory.toMediaTrack(mediaItem)
                     serviceScope.launch {
                         settingsRepository.updateLastPlayed(
                             trackKey = mediaItem.mediaId,
@@ -412,7 +478,8 @@ class PlaybackService : MediaLibraryService() {
                             album = mediaItem.mediaMetadata.albumTitle?.toString().orEmpty(),
                             offlineOnly = offlineOnly
                         )
-                        WristTunesSurfaceUpdater.requestAllUpdates(this@PlaybackService)
+                        runCatching { offlineRepository.recordRecentPlayed(recentTrack) }
+                        WristTunesSurfaceUpdater.requestTileUpdate(this@PlaybackService)
                     }
                 }
             }
@@ -650,13 +717,44 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun scheduleNetworkRetry(mediaId: String, positionMs: Long) {
+        if (pendingNetworkRetryMediaId != mediaId) {
+            networkRetryAttempt = 0
+        }
         pendingNetworkRetryMediaId = mediaId
-        pendingNetworkRetryPositionMs = positionMs
+        pendingNetworkRetryPositionMs = positionMs.coerceAtLeast(0L)
+        val delayMs = NetworkRetryBackoff.delayForAttemptMs(networkRetryAttempt) ?: return
+        networkRetryAttempt++
+        networkRetryJob?.cancel()
+        networkRetryJob = serviceScope.launch {
+            delay(delayMs)
+            app.container.httpClient.connectionPool.evictAll()
+            withContext(Dispatchers.Main.immediate) {
+                if (!::player.isInitialized || !player.playWhenReady) return@withContext
+                val current = player.currentMediaItem ?: return@withContext
+                if (current.mediaId != mediaId ||
+                    StreamCacheKeys.isLocalScheme(current.localConfiguration?.uri?.scheme) ||
+                    player.playerError == null
+                ) {
+                    return@withContext
+                }
+                val resumeMs = pendingNetworkRetryPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
+                player.seekTo(player.currentMediaItemIndex, resumeMs)
+                player.prepare()
+                player.play()
+            }
+        }
+    }
+
+    private fun cancelNetworkRetryJob() {
+        networkRetryJob?.cancel()
+        networkRetryJob = null
     }
 
     private fun clearPendingNetworkRetry() {
+        cancelNetworkRetryJob()
         pendingNetworkRetryMediaId = null
         pendingNetworkRetryPositionMs = 0L
+        networkRetryAttempt = 0
         retriedOnNetwork = null
     }
 
@@ -671,11 +769,37 @@ class PlaybackService : MediaLibraryService() {
         ) {
             return
         }
+        cancelNetworkRetryJob()
         retriedOnNetwork = newNetwork
         val resumeMs = pendingNetworkRetryPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
         player.seekTo(player.currentMediaItemIndex, resumeMs)
         player.prepare()
         player.play()
+    }
+
+    private fun pushComplicationSnapshot(force: Boolean = false) {
+        if (!::player.isInitialized) return
+        val item = player.currentMediaItem
+        val snapshot = NowPlayingSnapshot(
+            hasActiveItem = item != null,
+            title = item?.mediaMetadata?.title?.toString().orEmpty(),
+            artist = item?.mediaMetadata?.artist?.toString().orEmpty(),
+            isPlaying = PlaybackIntentPolicy.isEffectivelyPlaying(
+                playWhenReady = player.playWhenReady,
+                playbackState = player.playbackState
+            )
+        )
+        WristTunesSurfaceUpdater.requestComplicationUpdateIfChanged(
+            context = this@PlaybackService,
+            snapshot = snapshot,
+            force = force
+        )
+    }
+
+    private suspend fun opportunisticallyFlushOfflineSync() {
+        val settings = runCatching { settingsRepository.settingsFlow.first() }.getOrNull() ?: return
+        if (!settings.hasServerCredentials || !hasValidatedInternet()) return
+        runCatching { syncQueueManager.flushPendingMutations() }
     }
 
     private fun hasWifiTransport(network: Network): Boolean = runCatching {
@@ -1188,6 +1312,22 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         persistActiveQueueSnapshot(immediate = true)
+        app.container.sleepTimerController.setOnExpireListener(null)
+        if (::player.isInitialized) {
+            val item = player.currentMediaItem
+            WristTunesSurfaceUpdater.requestComplicationUpdateIfChanged(
+                context = this,
+                snapshot = NowPlayingSnapshot(
+                    hasActiveItem = item != null,
+                    title = item?.mediaMetadata?.title?.toString().orEmpty(),
+                    artist = item?.mediaMetadata?.artist?.toString().orEmpty(),
+                    isPlaying = false
+                )
+            )
+        } else {
+            NowPlayingSnapshotHolder.clear()
+        }
+        cancelNetworkRetryJob()
         if (networkCallbackRegistered) {
             runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
             networkCallbackRegistered = false

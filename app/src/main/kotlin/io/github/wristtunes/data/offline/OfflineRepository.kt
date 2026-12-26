@@ -235,6 +235,23 @@ class OfflineRepository(
             dao.deletePendingRatingIfUnchanged(ratingKey, expectedTimestamp)
         }
 
+    val recentPlayedFlow: Flow<List<MediaTrack>> = dao.observeRecentPlayedTracks().map { list ->
+        list.map { it.toMediaTrack() }
+    }
+
+    suspend fun getRecentPlayedTracks(limit: Int = 50): List<MediaTrack> = withContext(Dispatchers.IO) {
+        dao.getRecentPlayedTracks(limit).map { it.toMediaTrack() }
+    }
+
+    suspend fun recordRecentPlayed(track: MediaTrack, playedAtEpochMs: Long = System.currentTimeMillis()) =
+        withContext(Dispatchers.IO) {
+            if (track.ratingKey.isBlank()) return@withContext
+            dao.recordRecentPlayed(
+                entity = RecentPlayedTrackEntity.fromMediaTrack(track, playedAtEpochMs),
+                keepCount = MAX_RECENT_PLAYED_HISTORY
+            )
+        }
+
     suspend fun syncCollectionCrossRefsAndPrune(
         collectionKey: String,
         newTitle: String,
@@ -292,6 +309,7 @@ class OfflineRepository(
 
     companion object {
         private const val SQL_IN_CLAUSE_CHUNK_SIZE = 500
+        private const val MAX_RECENT_PLAYED_HISTORY = 50
         const val SCROBBLE_DEDUP_WINDOW_MS = 60_000L
     }
 }

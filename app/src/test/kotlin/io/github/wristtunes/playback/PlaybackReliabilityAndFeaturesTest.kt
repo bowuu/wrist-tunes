@@ -1,0 +1,194 @@
+package io.github.wristtunes.playback
+
+import android.media.AudioDeviceInfo
+import android.os.Build
+import androidx.datastore.preferences.core.mutablePreferencesOf
+import androidx.media3.common.Player
+import androidx.sqlite.db.SupportSQLiteDatabase
+import io.github.wristtunes.data.model.AppSettings
+import io.github.wristtunes.data.offline.OfflineCollectionEntity
+import io.github.wristtunes.data.offline.StorageGuard
+import io.github.wristtunes.data.offline.WristTunesDatabase
+import io.github.wristtunes.data.settings.SettingsRepository
+import io.github.wristtunes.tile.TilePlaylistSelector
+import io.github.wristtunes.ui.util.AlphabetIndexer
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.lang.reflect.Proxy
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlaybackReliabilityAndFeaturesTest {
+
+    @Test
+    fun `playback intent policy treats buffering as playing and idle or ended as paused`() {
+        assertTrue(PlaybackIntentPolicy.isEffectivelyPlaying(playWhenReady = true, playbackState = Player.STATE_READY))
+        assertTrue(PlaybackIntentPolicy.isEffectivelyPlaying(playWhenReady = true, playbackState = Player.STATE_BUFFERING))
+        assertFalse(PlaybackIntentPolicy.isEffectivelyPlaying(playWhenReady = false, playbackState = Player.STATE_READY))
+        assertFalse(PlaybackIntentPolicy.isEffectivelyPlaying(playWhenReady = false, playbackState = Player.STATE_BUFFERING))
+        assertFalse(PlaybackIntentPolicy.isEffectivelyPlaying(playWhenReady = true, playbackState = Player.STATE_IDLE))
+        assertFalse(PlaybackIntentPolicy.isEffectivelyPlaying(playWhenReady = true, playbackState = Player.STATE_ENDED))
+    }
+
+    @Test
+    fun `network retry backoff ramps exponentially and caps at max attempts`() {
+        assertEquals(1_000L, NetworkRetryBackoff.delayForAttemptMs(0))
+        assertEquals(2_000L, NetworkRetryBackoff.delayForAttemptMs(1))
+        assertEquals(4_000L, NetworkRetryBackoff.delayForAttemptMs(2))
+        assertEquals(8_000L, NetworkRetryBackoff.delayForAttemptMs(3))
+        assertNull(NetworkRetryBackoff.delayForAttemptMs(4))
+        assertNull(NetworkRetryBackoff.delayForAttemptMs(-1))
+    }
+
+    @Test
+    fun `audio routing guard distinguishes speaker from bluetooth and wired outputs`() {
+        assertTrue(AudioRoutingGuard.shouldPromptSpeakerGuard(requireBluetooth = true, hasExternalOutput = false))
+        assertFalse(AudioRoutingGuard.shouldPromptSpeakerGuard(requireBluetooth = true, hasExternalOutput = true))
+        assertFalse(AudioRoutingGuard.shouldPromptSpeakerGuard(requireBluetooth = false, hasExternalOutput = false))
+
+        assertTrue(AudioRoutingGuard.isExternalOutputType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, Build.VERSION_CODES.R))
+        assertTrue(AudioRoutingGuard.isExternalOutputType(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, Build.VERSION_CODES.R))
+        assertTrue(AudioRoutingGuard.isExternalOutputType(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, Build.VERSION_CODES.R))
+        assertFalse(AudioRoutingGuard.isExternalOutputType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, Build.VERSION_CODES.S))
+        assertTrue(AudioRoutingGuard.isExternalOutputType(AudioDeviceInfo.TYPE_BLE_HEADSET, Build.VERSION_CODES.S))
+        assertFalse(AudioRoutingGuard.isExternalOutputType(AudioDeviceInfo.TYPE_BLE_HEADSET, Build.VERSION_CODES.R))
+    }
+
+    @Test
+    fun `wifi only download guard defaults true and blocks cellular only when enabled`() {
+        assertTrue(AppSettings().downloadOnWifiOnly)
+        val prefs = mutablePreferencesOf()
+        assertTrue(SettingsRepository.readDownloadOnWifiOnly(prefs))
+        SettingsRepository.writeDownloadOnWifiOnly(prefs, false)
+        assertFalse(SettingsRepository.readDownloadOnWifiOnly(prefs))
+
+        assertTrue(StorageGuard.isBlockedByWifiOnly(isCellular = true, isWifi = false, wifiOnlyEnabled = true))
+        assertFalse(StorageGuard.isBlockedByWifiOnly(isCellular = true, isWifi = true, wifiOnlyEnabled = true))
+        assertFalse(StorageGuard.isBlockedByWifiOnly(isCellular = false, isWifi = false, wifiOnlyEnabled = true))
+        assertFalse(StorageGuard.isBlockedByWifiOnly(isCellular = true, isWifi = false, wifiOnlyEnabled = false))
+    }
+
+    @Test
+    fun `tile playlist selector prefers pinned playlists then recent downloaded playlists`() {
+        val offline = listOf(
+            OfflineCollectionEntity("playlist:10", "playlist", "Old Downloaded", "10", createdAtEpochMs = 100L),
+            OfflineCollectionEntity("playlist:20", "playlist", "Newest Downloaded", "20", createdAtEpochMs = 500L),
+            OfflineCollectionEntity("album:99", "album", "Some Album", "Artist", createdAtEpochMs = 999L)
+        )
+
+        val withPinned = TilePlaylistSelector.selectPlaylists(
+            pinnedKeys = setOf("30", "10"),
+            pinnedTitles = mapOf("30" to "Cloud Pin"),
+            offlineCollections = offline,
+            maxItems = 2
+        )
+        assertEquals(listOf("Cloud Pin", "Old Downloaded"), withPinned.map { it.title })
+        assertEquals(listOf("30", "10"), withPinned.map { it.playlistKey })
+
+        val onePinned = TilePlaylistSelector.selectPlaylists(
+            pinnedKeys = setOf("10"),
+            pinnedTitles = emptyMap(),
+            offlineCollections = offline,
+            maxItems = 2
+        )
+        assertEquals(listOf("10", "20"), onePinned.map { it.playlistKey })
+
+        val noPinned = TilePlaylistSelector.selectPlaylists(
+            pinnedKeys = emptySet(),
+            pinnedTitles = emptyMap(),
+            offlineCollections = offline,
+            maxItems = 2
+        )
+        assertEquals(listOf("20", "10"), noPinned.map { it.playlistKey })
+
+        val empty = TilePlaylistSelector.selectPlaylists(
+            pinnedKeys = emptySet(),
+            pinnedTitles = emptyMap(),
+            offlineCollections = emptyList(),
+            maxItems = 2
+        )
+        assertTrue(empty.isEmpty())
+    }
+
+    @Test
+    fun `sleep timer counts down expires cleanly handles end of track and cancels without firing`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        var nowMs = 1_000L
+        var expiredCount = 0
+        val controller = SleepTimerController(
+            scope = scope,
+            clockMs = { nowMs },
+            tickIntervalMs = 1_000L
+        )
+        controller.setOnExpireListener { expiredCount++ }
+
+        controller.start(SleepTimerPreset.MIN_15)
+        assertTrue(controller.state.value.isActive)
+        assertEquals("15:00", controller.state.value.formattedBadge())
+
+        nowMs += 5_000L
+        assertFalse(controller.checkExpiryNow())
+        assertEquals("14:55", controller.state.value.formattedBadge())
+
+        nowMs += 15 * 60_000L
+        assertTrue(controller.checkExpiryNow())
+        assertEquals(1, expiredCount)
+        assertFalse(controller.state.value.isActive)
+
+        // End of track mode pauses only on track boundary.
+        controller.start(SleepTimerPreset.END_OF_TRACK)
+        assertEquals("End of track", controller.state.value.formattedBadge())
+        assertTrue(controller.onTrackBoundary())
+        assertEquals(2, expiredCount)
+        assertFalse(controller.state.value.isActive)
+        assertFalse(controller.onTrackBoundary())
+
+        // Cancel stops pending timed expiry cleanly.
+        controller.start(SleepTimerPreset.MIN_15)
+        controller.cancel()
+        nowMs += 20 * 60_000L
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(2, expiredCount)
+        assertFalse(controller.state.value.isActive)
+    }
+
+    @Test
+    fun `alphabet indexer groups letters sorted with hash last and preserves header offset`() {
+        val titles = listOf("Zebra", "alpha", "123 Beats", "Beta", "ambient", "gamma")
+        val targets = AlphabetIndexer.buildTargets(titles, headerOffset = 3)
+        assertEquals(listOf("A", "B", "G", "Z", "#"), targets.map { it.label })
+        assertEquals(listOf(4, 6, 8, 3, 5), targets.map { it.itemIndex })
+    }
+
+    @Test
+    fun `room migration 3 to 4 creates recent_played_tracks non-destructively`() {
+        val executedSql = mutableListOf<String>()
+        val fakeDb = Proxy.newProxyInstance(
+            SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java)
+        ) { _, method, args ->
+            if (method.name == "execSQL" && args != null && args.isNotEmpty()) {
+                executedSql.add(args[0] as String)
+            }
+            null
+        } as SupportSQLiteDatabase
+
+        WristTunesDatabase.MIGRATION_3_4.migrate(fakeDb)
+
+        assertEquals(1, executedSql.size)
+        val sql = executedSql.first()
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS `recent_played_tracks`"))
+        assertFalse(sql.contains("DROP TABLE", ignoreCase = true))
+        assertFalse(sql.contains("DELETE FROM", ignoreCase = true))
+    }
+}

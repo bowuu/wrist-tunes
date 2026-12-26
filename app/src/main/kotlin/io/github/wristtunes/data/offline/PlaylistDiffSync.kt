@@ -104,4 +104,14 @@ object StorageGuard {
         trackCount: Int,
         warnEnabled: Boolean
     ): Boolean = warnEnabled && isCellular && trackCount > LTE_LARGE_DOWNLOAD_THRESHOLD
+
+    /**
+     * Blocks offline downloads on cellular connections when Wi-Fi-only protection is enabled.
+     * Bluetooth-tethered proxy connections (`isCellular == false`) and Wi-Fi remain allowed.
+     */
+    fun isBlockedByWifiOnly(
+        isCellular: Boolean,
+        isWifi: Boolean,
+        wifiOnlyEnabled: Boolean
+    ): Boolean = wifiOnlyEnabled && isCellular && !isWifi
 }

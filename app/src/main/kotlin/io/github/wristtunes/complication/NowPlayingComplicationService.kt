@@ -2,7 +2,15 @@ package io.github.wristtunes.complication
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.drawable.Icon
+import android.util.Log
+import androidx.core.graphics.createBitmap
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.LongTextComplicationData
@@ -20,10 +28,68 @@ import io.github.wristtunes.R
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.playback.PlaybackService
 import kotlinx.coroutines.flow.first
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * In-memory snapshot updated synchronously by [PlaybackService] before notifying the
+ * complication host so async DataStore writes or lagging MediaController callbacks never
+ * cause stale Play/Pause or track-title renders.
+ */
+data class NowPlayingSnapshot(
+    val hasActiveItem: Boolean,
+    val title: String,
+    val artist: String,
+    val isPlaying: Boolean
+)
+
+object NowPlayingSnapshotHolder {
+    private val current = AtomicReference<NowPlayingSnapshot?>(null)
+
+    fun update(snapshot: NowPlayingSnapshot) {
+        current.set(snapshot)
+    }
+
+    fun get(): NowPlayingSnapshot? = current.get()
+
+    fun clear() {
+        current.set(null)
+    }
+}
+
+/**
+ * Deduplicates complication push requests by `(title, artist, isPlaying)` so Wear OS does
+ * not throttle redundant identical broadcasts while genuine state flips are always delivered.
+ */
+class ComplicationUpdateDeduplicator {
+    private data class Key(val title: String, val artist: String, val isPlaying: Boolean)
+
+    private val last = AtomicReference<Key?>(null)
+
+    fun shouldDispatch(snapshot: NowPlayingSnapshot, force: Boolean = false): Boolean {
+        val next = Key(
+            title = snapshot.title.trim(),
+            artist = snapshot.artist.trim(),
+            isPlaying = snapshot.isPlaying
+        )
+        if (force) {
+            last.set(next)
+            return true
+        }
+        while (true) {
+            val prev = last.get()
+            if (prev == next) return false
+            if (last.compareAndSet(prev, next)) return true
+        }
+    }
+
+    fun reset() {
+        last.set(null)
+    }
+}
 
 /**
  * Lightweight push-updated Watchface Complication showing the active or last-played track
- * title + play state, deep-linking straight into the watch Player screen on tap.
+ * (`Track | Artist`) + full-color state icon, deep-linking straight into the watch Player screen.
  */
 class NowPlayingComplicationService : SuspendingComplicationDataSourceService() {
 
@@ -39,19 +105,41 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
         )
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
+        val snapshot = NowPlayingSnapshotHolder.get()
         val live = app.container.playbackController.uiState.value
         val settings = app.container.settingsRepository.settingsFlow.first()
-        val hasTrack = (live.hasActiveItem && live.title.isNotBlank()) || settings.lastPlayedTitle.isNotBlank()
-        val title = live.title
-            .takeIf { live.hasActiveItem && it.isNotBlank() }
-            ?: settings.lastPlayedTitle.ifBlank { "WristTunes" }
-        val artist = if (hasTrack) {
-            live.artist
-                .takeIf { live.hasActiveItem && it.isNotBlank() }
-                ?: settings.lastPlayedArtist
-        } else {
-            ""
+
+        val title: String
+        val artist: String
+        val isPlaying: Boolean
+
+        when {
+            snapshot != null && snapshot.hasActiveItem && snapshot.title.isNotBlank() -> {
+                title = snapshot.title
+                artist = snapshot.artist
+                isPlaying = snapshot.isPlaying
+            }
+            live.hasActiveItem && live.title.isNotBlank() -> {
+                title = live.title
+                artist = live.artist
+                isPlaying = live.isPlaying
+            }
+            settings.lastPlayedTitle.isNotBlank() -> {
+                title = settings.lastPlayedTitle
+                artist = settings.lastPlayedArtist
+                isPlaying = false
+            }
+            else -> {
+                title = "WristTunes"
+                artist = ""
+                isPlaying = false
+            }
         }
+
+        Log.d(
+            TAG,
+            "onComplicationRequest type=${request.complicationType} playing=$isPlaying title=$title"
+        )
 
         val tapIntent = Intent(this, MainActivity::class.java).apply {
             action = PlaybackService.ACTION_OPEN_PLAYER
@@ -69,7 +157,7 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
             type = request.complicationType,
             title = title,
             artist = artist,
-            isPlaying = live.hasActiveItem && live.isPlaying,
+            isPlaying = isPlaying,
             tapAction = tapPendingIntent
         )
     }
@@ -87,7 +175,8 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
             artist = artist,
             isPlaying = isPlaying
         ) ?: return null
-        val colorIcon = Icon.createWithResource(this, spec.colorIconRes)
+        val colorBitmap = if (isPlaying) playColorBitmap else pauseColorBitmap
+        val colorIcon = Icon.createWithBitmap(colorBitmap)
         val monoIcon = Icon.createWithResource(this, spec.monoIconRes)
         val monoImage = MonochromaticImage.Builder(monoIcon).build()
         val smallImage = SmallImage.Builder(colorIcon, SmallImageType.ICON)
@@ -101,6 +190,7 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
                 contentDescription = contentDesc
             )
                 .apply {
+                    // Omit monochromaticImage so Samsung One UI Watch renders full-color SmallImage.
                     if (spec.includeMonochromaticImage) setMonochromaticImage(monoImage)
                     if (spec.includeSmallImage) setSmallImage(smallImage)
                 }
@@ -138,7 +228,53 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
     }
 
     companion object {
+        private const val TAG = "WristTunesComplication"
         private const val REQUEST_CODE_OPEN_PLAYER = 3001
+        private const val ICON_BITMAP_SIZE_PX = 64
+        const val PLAY_ICON_COLOR_HEX = 0xFF4ADE80.toInt()
+        const val PAUSE_ICON_COLOR_HEX = 0xFFFF6B57.toInt()
+
+        // Cache explicit ARGB_8888 Bitmaps in memory so Watch Face Format cannot treat a
+        // single-path vector drawable as a monochrome tint mask.
+        private val playColorBitmap: Bitmap by lazy {
+            renderPlayBitmap(ICON_BITMAP_SIZE_PX, PLAY_ICON_COLOR_HEX)
+        }
+        private val pauseColorBitmap: Bitmap by lazy {
+            renderPauseBitmap(ICON_BITMAP_SIZE_PX, PAUSE_ICON_COLOR_HEX)
+        }
+
+        private fun renderPlayBitmap(sizePx: Int, color: Int): Bitmap {
+            val bitmap = createBitmap(sizePx, sizePx)
+            val canvas = Canvas(bitmap)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color
+                style = Paint.Style.FILL
+            }
+            val s = sizePx / 24f
+            val path = Path().apply {
+                moveTo(7.5f * s, 5.2f * s)
+                lineTo(19.0f * s, 12.0f * s)
+                lineTo(7.5f * s, 18.8f * s)
+                close()
+            }
+            canvas.drawPath(path, paint)
+            return bitmap
+        }
+
+        private fun renderPauseBitmap(sizePx: Int, color: Int): Bitmap {
+            val bitmap = createBitmap(sizePx, sizePx)
+            val canvas = Canvas(bitmap)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color
+                style = Paint.Style.FILL
+            }
+            val s = sizePx / 24f
+            // Slim 3.5dp bars with a 6dp gap matching ic_complication_pause_color.xml (viewport 24x24).
+            val radius = 1.5f * s
+            canvas.drawRoundRect(RectF(5.5f * s, 5f * s, 9.0f * s, 19f * s), radius, radius, paint)
+            canvas.drawRoundRect(RectF(15.0f * s, 5f * s, 18.5f * s, 19f * s), radius, radius, paint)
+            return bitmap
+        }
     }
 }
 
@@ -163,7 +299,7 @@ internal data class ComplicationVisualSpec(
 /**
  * Pure mapper used by [NowPlayingComplicationService].
  * Tap action opens the Player screen (status display, not a play/pause toggle), so icons
- * reflect current playback state: green Play when playing, red Pause when paused.
+ * reflect current playback state: vibrant green Play when playing, coral-red Pause when paused.
  */
 internal object ComplicationMapper {
     fun map(
@@ -174,7 +310,7 @@ internal object ComplicationMapper {
     ): ComplicationVisualSpec? {
         val (includeSmallImage, includeMonochromaticImage) = when (type) {
             ComplicationType.LONG_TEXT -> true to false
-            ComplicationType.SHORT_TEXT -> true to true
+            ComplicationType.SHORT_TEXT -> true to false
             ComplicationType.SMALL_IMAGE -> true to false
             ComplicationType.MONOCHROMATIC_IMAGE -> false to true
             else -> return null
@@ -215,9 +351,10 @@ internal object ComplicationTextFormatter {
     ): ComplicationTextPayload {
         val cleanTitle = title.trim().ifBlank { "WristTunes" }
         val cleanArtist = artist.trim()
-        val shortText = cleanTitle
-        val longText = if (cleanArtist.isNotEmpty()) {
-            "$cleanTitle • $cleanArtist"
+        // Pass the full "Track | Artist" string with no early truncation so the watchface fills
+        // the entire curved slot and ellipsizes cleanly at its physical boundary.
+        val combined = if (cleanArtist.isNotEmpty()) {
+            "$cleanTitle | $cleanArtist"
         } else {
             cleanTitle
         }
@@ -230,9 +367,9 @@ internal object ComplicationTextFormatter {
             }
         }
         return ComplicationTextPayload(
-            shortText = shortText,
+            shortText = combined,
             shortTitle = null,
-            longText = longText,
+            longText = combined,
             contentDescription = contentDescription
         )
     }

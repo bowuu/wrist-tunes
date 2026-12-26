@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -393,6 +395,15 @@ class OfflineDownloadService : Service() {
                 position = task.position
             )
             return
+        }
+
+        // Enforce Wi-Fi-only guard so queued batches stop cleanly if watch drops to cellular LTE.
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeCaps = cm?.activeNetwork?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
+        val isWifi = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val isCellular = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        if (StorageGuard.isBlockedByWifiOnly(isCellular, isWifi, settings.downloadOnWifiOnly)) {
+            throw IllegalStateException("Paused: Wi-Fi only is enabled")
         }
 
         // Enforce Offline Storage Limit before pulling any new bytes over network/cache.

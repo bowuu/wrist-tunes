@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -59,6 +60,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn as FoundationScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
+import androidx.wear.compose.foundation.rotary.rotaryScrollable
+import androidx.wear.compose.material.PositionIndicator
+import androidx.wear.compose.material.dialog.Dialog
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.material.Button
@@ -85,6 +95,8 @@ import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.ui.state.TrackListPaginationState
 import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
+import io.github.wristtunes.ui.util.AlphabetIndexer
+import io.github.wristtunes.ui.util.AlphabetJumpTarget
 import io.github.wristtunes.ui.util.FormatUtils
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -206,6 +218,18 @@ fun AlbumsScreen(
     onPlayCollection: ((List<MediaAlbum>) -> Unit)? = null
 ) {
     val columnState = rememberResponsiveColumnState()
+    val scope = rememberCoroutineScope()
+    var showJumpDialog by remember { mutableStateOf(false) }
+    val hasActionRow = onShuffleCollection != null || onPlayCollection != null
+    val albumJumpTargets = remember(state, hasActionRow) {
+        val loaded = (state as? UiLoadState.Loaded)?.data ?: return@remember emptyList()
+        if (loaded.size < AlphabetIndexer.MIN_ITEMS_FOR_JUMP) {
+            emptyList()
+        } else {
+            val offset = 1 + (if (hasActionRow) 1 else 0) + 1
+            AlphabetIndexer.buildTargets(loaded.map { it.title }, headerOffset = offset)
+        }
+    }
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
             item {
@@ -220,7 +244,7 @@ fun AlbumsScreen(
                     if (state.data.isEmpty()) {
                         item { EmptyStateItem("No albums found.") }
                     } else {
-                        if (onShuffleCollection != null || onPlayCollection != null) {
+                        if (hasActionRow) {
                             item {
                                 Row(
                                     modifier = Modifier
@@ -262,6 +286,23 @@ fun AlbumsScreen(
                                 }
                             }
                         }
+                        if (albumJumpTargets.isNotEmpty()) {
+                            item(key = "album_jump_az") {
+                                CompactChip(
+                                    onClick = { showJumpDialog = true },
+                                    label = { Text("Jump A–Z", maxLines = 1) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SortByAlpha,
+                                            contentDescription = "Jump to letter",
+                                            tint = WristTunesPalette.Primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    colors = ChipDefaults.secondaryChipColors()
+                                )
+                            }
+                        }
                         items(state.data, key = { it.ratingKey }) { album ->
                             Chip(
                                 onClick = { onAlbumClick(album) },
@@ -292,6 +333,15 @@ fun AlbumsScreen(
             }
         }
     }
+    AlphabetJumpDialog(
+        show = showJumpDialog,
+        targets = albumJumpTargets,
+        onSelect = { target ->
+            showJumpDialog = false
+            scope.launch { columnState.state.scrollToItem(target.itemIndex) }
+        },
+        onDismiss = { showJumpDialog = false }
+    )
 }
 
 @Composable
@@ -303,6 +353,16 @@ fun ArtistsScreen(
     onShuffleAllLibrary: () -> Unit = {}
 ) {
     val columnState = rememberResponsiveColumnState()
+    val scope = rememberCoroutineScope()
+    var showJumpDialog by remember { mutableStateOf(false) }
+    val jumpTargets = remember(state) {
+        val loaded = (state as? UiLoadState.Loaded)?.data ?: return@remember emptyList()
+        if (loaded.size < AlphabetIndexer.MIN_ITEMS_FOR_JUMP) {
+            emptyList()
+        } else {
+            AlphabetIndexer.buildTargets(loaded.map { it.title }, headerOffset = 3)
+        }
+    }
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
             item {
@@ -328,6 +388,23 @@ fun ArtistsScreen(
                     },
                     colors = ChipDefaults.primaryChipColors()
                 )
+            }
+            if (jumpTargets.isNotEmpty()) {
+                item(key = "artist_jump_az") {
+                    CompactChip(
+                        onClick = { showJumpDialog = true },
+                        label = { Text("Jump A–Z", maxLines = 1) },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.SortByAlpha,
+                                contentDescription = "Jump to letter",
+                                tint = WristTunesPalette.Primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
             }
             when (state) {
                 UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem() }
@@ -357,6 +434,77 @@ fun ArtistsScreen(
                     }
                 }
             }
+        }
+    }
+    AlphabetJumpDialog(
+        show = showJumpDialog,
+        targets = jumpTargets,
+        onSelect = { target ->
+            showJumpDialog = false
+            scope.launch { columnState.state.scrollToItem(target.itemIndex) }
+        },
+        onDismiss = { showJumpDialog = false }
+    )
+}
+
+@Composable
+private fun AlphabetJumpDialog(
+    show: Boolean,
+    targets: List<AlphabetJumpTarget>,
+    onSelect: (AlphabetJumpTarget) -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (!show || targets.isEmpty()) return
+    Dialog(showDialog = show, onDismissRequest = onDismiss) {
+        val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
+        val focusRequester = remember { FocusRequester() }
+        LaunchedEffect(show) {
+            if (show) runCatching { focusRequester.requestFocus() }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(WristTunesPalette.Background)
+        ) {
+            FoundationScalingLazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .rotaryScrollable(
+                        behavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
+                        focusRequester = focusRequester
+                    ),
+                autoCentering = null,
+                rotaryScrollableBehavior = null,
+                contentPadding = PaddingValues(top = 24.dp, bottom = 36.dp, start = 16.dp, end = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                item(key = "hdr") {
+                    Text(
+                        text = "Jump to Letter",
+                        style = MaterialTheme.typography.title3,
+                        color = WristTunesPalette.Primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
+                items(targets, key = { it.label }) { target ->
+                    Chip(
+                        onClick = { onSelect(target) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text(
+                                text = target.label,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
+            }
+            PositionIndicator(scalingLazyListState = listState)
         }
     }
 }

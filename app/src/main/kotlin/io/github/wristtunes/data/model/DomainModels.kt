@@ -52,14 +52,6 @@ enum class AccentColor(
     val containerArgb: Long,
     val onContainerArgb: Long
 ) {
-    AMBER(
-        label = "Amber",
-        primaryArgb = 0xFFFFB300,
-        primaryVariantArgb = 0xFFFF8F00,
-        onPrimaryArgb = 0xFF2B1B00,
-        containerArgb = 0xFF4A3200,
-        onContainerArgb = 0xFFFFE082
-    ),
     CORAL(
         label = "Coral",
         primaryArgb = 0xFFFF6E40,
@@ -102,10 +94,12 @@ enum class AccentColor(
     );
 
     companion object {
-        val DEFAULT: AccentColor = AMBER
+        val DEFAULT: AccentColor = CORAL
 
-        fun fromStored(value: String?): AccentColor =
-            entries.firstOrNull { it.name == value } ?: DEFAULT
+        fun fromStored(value: String?): AccentColor = when (value) {
+            "AMBER", null -> CORAL
+            else -> entries.firstOrNull { it.name == value } ?: DEFAULT
+        }
     }
 }
 
@@ -248,9 +242,11 @@ data class AppSettings(
     val accentColor: AccentColor = AccentColor.DEFAULT,
     val playerBackgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
     val pinnedPlaylistKeys: Set<String> = emptySet(),
+    val pinnedPlaylistTitles: Map<String, String> = emptyMap(),
     val loudnessLevelingEnabled: Boolean = true,
     val requireBluetoothForPlayback: Boolean = true,
     val offlineStorageLimit: OfflineStorageLimit = OfflineStorageLimit.FOUR_GB,
+    val downloadOnWifiOnly: Boolean = true,
     val warnLargeLteDownloads: Boolean = true,
     val clientIdentifier: String = "",
     val savedServers: List<SavedServer> = emptyList(),

@@ -12,6 +12,7 @@ import io.github.wristtunes.data.api.ConnectionHealth
 import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.api.SearchResults
 import io.github.wristtunes.data.api.SonicRadioHelper
 import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.model.AppSettings
@@ -40,6 +41,8 @@ import io.github.wristtunes.data.update.UpdateState
 import io.github.wristtunes.data.update.VersionComparator
 import io.github.wristtunes.playback.PlaybackUiState
 import io.github.wristtunes.playback.QueueItemUi
+import io.github.wristtunes.playback.SleepTimerPreset
+import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -133,6 +136,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
     val queueState: StateFlow<List<QueueItemUi>> = playbackController.queueState
     val currentQueueIndex: StateFlow<Int> = playbackController.currentQueueIndex
+    val sleepTimerState: StateFlow<SleepTimerState> = container.sleepTimerController.state
 
     val downloadState: StateFlow<DownloadQueueState> = downloadController.state
 
@@ -204,6 +208,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val _similarAlbumsState = MutableStateFlow<UiLoadState<List<MediaAlbum>>>(UiLoadState.Idle)
     val similarAlbumsState: StateFlow<UiLoadState<List<MediaAlbum>>> = _similarAlbumsState.asStateFlow()
 
+    private val _recentlyPlayedState = MutableStateFlow<UiLoadState<List<MediaTrack>>>(UiLoadState.Idle)
+    val recentlyPlayedState: StateFlow<UiLoadState<List<MediaTrack>>> = _recentlyPlayedState.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchState = MutableStateFlow<UiLoadState<SearchResults>>(UiLoadState.Idle)
+    val searchState: StateFlow<UiLoadState<SearchResults>> = _searchState.asStateFlow()
+
     private val _favoriteOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val favoriteOverrides: StateFlow<Map<String, Boolean>> = _favoriteOverrides.asStateFlow()
 
@@ -256,6 +269,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private var musicSectionsJob: Job? = null
     private var similarTracksJob: Job? = null
     private var similarAlbumsJob: Job? = null
+    private var recentlyPlayedJob: Job? = null
+    private var searchJob: Job? = null
     private var radioStartJob: Job? = null
     private var loadMoreTracksJob: Job? = null
     private var playlistExpandJob: Job? = null
@@ -299,6 +314,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
 
+    private fun isOnWifiNetwork(): Boolean {
+        val cm = getApplication<Application>()
+            .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
     fun confirmPendingLteDownload() {
         val pending = _pendingLteDownload.value ?: return
         _pendingLteDownload.value = null
@@ -316,6 +340,17 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         if (tracksToDownload.isEmpty()) return
         val currentSettings = settings.value
+        val onWifi = isOnWifiNetwork()
+        val onCellular = isOnCellularNetwork()
+        if (StorageGuard.isBlockedByWifiOnly(
+                isCellular = onCellular,
+                isWifi = onWifi,
+                wifiOnlyEnabled = currentSettings.downloadOnWifiOnly
+            )
+        ) {
+            _toastMessage.value = "Wi-Fi only enabled. Connect to Wi-Fi or turn off in Settings."
+            return
+        }
         val usedBytes = offlineStorage.value.usedBytes
         val incomingEstimate = StorageGuard.estimateCollectionBytes(
             tracks = tracksToDownload,
@@ -326,7 +361,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         if (!bypassLtePrompt && StorageGuard.shouldWarnLargeLteDownload(
-                isCellular = isOnCellularNetwork(),
+                isCellular = onCellular,
                 trackCount = tracksToDownload.size,
                 warnEnabled = currentSettings.warnLargeLteDownloads
             )
@@ -575,6 +610,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             tracksJob?.cancel()
             similarTracksJob?.cancel()
             similarAlbumsJob?.cancel()
+            recentlyPlayedJob?.cancel()
+            searchJob?.cancel()
             radioStartJob?.cancel()
             collectionActionJob?.cancel()
             silentSyncJob?.cancel()
@@ -582,6 +619,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             playlistExpandJob?.cancel()
             playlistDownloadJob?.cancel()
             downloadCurrentJob?.cancel()
+            container.sleepTimerController.cancel()
             authRepository.logout()
             playlistsCacheKey = null
             recentAlbumsCacheKey = null
@@ -598,6 +636,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _musicSectionsState.value = UiLoadState.Idle
             _similarTracksState.value = UiLoadState.Idle
             _similarAlbumsState.value = UiLoadState.Idle
+            _recentlyPlayedState.value = UiLoadState.Idle
+            _searchQuery.value = ""
+            _searchState.value = UiLoadState.Idle
             _tracksState.value = UiLoadState.Idle
             _trackPagination.value = TrackListPaginationState()
             onComplete()
@@ -892,6 +933,94 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _tracksState.value = UiLoadState.Loading
             offlineRepository.observeTracksForCollection(collectionKey).collect { tracks ->
                 _tracksState.value = UiLoadState.Loaded(tracks)
+            }
+        }
+    }
+
+    fun loadRecentlyPlayed(forceRefresh: Boolean = false) {
+        if (!forceRefresh && _recentlyPlayedState.value is UiLoadState.Loaded) return
+        recentlyPlayedJob?.cancel()
+        recentlyPlayedJob = viewModelScope.launch {
+            _recentlyPlayedState.value = UiLoadState.Loading
+            val localFallback = runCatching { offlineRepository.getRecentPlayedTracks(limit = 50) }
+                .getOrDefault(emptyList())
+            val current = settings.value
+            if (!current.hasServerCredentials || !hasValidatedInternet()) {
+                _recentlyPlayedState.value = UiLoadState.Loaded(localFallback)
+                return@launch
+            }
+            val remoteResult = runCatching {
+                authRepository.executeWithFailover { url, token ->
+                    val sectionId = ensureMusicSectionId(current, url, token)
+                    api.getRecentlyPlayedTracks(url, token, sectionId, limit = 50)
+                }
+            }
+            remoteResult.onSuccess { remote ->
+                val merged = if (remote.isNotEmpty()) remote else localFallback
+                _recentlyPlayedState.value = UiLoadState.Loaded(merged)
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                if (localFallback.isNotEmpty()) {
+                    _recentlyPlayedState.value = UiLoadState.Loaded(localFallback)
+                } else {
+                    _recentlyPlayedState.value = UiLoadState.Error(err.message ?: "Failed to load")
+                }
+            }
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        _searchQuery.value = ""
+        _searchState.value = UiLoadState.Idle
+    }
+
+    fun runSearch(rawQuery: String) {
+        val clean = rawQuery.trim()
+        _searchQuery.value = rawQuery
+        if (clean.isEmpty()) {
+            searchJob?.cancel()
+            _searchState.value = UiLoadState.Idle
+            return
+        }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            _searchState.value = UiLoadState.Loading
+            val current = settings.value
+            val offlineFallback = runCatching {
+                val needle = clean.lowercase()
+                val matches = offlineRepository.getAllOfflineTracks().filter { track ->
+                    track.title.lowercase().contains(needle) ||
+                        track.artist.lowercase().contains(needle) ||
+                        track.album.lowercase().contains(needle)
+                }
+                SearchResults(tracks = matches)
+            }.getOrDefault(SearchResults())
+
+            if (!current.hasServerCredentials || !hasValidatedInternet()) {
+                _searchState.value = UiLoadState.Loaded(offlineFallback)
+                return@launch
+            }
+
+            runCatching {
+                authRepository.executeWithFailover { url, token ->
+                    val sectionId = ensureMusicSectionId(current, url, token)
+                    api.searchLibrary(url, token, sectionId, clean, limit = 25)
+                }
+            }.onSuccess { results ->
+                val finalResults = if (results.isEmpty && !offlineFallback.isEmpty) offlineFallback else results
+                _searchState.value = UiLoadState.Loaded(finalResults)
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                if (!offlineFallback.isEmpty) {
+                    _searchState.value = UiLoadState.Loaded(offlineFallback)
+                } else {
+                    _searchState.value = UiLoadState.Error(err.message ?: "Search failed")
+                }
             }
         }
     }
@@ -1323,6 +1452,52 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    /**
+     * Launches a pinned or downloaded playlist from the Wear OS Tile: plays locally with zero
+     * network when downloaded, otherwise fetches and streams from the server when online.
+     */
+    fun requestPlayPinnedOrOfflinePlaylist(rawPlaylistKey: String, onStarted: () -> Unit) {
+        val cleanKey = rawPlaylistKey.removePrefix("playlist:").trim()
+        if (cleanKey.isBlank()) {
+            requestShuffleAllOffline(onStarted)
+            return
+        }
+        viewModelScope.launch {
+            val offlineKey = OfflineCollectionEntity.playlistKey(cleanKey)
+            val localTracks = offlineRepository.getTracksForCollection(offlineKey)
+            if (localTracks.isNotEmpty()) {
+                requestPlayTracks(localTracks, startIndex = 0, offlineOnly = true, onStarted = onStarted)
+                return@launch
+            }
+            val current = settings.value
+            if (!current.hasServerCredentials || !hasValidatedInternet()) {
+                _toastMessage.value = "Playlist not downloaded"
+                return@launch
+            }
+            val page = runCatching {
+                authRepository.executeWithFailover { url, token ->
+                    api.getPlaylistTracksPage(
+                        baseUrl = url,
+                        token = token,
+                        playlistRatingKey = cleanKey,
+                        start = 0,
+                        size = MediaServerApi.DEFAULT_PLAYLIST_PAGE_SIZE
+                    )
+                }
+            }.getOrNull()
+            if (page == null || page.tracks.isEmpty()) {
+                _toastMessage.value = "Unable to load playlist"
+                return@launch
+            }
+            requestPlayTracks(
+                tracks = page.tracks,
+                startIndex = 0,
+                offlineOnly = false,
+                onStarted = onStarted
+            )
+        }
+    }
+
     fun requestPlayAllOffline(onStarted: () -> Unit) {
         viewModelScope.launch {
             val tracks = offlineRepository.getAllOfflineTracks()
@@ -1521,6 +1696,21 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         runWithSpeakerGuard { playbackController.skipToQueueIndex(index) }
     }
 
+    fun removeQueueItem(index: Int) {
+        if (playbackController.removeQueueItem(index)) {
+            _toastMessage.value = "Removed from queue"
+        }
+    }
+
+    fun setSleepTimer(preset: SleepTimerPreset) {
+        container.sleepTimerController.start(preset)
+        _toastMessage.value = when (preset) {
+            SleepTimerPreset.OFF -> "Sleep timer off"
+            SleepTimerPreset.END_OF_TRACK -> "Sleep: end of track"
+            else -> "Sleep timer: ${preset.label}"
+        }
+    }
+
     // --- Offline Download Management ---
 
     fun downloadTrack(track: MediaTrack) {
@@ -1547,8 +1737,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }.getOrNull()
             if (track != null) {
-                downloadController.enqueueTrack(track)
-                _toastMessage.value = "Queued ${track.title}"
+                runWithDownloadGuardrails(listOf(track), bypassLtePrompt = true) {
+                    downloadController.enqueueTrack(track)
+                    _toastMessage.value = "Queued ${track.title}"
+                }
             } else {
                 _toastMessage.value = "Could not fetch track"
             }
@@ -1863,11 +2055,18 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun togglePinnedPlaylist(ratingKey: String) {
+    fun togglePinnedPlaylist(ratingKey: String, title: String = "") {
         if (ratingKey.isBlank()) return
         viewModelScope.launch {
-            val isNowPinned = settingsRepository.togglePinnedPlaylist(ratingKey)
+            val isNowPinned = settingsRepository.togglePinnedPlaylist(ratingKey, title)
+            WristTunesSurfaceUpdater.requestTileUpdate(getApplication(), force = true)
             _toastMessage.value = if (isNowPinned) "Pinned playlist" else "Unpinned playlist"
+        }
+    }
+
+    fun toggleDownloadOnWifiOnly() {
+        viewModelScope.launch {
+            settingsRepository.setDownloadOnWifiOnly(!settings.value.downloadOnWifiOnly)
         }
     }
 

@@ -238,3 +238,80 @@ data class PendingRatingEntity(
     @ColumnInfo(name = "updated_at_epoch_ms")
     val updatedAtEpochMs: Long
 )
+
+@Entity(tableName = "recent_played_tracks")
+data class RecentPlayedTrackEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "rating_key")
+    val ratingKey: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    @ColumnInfo(name = "album_rating_key")
+    val albumRatingKey: String? = null,
+    @ColumnInfo(name = "artist_rating_key")
+    val artistRatingKey: String? = null,
+    @ColumnInfo(name = "duration_ms")
+    val durationMs: Long = 0L,
+    @ColumnInfo(name = "thumb_path")
+    val thumbPath: String? = null,
+    @ColumnInfo(name = "part_key")
+    val partKey: String = "",
+    val container: String? = null,
+    @ColumnInfo(name = "audio_codec")
+    val audioCodec: String? = null,
+    @ColumnInfo(name = "bitrate_kbps")
+    val bitrateKbps: Int? = null,
+    @ColumnInfo(name = "gain_db")
+    val gainDb: Float? = null,
+    @ColumnInfo(name = "user_rating")
+    val userRating: Float? = null,
+    @ColumnInfo(name = "local_file_path")
+    val localFilePath: String? = null,
+    @ColumnInfo(name = "local_thumb_path")
+    val localThumbPath: String? = null,
+    @ColumnInfo(name = "played_at_epoch_ms")
+    val playedAtEpochMs: Long = 0L
+) {
+    fun toMediaTrack(): MediaTrack = MediaTrack(
+        ratingKey = ratingKey,
+        title = title,
+        artist = artist,
+        album = album,
+        albumRatingKey = albumRatingKey,
+        artistRatingKey = artistRatingKey,
+        durationMs = durationMs,
+        thumbPath = thumbPath,
+        partKey = partKey,
+        container = container,
+        audioCodec = audioCodec,
+        bitrateKbps = bitrateKbps,
+        gainDb = gainDb,
+        userRating = userRating,
+        localFilePath = localFilePath,
+        localThumbPath = localThumbPath
+    )
+
+    companion object {
+        fun fromMediaTrack(track: MediaTrack, playedAtEpochMs: Long): RecentPlayedTrackEntity =
+            RecentPlayedTrackEntity(
+                ratingKey = track.ratingKey,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                albumRatingKey = track.albumRatingKey,
+                artistRatingKey = track.artistRatingKey,
+                durationMs = track.durationMs,
+                thumbPath = track.thumbPath,
+                partKey = track.partKey,
+                container = track.container,
+                audioCodec = track.audioCodec,
+                bitrateKbps = track.bitrateKbps,
+                gainDb = track.gainDb,
+                userRating = track.userRating,
+                localFilePath = track.localFilePath,
+                localThumbPath = track.localThumbPath,
+                playedAtEpochMs = playedAtEpochMs
+            )
+    }
+}

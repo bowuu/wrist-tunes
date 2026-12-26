@@ -171,6 +171,35 @@ interface OfflineDao {
     @Query("DELETE FROM pending_ratings WHERE rating_key = :ratingKey AND updated_at_epoch_ms <= :expectedTimestamp")
     suspend fun deletePendingRatingIfUnchanged(ratingKey: String, expectedTimestamp: Long)
 
+    // --- Recently Played History (Offline Fallback) ---
+
+    @Query("SELECT * FROM recent_played_tracks ORDER BY played_at_epoch_ms DESC LIMIT :limit")
+    fun observeRecentPlayedTracks(limit: Int = 50): Flow<List<RecentPlayedTrackEntity>>
+
+    @Query("SELECT * FROM recent_played_tracks ORDER BY played_at_epoch_ms DESC LIMIT :limit")
+    suspend fun getRecentPlayedTracks(limit: Int = 50): List<RecentPlayedTrackEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRecentPlayedTrack(entity: RecentPlayedTrackEntity)
+
+    @Query(
+        """
+        DELETE FROM recent_played_tracks
+        WHERE rating_key NOT IN (
+            SELECT rating_key FROM recent_played_tracks
+            ORDER BY played_at_epoch_ms DESC
+            LIMIT :keepCount
+        )
+        """
+    )
+    suspend fun trimRecentPlayedTracks(keepCount: Int = 50)
+
+    @Transaction
+    suspend fun recordRecentPlayed(entity: RecentPlayedTrackEntity, keepCount: Int = 50) {
+        upsertRecentPlayedTrack(entity)
+        trimRecentPlayedTracks(keepCount)
+    }
+
     @Query("DELETE FROM offline_collection_tracks WHERE collection_key = :collectionKey AND rating_key IN (:ratingKeys)")
     suspend fun deleteCollectionTracks(collectionKey: String, ratingKeys: List<String>)
 

@@ -5,7 +5,10 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.wear.tiles.TileService
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
+import io.github.wristtunes.complication.ComplicationUpdateDeduplicator
 import io.github.wristtunes.complication.NowPlayingComplicationService
+import io.github.wristtunes.complication.NowPlayingSnapshot
+import io.github.wristtunes.complication.NowPlayingSnapshotHolder
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -37,6 +40,7 @@ class SurfaceUpdateThrottler(
 object WristTunesSurfaceUpdater {
     private val tileThrottler = SurfaceUpdateThrottler()
     private val complicationThrottler = SurfaceUpdateThrottler()
+    private val complicationDeduplicator = ComplicationUpdateDeduplicator()
 
     fun requestTileUpdate(context: Context, force: Boolean = false) {
         if (!force && !tileThrottler.tryAcquire(SystemClock.elapsedRealtime())) return
@@ -46,8 +50,30 @@ object WristTunesSurfaceUpdater {
         }
     }
 
+    /**
+     * Stores [snapshot] synchronously before invoking `requestUpdateAll()` and deduplicates
+     * identical `(title, artist, isPlaying)` triples so Wear OS never throttles redundant pushes
+     * while real state changes (including buffering-safe play/pause flips) always land immediately.
+     */
+    fun requestComplicationUpdateIfChanged(
+        context: Context,
+        snapshot: NowPlayingSnapshot,
+        force: Boolean = false
+    ) {
+        NowPlayingSnapshotHolder.update(snapshot)
+        if (!complicationDeduplicator.shouldDispatch(snapshot, force = force)) return
+        dispatchComplicationUpdate(context)
+    }
+
     fun requestComplicationUpdate(context: Context, force: Boolean = false) {
         if (!force && !complicationThrottler.tryAcquire(SystemClock.elapsedRealtime())) return
+        if (force) {
+            complicationDeduplicator.reset()
+        }
+        dispatchComplicationUpdate(context)
+    }
+
+    private fun dispatchComplicationUpdate(context: Context) {
         runCatching {
             val component = ComponentName(
                 context.applicationContext,

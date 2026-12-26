@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SavedQueueItemEntity::class,
         SavedPlaybackStateEntity::class,
         PendingScrobbleEntity::class,
-        PendingRatingEntity::class
+        PendingRatingEntity::class,
+        RecentPlayedTrackEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class WristTunesDatabase : RoomDatabase() {
@@ -106,13 +107,46 @@ abstract class WristTunesDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds persistent recently-played history for instant offline fallback without touching
+         * any existing offline downloads, saved queues, or pending sync mutations.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `recent_played_tracks` (
+                        `rating_key` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `album_rating_key` TEXT,
+                        `artist_rating_key` TEXT,
+                        `duration_ms` INTEGER NOT NULL,
+                        `thumb_path` TEXT,
+                        `part_key` TEXT NOT NULL,
+                        `container` TEXT,
+                        `audio_codec` TEXT,
+                        `bitrate_kbps` INTEGER,
+                        `gain_db` REAL,
+                        `user_rating` REAL,
+                        `local_file_path` TEXT,
+                        `local_thumb_path` TEXT,
+                        `played_at_epoch_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`rating_key`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context): WristTunesDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 WristTunesDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                 .build()
     }

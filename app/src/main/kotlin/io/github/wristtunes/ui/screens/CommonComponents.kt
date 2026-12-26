@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Delete
@@ -53,11 +55,16 @@ import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.PositionIndicator
+import androidx.wear.compose.material.RadioButton
 import androidx.wear.compose.material.Text
+import androidx.wear.compose.material.ToggleChip
+import androidx.wear.compose.material.ToggleChipDefaults
 import androidx.wear.compose.material.dialog.Alert
 import androidx.wear.compose.material.dialog.Dialog
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import io.github.wristtunes.playback.SleepTimerPreset
+import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 
 @Composable
@@ -251,6 +258,9 @@ fun TrackActionsDialog(
     onOpenSimilarTracks: () -> Unit,
     onOpenSimilarAlbums: () -> Unit,
     onDownloadOrDelete: (() -> Unit)?,
+    sleepTimerState: SleepTimerState = SleepTimerState(),
+    onOpenQueue: (() -> Unit)? = null,
+    onOpenSleepTimer: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     Dialog(showDialog = show, onDismissRequest = onDismiss) {
@@ -261,7 +271,7 @@ fun TrackActionsDialog(
         val focusRequester = remember { FocusRequester() }
         LaunchedEffect(show) {
             if (show) {
-                focusRequester.requestFocus()
+                runCatching { focusRequester.requestFocus() }
             }
         }
         Box(
@@ -400,6 +410,67 @@ fun TrackActionsDialog(
                         }
                     }
                 }
+                if (onOpenQueue != null) {
+                    item(key = "up_next_queue") {
+                        Chip(
+                            onClick = {
+                                onDismiss()
+                                onOpenQueue()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Up Next", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    contentDescription = null,
+                                    tint = WristTunesPalette.Primary
+                                )
+                            },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+                }
+                if (onOpenSleepTimer != null) {
+                    item(key = "sleep_timer") {
+                        Chip(
+                            onClick = {
+                                onDismiss()
+                                onOpenSleepTimer()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = {
+                                Text(
+                                    text = "Sleep Timer",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            secondaryLabel = if (sleepTimerState.isActive) {
+                                {
+                                    Text(
+                                        text = sleepTimerState.formattedBadge(),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bedtime,
+                                    contentDescription = null,
+                                    tint = if (sleepTimerState.isActive) {
+                                        WristTunesPalette.Primary
+                                    } else {
+                                        WristTunesPalette.OnSurface
+                                    }
+                                )
+                            },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+                }
                 if (onDownloadOrDelete != null && (isOfflineMode || !isDownloaded)) {
                     item(key = "download_or_delete") {
                         Chip(
@@ -478,6 +549,78 @@ fun LteDownloadConfirmDialog(
                 style = MaterialTheme.typography.caption3,
                 color = WristTunesPalette.OnSurfaceMuted
             )
+        }
+    }
+}
+
+@Composable
+fun SleepTimerDialog(
+    show: Boolean,
+    state: SleepTimerState,
+    onSelectPreset: (SleepTimerPreset) -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (!show) return
+    Dialog(showDialog = show, onDismissRequest = onDismiss) {
+        val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
+        val focusRequester = remember { FocusRequester() }
+        LaunchedEffect(show) {
+            if (show) runCatching { focusRequester.requestFocus() }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(WristTunesPalette.Background)
+        ) {
+            ScalingLazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .rotaryScrollable(
+                        behavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
+                        focusRequester = focusRequester
+                    ),
+                autoCentering = null,
+                rotaryScrollableBehavior = null,
+                contentPadding = PaddingValues(top = 26.dp, bottom = 40.dp, start = 14.dp, end = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                item(key = "hdr") {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "Sleep Timer",
+                            style = MaterialTheme.typography.title3,
+                            color = WristTunesPalette.Primary,
+                            textAlign = TextAlign.Center
+                        )
+                        if (state.isActive) {
+                            Text(
+                                text = state.formattedBadge(),
+                                style = MaterialTheme.typography.caption2,
+                                color = WristTunesPalette.OnSurfaceMuted,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+                SleepTimerPreset.entries.forEach { preset ->
+                    item(key = preset.name) {
+                        ToggleChip(
+                            checked = state.preset == preset,
+                            onCheckedChange = {
+                                onSelectPreset(preset)
+                                onDismiss()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            toggleControl = { RadioButton(selected = state.preset == preset) },
+                            colors = ToggleChipDefaults.toggleChipColors()
+                        )
+                    }
+                }
+            }
+            PositionIndicator(scalingLazyListState = listState)
         }
     }
 }

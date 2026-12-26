@@ -42,6 +42,8 @@ class SettingsRepository(
     private var cachedServersParsed: List<SavedServer> = emptyList()
     private var cachedUpdateRaw: String? = null
     private var cachedUpdateParsed: AvailableUpdate? = null
+    private var cachedPinnedTitlesRaw: String? = null
+    private var cachedPinnedTitlesParsed: Map<String, String> = emptyMap()
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val serversJson = prefs[KEY_SAVED_SERVERS]
@@ -80,6 +82,24 @@ class SettingsRepository(
             null
         }
 
+        val pinnedTitlesJson = prefs[KEY_PINNED_PLAYLIST_TITLES]
+        val pinnedPlaylistTitles = if (!pinnedTitlesJson.isNullOrBlank()) {
+            synchronized(cacheLock) {
+                if (pinnedTitlesJson == cachedPinnedTitlesRaw) {
+                    cachedPinnedTitlesParsed
+                } else {
+                    runCatching { json.decodeFromString<Map<String, String>>(pinnedTitlesJson) }
+                        .getOrDefault(emptyMap())
+                        .also {
+                            cachedPinnedTitlesRaw = pinnedTitlesJson
+                            cachedPinnedTitlesParsed = it
+                        }
+                }
+            }
+        } else {
+            emptyMap()
+        }
+
         AppSettings(
             activeBaseUrl = prefs[KEY_ACTIVE_BASE_URL].orEmpty(),
             activeToken = prefs[KEY_ACTIVE_TOKEN].orEmpty(),
@@ -93,9 +113,11 @@ class SettingsRepository(
             accentColor = AccentColor.fromStored(prefs[KEY_ACCENT_COLOR]),
             playerBackgroundMode = PlayerBackgroundMode.fromStored(prefs[KEY_PLAYER_BACKGROUND_MODE]),
             pinnedPlaylistKeys = readPinnedPlaylistKeys(prefs),
+            pinnedPlaylistTitles = pinnedPlaylistTitles,
             loudnessLevelingEnabled = prefs[KEY_LOUDNESS_LEVELING] ?: true,
             requireBluetoothForPlayback = prefs[KEY_REQUIRE_BLUETOOTH] ?: true,
             offlineStorageLimit = OfflineStorageLimit.fromStored(prefs[KEY_OFFLINE_STORAGE_LIMIT]),
+            downloadOnWifiOnly = readDownloadOnWifiOnly(prefs),
             warnLargeLteDownloads = prefs[KEY_WARN_LARGE_LTE_DOWNLOADS] ?: true,
             clientIdentifier = prefs[KEY_CLIENT_ID].orEmpty(),
             savedServers = savedServers,
@@ -117,6 +139,7 @@ class SettingsRepository(
     suspend fun ensureInitialized(): AppSettings {
         val current = context.settingsDataStore.data.first()
         val needsClientId = current[KEY_CLIENT_ID].isNullOrBlank()
+        val needsAccentMigration = current[KEY_ACCENT_COLOR] == LEGACY_ACCENT_AMBER
         val signedOut = current[KEY_MANUAL_SIGN_OUT] ?: false
         val hasCreds = !current[KEY_ACTIVE_BASE_URL].isNullOrBlank() &&
             !current[KEY_ACTIVE_TOKEN].isNullOrBlank()
@@ -128,11 +151,12 @@ class SettingsRepository(
             devUrl.isNotBlank() &&
             devToken.isNotBlank()
 
-        val prefs = if (needsClientId || needsDevSeed) {
+        val prefs = if (needsClientId || needsAccentMigration || needsDevSeed) {
             context.settingsDataStore.edit { mutablePrefs ->
                 if (mutablePrefs[KEY_CLIENT_ID].isNullOrBlank()) {
                     mutablePrefs[KEY_CLIENT_ID] = UUID.randomUUID().toString()
                 }
+                migrateLegacyAccentColor(mutablePrefs)
                 val stillSignedOut = mutablePrefs[KEY_MANUAL_SIGN_OUT] ?: false
                 val stillHasCreds = !mutablePrefs[KEY_ACTIVE_BASE_URL].isNullOrBlank() &&
                     !mutablePrefs[KEY_ACTIVE_TOKEN].isNullOrBlank()
@@ -261,14 +285,27 @@ class SettingsRepository(
         }
     }
 
-    suspend fun togglePinnedPlaylist(ratingKey: String): Boolean {
+    suspend fun togglePinnedPlaylist(ratingKey: String, title: String = ""): Boolean {
         val normalized = ratingKey.trim()
         if (normalized.isEmpty()) return false
         var isNowPinned = false
         context.settingsDataStore.edit { prefs ->
             isNowPinned = togglePinnedPlaylistKey(prefs, normalized)
+            val titles = readPinnedPlaylistTitles(prefs, json).toMutableMap()
+            if (isNowPinned && title.isNotBlank()) {
+                titles[normalized] = title.trim()
+            } else if (!isNowPinned) {
+                titles.remove(normalized)
+            }
+            prefs[KEY_PINNED_PLAYLIST_TITLES] = json.encodeToString(titles)
         }
         return isNowPinned
+    }
+
+    suspend fun setDownloadOnWifiOnly(wifiOnly: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_DOWNLOAD_WIFI_ONLY] = wifiOnly
+        }
     }
 
     suspend fun setLoudnessLevelingEnabled(enabled: Boolean) {
@@ -351,6 +388,7 @@ class SettingsRepository(
     }
 
     companion object {
+        internal const val LEGACY_ACCENT_AMBER = "AMBER"
         private val KEY_ACTIVE_BASE_URL = stringPreferencesKey("active_base_url")
         private val KEY_ACTIVE_TOKEN = stringPreferencesKey("active_token")
         private val KEY_ACCOUNT_TOKEN = stringPreferencesKey("account_token")
@@ -363,9 +401,11 @@ class SettingsRepository(
         private val KEY_ACCENT_COLOR = stringPreferencesKey("accent_color")
         private val KEY_PLAYER_BACKGROUND_MODE = stringPreferencesKey("player_background_mode")
         private val KEY_PINNED_PLAYLIST_KEYS = stringSetPreferencesKey("pinned_playlist_keys")
+        private val KEY_PINNED_PLAYLIST_TITLES = stringPreferencesKey("pinned_playlist_titles_json")
         private val KEY_LOUDNESS_LEVELING = booleanPreferencesKey("loudness_leveling_enabled")
         private val KEY_REQUIRE_BLUETOOTH = booleanPreferencesKey("require_bluetooth")
         private val KEY_OFFLINE_STORAGE_LIMIT = stringPreferencesKey("offline_storage_limit")
+        private val KEY_DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_on_wifi_only")
         private val KEY_WARN_LARGE_LTE_DOWNLOADS = booleanPreferencesKey("warn_large_lte_downloads")
         private val KEY_CLIENT_ID = stringPreferencesKey("client_identifier")
         private val KEY_SAVED_SERVERS = stringPreferencesKey("saved_servers_json")
@@ -417,6 +457,22 @@ class SettingsRepository(
         internal fun readPinnedPlaylistKeys(prefs: Preferences): Set<String> =
             prefs[KEY_PINNED_PLAYLIST_KEYS] ?: emptySet()
 
+        internal fun readPinnedPlaylistTitles(
+            prefs: Preferences,
+            json: kotlinx.serialization.json.Json = MediaServerApi.DefaultJson
+        ): Map<String, String> {
+            val raw = prefs[KEY_PINNED_PLAYLIST_TITLES] ?: return emptyMap()
+            return runCatching { json.decodeFromString<Map<String, String>>(raw) }
+                .getOrDefault(emptyMap())
+        }
+
+        internal fun readDownloadOnWifiOnly(prefs: Preferences): Boolean =
+            prefs[KEY_DOWNLOAD_WIFI_ONLY] ?: true
+
+        internal fun writeDownloadOnWifiOnly(prefs: MutablePreferences, wifiOnly: Boolean) {
+            prefs[KEY_DOWNLOAD_WIFI_ONLY] = wifiOnly
+        }
+
         internal fun readPlayerBackgroundMode(prefs: Preferences): PlayerBackgroundMode =
             PlayerBackgroundMode.fromStored(prefs[KEY_PLAYER_BACKGROUND_MODE])
 
@@ -426,5 +482,20 @@ class SettingsRepository(
         ) {
             prefs[KEY_PLAYER_BACKGROUND_MODE] = mode.name
         }
+
+        internal fun migrateLegacyAccentColor(prefs: MutablePreferences): Boolean {
+            if (prefs[KEY_ACCENT_COLOR] == LEGACY_ACCENT_AMBER) {
+                prefs[KEY_ACCENT_COLOR] = AccentColor.CORAL.name
+                return true
+            }
+            return false
+        }
+
+        internal fun writeAccentColorRaw(prefs: MutablePreferences, raw: String) {
+            prefs[KEY_ACCENT_COLOR] = raw
+        }
+
+        internal fun readAccentColorRaw(prefs: Preferences): String? =
+            prefs[KEY_ACCENT_COLOR]
     }
 }

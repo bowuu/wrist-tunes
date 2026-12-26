@@ -51,6 +51,15 @@ data class TrackPage(
     val offset: Int
 )
 
+data class SearchResults(
+    val tracks: List<MediaTrack> = emptyList(),
+    val artists: List<MediaArtist> = emptyList(),
+    val albums: List<MediaAlbum> = emptyList()
+) {
+    val isEmpty: Boolean
+        get() = tracks.isEmpty() && artists.isEmpty() && albums.isEmpty()
+}
+
 /**
  * Stateless REST client for personal media server discovery, PIN auth, and music browsing.
  */
@@ -336,6 +345,69 @@ class MediaServerApi(
         return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
     }
 
+    suspend fun getRecentlyPlayedTracks(
+        baseUrl: String,
+        token: String,
+        sectionId: String,
+        limit: Int = 50
+    ): List<MediaTrack> {
+        val envelope = getContainer(
+            url = buildEndpointUrl(
+                baseUrl = baseUrl,
+                segments = listOf("library", "sections", sectionId, "all"),
+                queryParams = listOf(
+                    "type" to "10",
+                    "sort" to "lastViewedAt:desc",
+                    "lastViewedAt>>" to "0",
+                    "X-Plex-Container-Start" to "0",
+                    "X-Plex-Container-Size" to limit.coerceAtLeast(1).toString()
+                )
+            ),
+            token = token
+        )
+        return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
+    }
+
+    suspend fun searchLibrary(
+        baseUrl: String,
+        token: String,
+        sectionId: String,
+        query: String,
+        limit: Int = 25
+    ): SearchResults {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return SearchResults()
+        val params = buildList {
+            add("query" to cleanQuery)
+            add("limit" to limit.coerceAtLeast(1).toString())
+            if (sectionId.isNotBlank()) add("sectionId" to sectionId)
+        }
+        val envelope = getContainer(
+            url = buildEndpointUrl(
+                baseUrl = baseUrl,
+                segments = listOf("hubs", "search"),
+                queryParams = params
+            ),
+            token = token
+        )
+        val tracks = ArrayList<MediaTrack>()
+        val artists = ArrayList<MediaArtist>()
+        val albums = ArrayList<MediaAlbum>()
+        envelope.mediaContainer.hubs.forEach { hub ->
+            val hubType = hub.type?.lowercase().orEmpty()
+            when (hubType) {
+                "track" -> hub.metadata.forEach { tracks.add(it.toMediaTrack()) }
+                "artist" -> hub.metadata.forEach { artists.add(it.toMediaArtist()) }
+                "album" -> hub.metadata.forEach { albums.add(it.toMediaAlbum()) }
+            }
+        }
+        return SearchResults(
+            tracks = tracks.distinctBy { it.ratingKey },
+            artists = artists.distinctBy { it.ratingKey },
+            albums = albums.distinctBy { it.ratingKey }
+        )
+    }
+
     suspend fun getTrackMetadata(
         baseUrl: String,
         token: String,
@@ -607,9 +679,13 @@ class MediaServerApi(
         executeCancellable(client, request) { response ->
             val payload = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                val message = when (response.code) {
+                    401, 403 -> "Session expired or unauthorized (HTTP ${response.code}). Sign in again."
+                    else -> "Server returned HTTP ${response.code} for ${request.url.encodedPath}"
+                }
                 throw MediaServerApiException(
                     statusCode = response.code,
-                    message = "Server returned HTTP ${response.code} for ${request.url.encodedPath}"
+                    message = message
                 )
             }
             payload

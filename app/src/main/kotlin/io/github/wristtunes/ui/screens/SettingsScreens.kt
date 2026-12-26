@@ -15,11 +15,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +78,7 @@ import io.github.wristtunes.data.model.OfflineStorageLimit
 import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
+import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.state.OfflineStorageUiState
 import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
@@ -104,8 +108,12 @@ fun SettingsScreen(
     onOpenAccentColor: () -> Unit,
     onTogglePlayerBackground: () -> Unit,
     onSelectStorageLimit: (OfflineStorageLimit) -> Unit,
+    onToggleDownloadOnWifiOnly: () -> Unit = {},
     onToggleWarnLargeLteDownloads: () -> Unit,
+    onOpenManageDownloads: () -> Unit = {},
     onClearStreamCache: () -> Unit,
+    sleepTimerState: SleepTimerState = SleepTimerState(),
+    onOpenSleepTimer: () -> Unit = {},
     onRetestDirectConnections: () -> Unit,
     onToggleLoudnessLeveling: () -> Unit,
     onToggleRequireBluetooth: () -> Unit,
@@ -122,6 +130,7 @@ fun SettingsScreen(
 ) {
     val columnState = rememberResponsiveColumnState()
     var confirmLogout by remember { mutableStateOf(false) }
+    var confirmClearCache by remember { mutableStateOf(false) }
     var showStorageLimitDialog by remember { mutableStateOf(false) }
 
     ScreenScaffold(scrollState = columnState) {
@@ -235,6 +244,29 @@ fun SettingsScreen(
             }
 
             item {
+                Chip(
+                    onClick = onOpenSleepTimer,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Sleep Timer", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(sleepTimerState.formattedBadge(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Bedtime,
+                            contentDescription = null,
+                            tint = if (sleepTimerState.isActive) {
+                                WristTunesPalette.Primary
+                            } else {
+                                WristTunesPalette.OnSurface
+                            }
+                        )
+                    },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
                 ResponsiveListHeader {
                     Text("Offline Storage")
                 }
@@ -264,9 +296,26 @@ fun SettingsScreen(
 
             item {
                 Chip(
-                    onClick = onClearStreamCache,
+                    onClick = onOpenManageDownloads,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Clear Stream Cache", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Manage Downloads", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = "${storage.trackCount} tracks · ${FormatUtils.formatBytes(storage.usedBytes)}",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = { Icon(Icons.Rounded.DownloadDone, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                Chip(
+                    onClick = { confirmClearCache = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Clear Offline Cache", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = "${FormatUtils.formatBytes(streamCacheBytes)} / 64.0 MB",
@@ -276,6 +325,37 @@ fun SettingsScreen(
                     },
                     icon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                ToggleChip(
+                    checked = settings.downloadOnWifiOnly,
+                    onCheckedChange = { onToggleDownloadOnWifiOnly() },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            text = "Wi-Fi Only Downloads",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = if (settings.downloadOnWifiOnly) {
+                                "Protect watch LTE data"
+                            } else {
+                                "Allow cellular downloads"
+                            },
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    appIcon = { Icon(Icons.Rounded.Wifi, contentDescription = null) },
+                    toggleControl = {
+                        Switch(checked = settings.downloadOnWifiOnly)
+                    },
+                    colors = ToggleChipDefaults.toggleChipColors()
                 )
             }
 
@@ -672,6 +752,38 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+    }
+
+    Dialog(showDialog = confirmClearCache, onDismissRequest = { confirmClearCache = false }) {
+        Alert(
+            title = { Text("Clear offline cache?", textAlign = TextAlign.Center) },
+            negativeButton = {
+                Button(
+                    onClick = { confirmClearCache = false },
+                    colors = ButtonDefaults.secondaryButtonColors()
+                ) {
+                    Text("No")
+                }
+            },
+            positiveButton = {
+                Button(
+                    onClick = {
+                        confirmClearCache = false
+                        onClearStreamCache()
+                    },
+                    colors = ButtonDefaults.primaryButtonColors()
+                ) {
+                    Text("Clear")
+                }
+            }
+        ) {
+            Text(
+                text = "Clears ${FormatUtils.formatBytes(streamCacheBytes)} of cached streams. Downloaded tracks stay saved.",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.caption2,
+                color = WristTunesPalette.OnSurfaceMuted
+            )
         }
     }
 

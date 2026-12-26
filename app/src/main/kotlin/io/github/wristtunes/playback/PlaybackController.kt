@@ -43,6 +43,18 @@ object PlaybackDurationResolver {
     }
 }
 
+/**
+ * Derives active playback state from user/player intent so transient `STATE_BUFFERING`,
+ * track transitions, or brief LTE hiccups never falsely flip UI or Watchface Complications
+ * from Play to Pause.
+ */
+object PlaybackIntentPolicy {
+    fun isEffectivelyPlaying(playWhenReady: Boolean, playbackState: Int): Boolean =
+        playWhenReady &&
+            playbackState != Player.STATE_IDLE &&
+            playbackState != Player.STATE_ENDED
+}
+
 data class PlaybackPositionState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L
@@ -317,7 +329,11 @@ class PlaybackController(
             connect()
             return
         }
-        if (player.isPlaying) {
+        val effectivelyPlaying = PlaybackIntentPolicy.isEffectivelyPlaying(
+            player.playWhenReady,
+            player.playbackState
+        )
+        if (effectivelyPlaying) {
             player.pause()
         } else {
             if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
@@ -352,6 +368,20 @@ class PlaybackController(
         player.play()
         syncStateFromPlayer(player)
         _currentQueueIndex.value = index
+    }
+
+    /**
+     * Removes a non-playing upcoming or past queue entry while preserving the currently
+     * playing track and immediately refreshing `queueState` + `currentQueueIndex`.
+     */
+    fun removeQueueItem(index: Int): Boolean {
+        val player = controller ?: return false
+        if (index !in 0 until player.mediaItemCount) return false
+        if (index == player.currentMediaItemIndex) return false
+        player.removeMediaItem(index)
+        syncStateFromPlayer(player)
+        syncQueueFromPlayer(player)
+        return true
     }
 
     fun toggleShuffle() {
@@ -494,6 +524,10 @@ class PlaybackController(
             null
         }
 
+        val effectivelyPlaying = PlaybackIntentPolicy.isEffectivelyPlaying(
+            player.playWhenReady,
+            player.playbackState
+        )
         _uiState.value = _uiState.value.copy(
             hasActiveItem = item != null,
             ratingKey = ratingKey,
@@ -506,14 +540,14 @@ class PlaybackController(
             albumRatingKey = albumRatingKey,
             userRating = userRating,
             isFavorited = (userRating ?: 0f) >= MediaTrack.FAVORITE_RATING_THRESHOLD,
-            isPlaying = player.isPlaying,
+            isPlaying = effectivelyPlaying,
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
             shuffleEnabled = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
             hasNext = player.hasNextMediaItem() ||
                 (player.mediaItemCount > 1 && player.repeatMode == Player.REPEAT_MODE_ALL),
             hasPrevious = player.hasPreviousMediaItem() || pos > PREVIOUS_RESTART_THRESHOLD_MS,
-            errorMessage = if (player.isPlaying) null else _uiState.value.errorMessage
+            errorMessage = if (effectivelyPlaying) null else _uiState.value.errorMessage
         )
         _currentQueueIndex.value = player.currentMediaItemIndex.coerceAtLeast(0)
     }

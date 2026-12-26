@@ -12,16 +12,16 @@ import org.junit.Test
 class NowPlayingComplicationFormatterTest {
 
     @Test
-    fun `paused complication omits unicode prefixes and uses red pause state icon`() {
+    fun `paused complication uses pipe format coral pause color and omits mono on text slots`() {
         val payload = ComplicationTextFormatter.format(
             title = "Latin Track",
             artist = "Keina Suda",
             isPlaying = false
         )
 
-        assertEquals("Latin Track", payload.shortText)
+        assertEquals("Latin Track | Keina Suda", payload.shortText)
         assertNull(payload.shortTitle)
-        assertEquals("Latin Track • Keina Suda", payload.longText)
+        assertEquals("Latin Track | Keina Suda", payload.longText)
         assertFalse(payload.shortText.contains('▶'))
         assertFalse(payload.shortText.contains('❚'))
         assertFalse(payload.shortText.contains('\u23F8'))
@@ -29,6 +29,8 @@ class NowPlayingComplicationFormatterTest {
         assertFalse(payload.longText.contains('❚'))
         assertFalse(payload.longText.contains('\u23F8'))
         assertEquals("Paused Latin Track by Keina Suda", payload.contentDescription)
+        assertEquals(0xFF4ADE80.toInt(), NowPlayingComplicationService.PLAY_ICON_COLOR_HEX)
+        assertEquals(0xFFFF6B57.toInt(), NowPlayingComplicationService.PAUSE_ICON_COLOR_HEX)
 
         val longSpec = ComplicationMapper.map(
             type = ComplicationType.LONG_TEXT,
@@ -41,29 +43,40 @@ class NowPlayingComplicationFormatterTest {
         assertFalse(longSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_pause_color, longSpec.colorIconRes)
         assertEquals(R.drawable.ic_complication_pause_mono, longSpec.monoIconRes)
+
+        val shortSpec = ComplicationMapper.map(
+            type = ComplicationType.SHORT_TEXT,
+            title = "Latin Track",
+            artist = "Keina Suda",
+            isPlaying = false
+        )
+        assertNotNull(shortSpec)
+        assertTrue(shortSpec!!.includeSmallImage)
+        assertFalse(shortSpec.includeMonochromaticImage)
+        assertEquals("Latin Track | Keina Suda", shortSpec.shortText)
     }
 
     @Test
-    fun `playing complication omits unicode prefixes and uses green play state icon`() {
+    fun `playing complication preserves full long title and artist without early truncation`() {
+        val longTitle = "A Very Long Track Title That Must Not Be Truncated Early In Kotlin"
+        val longArtist = "The Extremely Elaborate Orchestra & Ensemble"
+        val expected = "$longTitle | $longArtist"
+
         val payload = ComplicationTextFormatter.format(
-            title = "Signal Dawn",
-            artist = "Echo Harbor",
+            title = longTitle,
+            artist = longArtist,
             isPlaying = true
         )
 
-        assertEquals("Signal Dawn", payload.shortText)
+        assertEquals(expected, payload.shortText)
+        assertEquals(expected, payload.longText)
         assertNull(payload.shortTitle)
-        assertEquals("Signal Dawn • Echo Harbor", payload.longText)
-        assertFalse(payload.shortText.contains('▶'))
-        assertFalse(payload.shortText.contains('❚'))
-        assertFalse(payload.longText.contains('▶'))
-        assertFalse(payload.longText.contains('❚'))
-        assertEquals("Playing Signal Dawn by Echo Harbor", payload.contentDescription)
+        assertEquals("Playing $longTitle by $longArtist", payload.contentDescription)
 
         val longSpec = ComplicationMapper.map(
             type = ComplicationType.LONG_TEXT,
-            title = "Signal Dawn",
-            artist = "Echo Harbor",
+            title = longTitle,
+            artist = longArtist,
             isPlaying = true
         )
         assertNotNull(longSpec)
@@ -74,20 +87,19 @@ class NowPlayingComplicationFormatterTest {
 
         val shortSpec = ComplicationMapper.map(
             type = ComplicationType.SHORT_TEXT,
-            title = "Signal Dawn",
-            artist = "Echo Harbor",
+            title = longTitle,
+            artist = longArtist,
             isPlaying = true
         )
         assertNotNull(shortSpec)
         assertTrue(shortSpec!!.includeSmallImage)
-        assertTrue(shortSpec.includeMonochromaticImage)
+        assertFalse(shortSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_play_color, shortSpec.colorIconRes)
-        assertEquals(R.drawable.ic_complication_play_mono, shortSpec.monoIconRes)
 
         val smallImageSpec = ComplicationMapper.map(
             type = ComplicationType.SMALL_IMAGE,
-            title = "Signal Dawn",
-            artist = "Echo Harbor",
+            title = longTitle,
+            artist = longArtist,
             isPlaying = true
         )
         assertNotNull(smallImageSpec)
@@ -96,8 +108,8 @@ class NowPlayingComplicationFormatterTest {
 
         val monoSpec = ComplicationMapper.map(
             type = ComplicationType.MONOCHROMATIC_IMAGE,
-            title = "Signal Dawn",
-            artist = "Echo Harbor",
+            title = longTitle,
+            artist = longArtist,
             isPlaying = false
         )
         assertNotNull(monoSpec)
@@ -107,7 +119,7 @@ class NowPlayingComplicationFormatterTest {
     }
 
     @Test
-    fun `blank title and artist fall back cleanly to WristTunes without prefixes`() {
+    fun `blank title and artist fall back cleanly to WristTunes without pipe`() {
         val payload = ComplicationTextFormatter.format(
             title = "   ",
             artist = "",
@@ -117,7 +129,23 @@ class NowPlayingComplicationFormatterTest {
         assertEquals("WristTunes", payload.shortText)
         assertNull(payload.shortTitle)
         assertEquals("WristTunes", payload.longText)
-        assertFalse(payload.longText.contains("•"))
+        assertFalse(payload.longText.contains("|"))
         assertEquals("Paused WristTunes", payload.contentDescription)
+    }
+
+    @Test
+    fun `deduplicator skips identical triples and dispatches genuine state flips`() {
+        val dedup = ComplicationUpdateDeduplicator()
+        val s1 = NowPlayingSnapshot(hasActiveItem = true, title = "Track A", artist = "Artist 1", isPlaying = true)
+        val s1Dup = NowPlayingSnapshot(hasActiveItem = true, title = " Track A ", artist = "Artist 1", isPlaying = true)
+        val sPaused = s1.copy(isPlaying = false)
+        val sNext = s1.copy(title = "Track B")
+
+        assertTrue(dedup.shouldDispatch(s1))
+        assertFalse(dedup.shouldDispatch(s1Dup))
+        assertTrue(dedup.shouldDispatch(s1Dup, force = true))
+        assertTrue(dedup.shouldDispatch(sPaused))
+        assertFalse(dedup.shouldDispatch(sPaused))
+        assertTrue(dedup.shouldDispatch(sNext))
     }
 }

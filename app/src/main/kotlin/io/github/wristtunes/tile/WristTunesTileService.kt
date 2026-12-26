@@ -30,11 +30,63 @@ import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.playback.PlaybackService
 import kotlinx.coroutines.flow.first
 
+data class TilePlaylistItem(
+    val playlistKey: String,
+    val title: String
+)
+
+/**
+ * Pure selector picking up to [maxItems] playlists for the Quick Walk Launch Tile:
+ * prioritizes pinned playlists from DataStore (matching downloaded collections first, then
+ * cached pinned titles), filling remaining slots with most-recent downloaded playlists.
+ */
+object TilePlaylistSelector {
+    fun selectPlaylists(
+        pinnedKeys: Set<String>,
+        pinnedTitles: Map<String, String>,
+        offlineCollections: List<OfflineCollectionEntity>,
+        maxItems: Int = 2
+    ): List<TilePlaylistItem> {
+        if (maxItems <= 0) return emptyList()
+        val offlinePlaylists = offlineCollections
+            .filter { it.type == "playlist" }
+            .sortedByDescending { it.createdAtEpochMs }
+        val offlineByRawKey = offlinePlaylists.associateBy {
+            it.collectionKey.removePrefix("playlist:")
+        }
+
+        val result = ArrayList<TilePlaylistItem>(maxItems)
+        val seenKeys = HashSet<String>()
+
+        pinnedKeys.sortedBy {
+            (offlineByRawKey[it]?.title ?: pinnedTitles[it] ?: it).lowercase()
+        }.forEach { rawKey ->
+            if (result.size >= maxItems) return@forEach
+            val offlineMatch = offlineByRawKey[rawKey]
+            val title = offlineMatch?.title?.takeIf { it.isNotBlank() }
+                ?: pinnedTitles[rawKey]?.takeIf { it.isNotBlank() }
+                ?: return@forEach
+            if (seenKeys.add(rawKey)) {
+                result.add(TilePlaylistItem(playlistKey = rawKey, title = title))
+            }
+        }
+
+        for (collection in offlinePlaylists) {
+            if (result.size >= maxItems) break
+            val rawKey = collection.collectionKey.removePrefix("playlist:")
+            if (rawKey.isNotBlank() && seenKeys.add(rawKey)) {
+                result.add(TilePlaylistItem(playlistKey = rawKey, title = collection.title))
+            }
+        }
+        return result
+    }
+}
+
 /**
  * Material 3 Expressive "Quick Walk Launch" Wear OS Tile:
  * - Header: `"Resume: <Title>"` (opens Player & resumes playback)
- * - Row 1: `[Shuffle Offline]` (zero-network shuffle) & `[Library Radio]` (1-tap station)
- * - Row 2: Top 2 most-recent downloaded Playlists for 1-tap start
+ * - Row 1: `[Shuffle]` (zero-network offline shuffle) & `[Radio]` (1-tap Library Radio)
+ * - Row 2: Up to 2 top pinned playlists (falling back to recent downloaded playlists or Downloaded hub)
  */
 class WristTunesTileService : SuspendingTileService() {
 
@@ -51,17 +103,19 @@ class WristTunesTileService : SuspendingTileService() {
     ): TileBuilders.Tile {
         val settings = app.container.settingsRepository.settingsFlow.first()
         val collections = app.container.offlineRepository.collectionsFlow.first()
-        val topPlaylists = collections
-            .filter { it.type == "playlist" }
-            .sortedByDescending { it.createdAtEpochMs }
-            .take(2)
+        val topPlaylists = TilePlaylistSelector.selectPlaylists(
+            pinnedKeys = settings.pinnedPlaylistKeys,
+            pinnedTitles = settings.pinnedPlaylistTitles,
+            offlineCollections = collections,
+            maxItems = 2
+        )
 
         val livePlayback = app.container.playbackController.uiState.value
         val lastTitle = livePlayback.title
             .takeIf { livePlayback.hasActiveItem && it.isNotBlank() }
             ?: settings.lastPlayedTitle
         val headerLabel = if (lastTitle.isNotBlank()) {
-            "Resume: ${truncateLabel(lastTitle, 18)}"
+            "Resume: ${truncateLabel(lastTitle, 20)}"
         } else {
             "WristTunes"
         }
@@ -97,7 +151,7 @@ class WristTunesTileService : SuspendingTileService() {
         context: Context,
         deviceParams: DeviceParametersBuilders.DeviceParameters,
         headerLabel: String,
-        topPlaylists: List<OfflineCollectionEntity>,
+        topPlaylists: List<TilePlaylistItem>,
         accentColor: AccentColor
     ): LayoutElementBuilders.LayoutElement {
         val colorScheme = ColorScheme(
@@ -203,15 +257,26 @@ class WristTunesTileService : SuspendingTileService() {
 
     private fun MaterialScope.buildPlaylistsRow(
         context: Context,
-        topPlaylists: List<OfflineCollectionEntity>
+        topPlaylists: List<TilePlaylistItem>
     ): LayoutElementBuilders.LayoutElement {
         if (topPlaylists.isEmpty()) {
-            return text(
-                text = "Download playlists for 1-tap walk launch".layoutString,
-                typography = Typography.LABEL_SMALL,
-                color = colorScheme.onSurfaceVariant,
-                maxLines = 2
-            )
+            return buttonGroup(
+                height = DimensionBuilders.dp(42f),
+                spacing = 6f
+            ) {
+                buttonGroupItem {
+                    tileActionButton(
+                        id = "open_downloaded",
+                        label = "Downloaded",
+                        clickable = launchClickable(
+                            context = context,
+                            id = "open_downloaded",
+                            action = TILE_ACTION_DOWNLOADED
+                        ),
+                        filledPrimary = false
+                    )
+                }
+            }
         }
         return buttonGroup(
             height = DimensionBuilders.dp(42f),
@@ -221,12 +286,12 @@ class WristTunesTileService : SuspendingTileService() {
                 buttonGroupItem {
                     tileActionButton(
                         id = "playlist_$idx",
-                        label = truncateLabel(playlist.title, 10),
+                        label = truncateLabel(playlist.title, 12),
                         clickable = launchClickable(
                             context = context,
                             id = "playlist_$idx",
                             action = TILE_ACTION_PLAY_PLAYLIST,
-                            playlistKey = playlist.collectionKey
+                            playlistKey = playlist.playlistKey
                         ),
                         filledPrimary = false
                     )
@@ -307,7 +372,7 @@ class WristTunesTileService : SuspendingTileService() {
     }
 
     companion object {
-        private const val RESOURCES_VERSION = "2"
+        private const val RESOURCES_VERSION = "3"
         private const val FRESHNESS_MS = 15 * 60 * 1000L
 
         const val EXTRA_TILE_ACTION = "extra_tile_action"
@@ -316,6 +381,7 @@ class WristTunesTileService : SuspendingTileService() {
         const val TILE_ACTION_SHUFFLE_OFFLINE = "shuffle_offline"
         const val TILE_ACTION_LIBRARY_RADIO = "library_radio"
         const val TILE_ACTION_PLAY_PLAYLIST = "play_playlist"
+        const val TILE_ACTION_DOWNLOADED = "open_downloaded"
 
         internal fun truncateLabel(raw: String, maxChars: Int): String {
             val clean = raw.trim()

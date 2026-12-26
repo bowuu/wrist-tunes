@@ -1,0 +1,319 @@
+package io.github.wristtunes.ui.screens
+
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.material.Button
+import androidx.wear.compose.material.ButtonDefaults
+import androidx.wear.compose.material.Chip
+import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.Icon
+import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.Text
+import com.google.android.horologist.compose.layout.ScalingLazyColumn
+import com.google.android.horologist.compose.layout.ScreenScaffold
+import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
+import com.google.android.horologist.compose.material.ListHeaderDefaults
+import com.google.android.horologist.compose.material.ResponsiveListHeader
+import io.github.wristtunes.data.api.SearchResults
+import io.github.wristtunes.data.model.MediaAlbum
+import io.github.wristtunes.data.model.MediaArtist
+import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.ui.state.UiLoadState
+import io.github.wristtunes.ui.theme.WristTunesPalette
+
+@Composable
+fun SearchScreen(
+    query: String,
+    isOfflineMode: Boolean,
+    state: UiLoadState<SearchResults>,
+    artworkUrlProvider: (String?) -> String?,
+    onQueryChange: (String) -> Unit,
+    onSubmitSearch: (String) -> Unit,
+    onClear: () -> Unit,
+    onPlayTrack: (List<MediaTrack>, Int) -> Unit,
+    onArtistClick: (MediaArtist) -> Unit,
+    onAlbumClick: (MediaAlbum) -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                onQueryChange(spoken)
+                onSubmitSearch(spoken)
+            }
+        }
+    }
+
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text(if (isOfflineMode) "Search Offline" else "Search", maxLines = 1)
+                }
+            }
+
+            item {
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    cursorBrush = SolidColor(WristTunesPalette.Primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(query) }),
+                    textStyle = TextStyle(
+                        color = WristTunesPalette.OnSurface,
+                        fontSize = 13.sp
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(14.dp))
+                                .border(
+                                    1.dp,
+                                    WristTunesPalette.Primary.copy(alpha = 0.5f),
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = "Track, artist, album",
+                                    style = MaterialTheme.typography.caption2,
+                                    color = WristTunesPalette.OnSurfaceMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            innerTextField()
+                        }
+                    }
+                )
+            }
+
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = { onSubmitSearch(query) },
+                        colors = ButtonDefaults.primaryButtonColors(),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(
+                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                )
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Search music")
+                            }
+                            runCatching { voiceLauncher.launch(intent) }
+                        },
+                        colors = ButtonDefaults.secondaryButtonColors(),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Voice search",
+                            tint = WristTunesPalette.Primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        Button(
+                            onClick = onClear,
+                            colors = ButtonDefaults.secondaryButtonColors(),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (state) {
+                UiLoadState.Idle -> {
+                    item {
+                        EmptyStateItem(
+                            if (isOfflineMode) {
+                                "Type or speak to search downloaded music."
+                            } else {
+                                "Type or speak to search tracks, artists, and albums."
+                            }
+                        )
+                    }
+                }
+
+                UiLoadState.Loading -> {
+                    item { LoadingStateItem("Searching…") }
+                }
+
+                is UiLoadState.Error -> {
+                    item {
+                        ErrorStateItem(
+                            message = state.message,
+                            actionLabel = "Retry",
+                            onAction = { onSubmitSearch(query) }
+                        )
+                    }
+                }
+
+                is UiLoadState.Loaded -> {
+                    val results = state.data
+                    if (results.isEmpty) {
+                        item { EmptyStateItem("No matches found.") }
+                    } else {
+                        if (results.tracks.isNotEmpty()) {
+                            item {
+                                ResponsiveListHeader { Text("Tracks") }
+                            }
+                            items(results.tracks, key = { "tr_${it.ratingKey}" }) { track ->
+                                val idx = results.tracks.indexOf(track).coerceAtLeast(0)
+                                Chip(
+                                    onClick = { onPlayTrack(results.tracks, idx) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 50.dp),
+                                    label = {
+                                        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    secondaryLabel = {
+                                        Text(
+                                            text = track.artist,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    icon = {
+                                        ArtworkThumb(
+                                            model = if (track.isOfflineAvailable) null else artworkUrlProvider(track.thumbPath),
+                                            contentDescription = track.title,
+                                            size = 32.dp,
+                                            fallbackIcon = Icons.Rounded.MusicNote
+                                        )
+                                    },
+                                    colors = ChipDefaults.secondaryChipColors()
+                                )
+                            }
+                        }
+
+                        if (results.artists.isNotEmpty()) {
+                            item {
+                                ResponsiveListHeader { Text("Artists") }
+                            }
+                            items(results.artists, key = { "ar_${it.ratingKey}" }) { artist ->
+                                Chip(
+                                    onClick = { onArtistClick(artist) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 50.dp),
+                                    label = {
+                                        Text(artist.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    icon = {
+                                        ArtworkThumb(
+                                            model = artworkUrlProvider(artist.thumbPath),
+                                            contentDescription = artist.title,
+                                            size = 32.dp,
+                                            fallbackIcon = Icons.Rounded.Person
+                                        )
+                                    },
+                                    colors = ChipDefaults.secondaryChipColors()
+                                )
+                            }
+                        }
+
+                        if (results.albums.isNotEmpty()) {
+                            item {
+                                ResponsiveListHeader { Text("Albums") }
+                            }
+                            items(results.albums, key = { "al_${it.ratingKey}" }) { album ->
+                                Chip(
+                                    onClick = { onAlbumClick(album) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 50.dp),
+                                    label = {
+                                        Text(album.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    secondaryLabel = {
+                                        Text(
+                                            text = album.artistName,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    icon = {
+                                        ArtworkThumb(
+                                            model = artworkUrlProvider(album.thumbPath),
+                                            contentDescription = album.title,
+                                            size = 32.dp,
+                                            fallbackIcon = Icons.Rounded.Album
+                                        )
+                                    },
+                                    colors = ChipDefaults.secondaryChipColors()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

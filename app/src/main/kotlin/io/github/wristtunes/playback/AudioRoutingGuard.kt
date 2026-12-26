@@ -1,5 +1,6 @@
 package io.github.wristtunes.playback
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.media.AudioDeviceInfo
@@ -41,21 +42,12 @@ class AudioRoutingGuard(private val context: Context) {
         }
         val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         return outputs.any { info ->
-            val isBleAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                (info.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                    info.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
-            isBleAudio ||
-                info.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                info.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                info.type == AudioDeviceInfo.TYPE_HEARING_AID ||
-                info.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                info.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                info.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            isExternalOutputType(info.type, Build.VERSION.SDK_INT)
         }
     }
 
     fun shouldPromptForBluetooth(requireBluetooth: Boolean): Boolean =
-        requireBluetooth && !hasExternalAudioOutput()
+        shouldPromptSpeakerGuard(requireBluetooth, hasExternalAudioOutput())
 
     fun increaseVolume() {
         systemAudioRepository.increaseVolume()
@@ -81,5 +73,30 @@ class AudioRoutingGuard(private val context: Context) {
 
     fun close() {
         systemAudioRepository.close()
+    }
+
+    companion object {
+        fun isExternalOutputType(type: Int, sdkInt: Int): Boolean {
+            if (sdkInt >= Build.VERSION_CODES.S && isBleAudioOutputType(type)) {
+                return true
+            }
+            return type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                type == AudioDeviceInfo.TYPE_HEARING_AID ||
+                type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+
+        // Caller strictly guards this helper with `sdkInt >= Build.VERSION_CODES.S` (API 31).
+        @SuppressLint("InlinedApi")
+        private fun isBleAudioOutputType(type: Int): Boolean =
+            type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+
+        fun shouldPromptSpeakerGuard(
+            requireBluetooth: Boolean,
+            hasExternalOutput: Boolean
+        ): Boolean = requireBluetooth && !hasExternalOutput
     }
 }

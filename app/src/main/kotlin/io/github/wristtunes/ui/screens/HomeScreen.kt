@@ -14,10 +14,12 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.runtime.Composable
@@ -56,8 +58,10 @@ fun HomeScreen(
     onOpenDownloaded: () -> Unit,
     onOpenRadios: () -> Unit,
     onOpenPlaylists: () -> Unit,
+    onOpenRecentlyPlayed: () -> Unit = {},
     onOpenRecentlyAdded: () -> Unit,
     onOpenArtists: () -> Unit,
+    onOpenSearch: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenAuth: () -> Unit,
     onCancelDownloads: () -> Unit
@@ -265,6 +269,29 @@ fun HomeScreen(
 
             item {
                 Chip(
+                    onClick = onOpenSearch,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Search", maxLines = 1) },
+                    secondaryLabel = {
+                        Text(
+                            text = if (settings.hasServerCredentials) "Library & voice" else "Offline tracks",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = WristTunesPalette.Primary
+                        )
+                    },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                Chip(
                     onClick = onOpenRadios,
                     modifier = Modifier.fillMaxWidth(),
                     enabled = settings.hasServerCredentials,
@@ -294,6 +321,16 @@ fun HomeScreen(
                     enabled = settings.hasServerCredentials,
                     label = { Text("Playlists", maxLines = 1) },
                     icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                Chip(
+                    onClick = onOpenRecentlyPlayed,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Recently Played", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    icon = { Icon(Icons.Rounded.History, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
             }

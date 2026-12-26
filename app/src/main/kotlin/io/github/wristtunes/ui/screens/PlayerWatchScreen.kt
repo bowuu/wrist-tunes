@@ -1,6 +1,8 @@
 package io.github.wristtunes.ui.screens
 
 import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -124,6 +127,7 @@ fun PlayerWatchScreen(
     onDownloadCurrent: () -> Unit,
     onOpenOutputPicker: () -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
+    onRemoveQueueIndex: ((Int) -> Unit)? = null,
     onToggleFavorite: () -> Unit = {},
     onOpenTrackActions: () -> Unit = {}
 ) {
@@ -173,10 +177,12 @@ fun PlayerWatchScreen(
                     queueItems = queueItems,
                     currentQueueIndex = currentQueueIndex,
                     downloadedKeys = downloadedKeys,
+                    isPageActive = isUiActive && pagerState.currentPage == 1,
                     onJumpToIndex = { index ->
                         onJumpToQueueIndex(index)
                         scope.launch { pagerState.animateScrollToPage(0) }
-                    }
+                    },
+                    onRemoveIndex = onRemoveQueueIndex
                 )
             }
         }
@@ -235,7 +241,7 @@ private fun NowPlayingPage(
 
     LaunchedEffect(isPageActive) {
         if (isPageActive) {
-            focusRequester.requestFocus()
+            runCatching { focusRequester.requestFocus() }
         }
     }
 
@@ -573,21 +579,32 @@ private fun NowPlayingPage(
 }
 
 @Composable
-private fun UpNextQueuePage(
+internal fun UpNextQueuePage(
     queueItems: List<QueueItemUi>,
     currentQueueIndex: Int,
     downloadedKeys: Set<String>,
-    onJumpToIndex: (Int) -> Unit
+    isPageActive: Boolean = true,
+    onJumpToIndex: (Int) -> Unit,
+    onRemoveIndex: ((Int) -> Unit)? = null
 ) {
     val columnState = rememberResponsiveColumnState()
+    val focusRequester = remember { FocusRequester() }
     LaunchedEffect(currentQueueIndex, queueItems.size) {
         if (queueItems.isNotEmpty() && currentQueueIndex in queueItems.indices) {
             columnState.state.scrollToItem((currentQueueIndex + 1).coerceAtLeast(0))
         }
     }
+    LaunchedEffect(isPageActive) {
+        if (isPageActive) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
 
     ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
+        ScalingLazyColumn(
+            columnState = columnState,
+            modifier = Modifier.focusRequester(focusRequester)
+        ) {
             item {
                 ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
                     val subtitle = if (queueItems.isNotEmpty()) {
@@ -694,6 +711,24 @@ private fun UpNextQueuePage(
                                 )
                             }
                         }
+                        if (!isCurrent && onRemoveIndex != null) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .clickable(role = Role.Button) { onRemoveIndex(item.index) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove ${item.title} from queue",
+                                    tint = WristTunesPalette.OnSurfaceMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -772,7 +807,7 @@ private fun PlayerBackdrop(
 
 private const val SOFT_BLUR_SIZE_PX = 96
 
-private data class SoftBlurTransformation(
+internal data class SoftBlurTransformation(
     private val targetSizePx: Int = SOFT_BLUR_SIZE_PX,
     private val radius: Int = 3,
     private val passes: Int = 2
@@ -790,7 +825,7 @@ private data class SoftBlurTransformation(
             val scale = targetSizePx.toFloat() / maxDim.toFloat()
             val w = (src.width * scale).toInt().coerceAtLeast(1)
             val h = (src.height * scale).toInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(src, w, h, true)
+            src.scale(w, h, filter = true)
         } else {
             src
         }
@@ -853,7 +888,7 @@ private data class SoftBlurTransformation(
                 }
             }
         }
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val out = createBitmap(w, h)
         out.setPixels(pixels, 0, w, 0, 0, w, h)
         return out
     }
