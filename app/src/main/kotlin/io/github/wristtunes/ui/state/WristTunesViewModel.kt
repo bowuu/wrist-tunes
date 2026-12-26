@@ -24,6 +24,7 @@ import io.github.wristtunes.data.model.MediaStation
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.OfflineStorageLimit
 import io.github.wristtunes.data.model.PinChallenge
+import io.github.wristtunes.data.model.PlayerBackgroundMode
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.SavedServerConnection
 import io.github.wristtunes.data.model.StreamQuality
@@ -1849,6 +1850,24 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             settingsRepository.setAccentColor(accentColor)
             WristTunesSurfaceUpdater.requestTileUpdate(getApplication())
+        }
+    }
+
+    fun togglePlayerBackgroundMode() {
+        val next = when (settings.value.playerBackgroundMode) {
+            PlayerBackgroundMode.PURE_BLACK -> PlayerBackgroundMode.SUBTLE_ART
+            PlayerBackgroundMode.SUBTLE_ART -> PlayerBackgroundMode.PURE_BLACK
+        }
+        viewModelScope.launch {
+            settingsRepository.setPlayerBackgroundMode(next)
+        }
+    }
+
+    fun togglePinnedPlaylist(ratingKey: String) {
+        if (ratingKey.isBlank()) return
+        viewModelScope.launch {
+            val isNowPinned = settingsRepository.togglePinnedPlaylist(ratingKey)
+            _toastMessage.value = if (isNowPinned) "Pinned playlist" else "Unpinned playlist"
         }
     }
 

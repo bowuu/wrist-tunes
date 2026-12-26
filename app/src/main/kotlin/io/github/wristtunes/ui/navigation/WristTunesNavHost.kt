@@ -411,7 +411,9 @@ fun WristTunesNavHost(
                     onRetry = { viewModel.loadPlaylists(forceRefresh = true) },
                     onPlaylistClick = { playlist ->
                         navController.navigate(Routes.playlistTracks(playlist.ratingKey, playlist.title))
-                    }
+                    },
+                    pinnedKeys = settingsForDialogs.pinnedPlaylistKeys,
+                    onTogglePin = { playlist -> viewModel.togglePinnedPlaylist(playlist.ratingKey) }
                 )
             }
 
@@ -604,7 +606,9 @@ fun WristTunesNavHost(
                         actionTrackFormatBadge = ""
                         actionTrack = track
                     },
-                    favoriteOverrides = favoriteOverrides
+                    favoriteOverrides = favoriteOverrides,
+                    isPinned = playlistKey in settingsForDialogs.pinnedPlaylistKeys,
+                    onTogglePin = { viewModel.togglePinnedPlaylist(playlistKey) }
                 )
             }
 
@@ -668,6 +672,7 @@ fun WristTunesNavHost(
                     downloadedKeys = downloadedKeys,
                     isCurrentDownloaded = playbackState.ratingKey in downloadedKeys,
                     audioRoutingGuard = viewModel.audioRoutingGuard,
+                    backgroundMode = settingsForDialogs.playerBackgroundMode,
                     isAuthReady = isAuthInitialized || playbackState.isOfflineTrack,
                     onTogglePlayPause = { viewModel.togglePlayPauseGuarded() },
                     onSkipPrevious = { viewModel.playbackController.seekToPrevious() },
@@ -731,6 +736,7 @@ fun WristTunesNavHost(
                     onOpenStreamQuality = { navController.navigate(Routes.STREAM_QUALITY) },
                     onOpenDownloadQuality = { navController.navigate(Routes.DOWNLOAD_QUALITY) },
                     onOpenAccentColor = { navController.navigate(Routes.ACCENT_COLOR) },
+                    onTogglePlayerBackground = { viewModel.togglePlayerBackgroundMode() },
                     onSelectStorageLimit = { viewModel.setOfflineStorageLimit(it) },
                     onToggleWarnLargeLteDownloads = { viewModel.toggleWarnLargeLteDownloads() },
                     onClearStreamCache = { viewModel.clearStreamCache() },

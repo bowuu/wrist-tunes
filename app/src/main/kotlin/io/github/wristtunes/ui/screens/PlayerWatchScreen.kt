@@ -1,9 +1,10 @@
 package io.github.wristtunes.ui.screens
 
-import android.os.Build
+import android.graphics.Bitmap
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -46,8 +47,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -84,6 +83,10 @@ import androidx.wear.compose.material.PageIndicatorState
 import androidx.wear.compose.material.Text
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.transformations
+import coil3.size.Size
+import coil3.transform.Transformation
 import com.google.android.horologist.audio.AudioOutput
 import com.google.android.horologist.audio.ui.VolumePositionIndicator
 import com.google.android.horologist.audio.ui.VolumeUiState
@@ -92,7 +95,7 @@ import com.google.android.horologist.compose.layout.ScreenScaffold
 import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
 import com.google.android.horologist.compose.material.ListHeaderDefaults
 import com.google.android.horologist.compose.material.ResponsiveListHeader
-import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.model.PlayerBackgroundMode
 import io.github.wristtunes.playback.AudioRoutingGuard
 import io.github.wristtunes.playback.PlaybackPositionState
 import io.github.wristtunes.playback.PlaybackUiState
@@ -111,6 +114,7 @@ fun PlayerWatchScreen(
     downloadedKeys: Set<String>,
     isCurrentDownloaded: Boolean,
     audioRoutingGuard: AudioRoutingGuard,
+    backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
     isAuthReady: Boolean = true,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -152,6 +156,7 @@ fun PlayerWatchScreen(
                     isPageActive = isUiActive && pagerState.currentPage == 0,
                     isUiActive = isUiActive,
                     isAuthReady = isAuthReady,
+                    backgroundMode = backgroundMode,
                     audioRoutingGuard = audioRoutingGuard,
                     onTogglePlayPause = onTogglePlayPause,
                     onSkipPrevious = onSkipPrevious,
@@ -198,6 +203,7 @@ private fun NowPlayingPage(
     isPageActive: Boolean,
     isUiActive: Boolean,
     isAuthReady: Boolean,
+    backgroundMode: PlayerBackgroundMode,
     audioRoutingGuard: AudioRoutingGuard,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -257,64 +263,85 @@ private fun NowPlayingPage(
             .focusRequester(focusRequester)
             .focusable()
     ) {
-        PlayerBackdrop(artworkModel = playbackState.artworkModel, isAuthReady = isAuthReady)
+        PlayerBackdrop(
+            artworkModel = playbackState.artworkModel,
+            backgroundMode = backgroundMode,
+            isAuthReady = isAuthReady
+        )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    top = if (isLargeWatch) 22.dp else 18.dp,
-                    bottom = 12.dp,
-                    start = 10.dp,
-                    end = 10.dp
+                    top = if (isLargeWatch) 26.dp else 22.dp,
+                    bottom = 14.dp
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Title (up to 2 clean lines) + 1 crisp Artist line.
+            // Single-line marquee Title & Artist inside chord-safe horizontal padding.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
                     .clickable(
                         enabled = playbackState.hasActiveItem,
                         role = Role.Button,
                         onClick = onOpenTrackActions
                     )
-                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                    .padding(vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = playbackState.title,
-                    fontSize = if (isLargeWatch) 15.sp else 14.sp,
-                    lineHeight = if (isLargeWatch) 17.sp else 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = WristTunesPalette.OnBackground,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = playbackState.title,
+                        fontSize = if (isLargeWatch) 15.sp else 14.sp,
+                        lineHeight = if (isLargeWatch) 18.sp else 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WristTunesPalette.OnBackground,
+                        maxLines = 1,
+                        softWrap = false,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 1500
+                        )
+                    )
+                }
                 if (playbackState.artist.isNotBlank()) {
                     Spacer(modifier = Modifier.height(1.dp))
-                    Text(
-                        text = playbackState.artist,
-                        fontSize = if (isLargeWatch) 12.sp else 11.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = Color.White.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp)
-                    )
+                            .padding(horizontal = 32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = playbackState.artist,
+                            fontSize = if (isLargeWatch) 13.sp else 12.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = Color.White.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            softWrap = false,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                initialDelayMillis = 1500
+                            )
+                        )
+                    }
                 }
             }
 
             // Compact center transport row.
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -391,7 +418,9 @@ private fun NowPlayingPage(
 
             // Compact 4-button action bar ordered left->right: Repeat, Shuffle, Audio Output, Download.
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(actionGap, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -487,6 +516,7 @@ private fun NowPlayingPage(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 10.dp)
                     .heightIn(min = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
@@ -699,61 +729,133 @@ private fun AudioFormatBadge(
 @Composable
 private fun PlayerBackdrop(
     artworkModel: Any?,
+    backgroundMode: PlayerBackgroundMode,
     isAuthReady: Boolean
 ) {
+    if (backgroundMode == PlayerBackgroundMode.PURE_BLACK) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black))
+        return
+    }
     val context = LocalContext.current
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (artworkModel != null && isAuthReady) {
             val backdropRequest = remember(context, artworkModel, isAuthReady) {
                 ImageRequest.Builder(context)
                     .data(artworkModel)
-                    .size(MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX)
+                    .size(SOFT_BLUR_SIZE_PX)
+                    .allowHardware(false)
+                    .transformations(SoftBlurTransformation(targetSizePx = SOFT_BLUR_SIZE_PX))
                     .build()
-            }
-            val artMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Modifier
-                    .fillMaxSize()
-                    .blur(16.dp)
-                    .alpha(0.92f)
-            } else {
-                Modifier
-                    .fillMaxSize()
-                    .alpha(0.68f)
             }
             AsyncImage(
                 model = backdropRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = artMod
+                modifier = Modifier.fillMaxSize()
             )
         }
-        // Balanced radial dark scrim (~0.52-0.64 across center so album colors glow vividly
-        // around the controls while preserving bezel OLED black fade).
+        // Dark radial scrim (~0.74f center fading to solid OLED black at the outer bezel).
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        0f to Color.Black.copy(alpha = 0.52f),
-                        0.60f to Color.Black.copy(alpha = 0.64f),
-                        0.88f to Color.Black.copy(alpha = 0.84f),
-                        1f to Color.Black.copy(alpha = 0.95f)
+                        0f to Color.Black.copy(alpha = 0.74f),
+                        0.55f to Color.Black.copy(alpha = 0.80f),
+                        0.84f to Color.Black.copy(alpha = 0.94f),
+                        0.98f to Color.Black
                     )
                 )
         )
-        // Subtle vertical top/bottom contrast scrim behind title text and bottom chin pills.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.56f),
-                        0.26f to Color.Transparent,
-                        0.74f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.64f)
-                    )
-                )
-        )
+    }
+}
+
+private const val SOFT_BLUR_SIZE_PX = 96
+
+private data class SoftBlurTransformation(
+    private val targetSizePx: Int = SOFT_BLUR_SIZE_PX,
+    private val radius: Int = 3,
+    private val passes: Int = 2
+) : Transformation() {
+    override val cacheKey: String = "wt_soft_blur_${targetSizePx}_r${radius}_p$passes"
+
+    override suspend fun transform(input: Bitmap, size: Size): Bitmap {
+        val src = if (input.config == Bitmap.Config.ARGB_8888) {
+            input
+        } else {
+            input.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        val maxDim = maxOf(src.width, src.height)
+        val scaled = if (maxDim > targetSizePx && maxDim > 0) {
+            val scale = targetSizePx.toFloat() / maxDim.toFloat()
+            val w = (src.width * scale).toInt().coerceAtLeast(1)
+            val h = (src.height * scale).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(src, w, h, true)
+        } else {
+            src
+        }
+        return boxBlur(scaled, radius, passes)
+    }
+
+    private fun boxBlur(source: Bitmap, radius: Int, passes: Int): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w <= 1 || h <= 1 || radius <= 0 || passes <= 0) return source
+        val pixels = IntArray(w * h)
+        val scratch = IntArray(w * h)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        val window = radius * 2 + 1
+
+        repeat(passes) {
+            for (y in 0 until h) {
+                val rowOffset = y * w
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                for (k in -radius..radius) {
+                    val c = pixels[rowOffset + k.coerceIn(0, w - 1)]
+                    rSum += (c ushr 16) and 0xFF
+                    gSum += (c ushr 8) and 0xFF
+                    bSum += c and 0xFF
+                }
+                for (x in 0 until w) {
+                    scratch[rowOffset + x] = (0xFF shl 24) or
+                        ((rSum / window) shl 16) or
+                        ((gSum / window) shl 8) or
+                        (bSum / window)
+                    val rem = pixels[rowOffset + (x - radius).coerceIn(0, w - 1)]
+                    val add = pixels[rowOffset + (x + radius + 1).coerceIn(0, w - 1)]
+                    rSum += ((add ushr 16) and 0xFF) - ((rem ushr 16) and 0xFF)
+                    gSum += ((add ushr 8) and 0xFF) - ((rem ushr 8) and 0xFF)
+                    bSum += (add and 0xFF) - (rem and 0xFF)
+                }
+            }
+            for (x in 0 until w) {
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                for (k in -radius..radius) {
+                    val c = scratch[k.coerceIn(0, h - 1) * w + x]
+                    rSum += (c ushr 16) and 0xFF
+                    gSum += (c ushr 8) and 0xFF
+                    bSum += c and 0xFF
+                }
+                for (y in 0 until h) {
+                    pixels[y * w + x] = (0xFF shl 24) or
+                        ((rSum / window) shl 16) or
+                        ((gSum / window) shl 8) or
+                        (bSum / window)
+                    val rem = scratch[(y - radius).coerceIn(0, h - 1) * w + x]
+                    val add = scratch[(y + radius + 1).coerceIn(0, h - 1) * w + x]
+                    rSum += ((add ushr 16) and 0xFF) - ((rem ushr 16) and 0xFF)
+                    gSum += ((add ushr 8) and 0xFF) - ((rem ushr 8) and 0xFF)
+                    bSum += (add and 0xFF) - (rem and 0xFF)
+                }
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
     }
 }
 

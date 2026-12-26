@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,10 +48,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +67,7 @@ import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.CompactButton
+import androidx.wear.compose.material.CompactChip
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
@@ -75,6 +80,7 @@ import io.github.wristtunes.data.model.MediaAlbum
 import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaPlaylist
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.PlaylistSorter
 import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.ui.state.TrackListPaginationState
 import io.github.wristtunes.ui.state.UiLoadState
@@ -86,14 +92,21 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PlaylistsScreen(
     state: UiLoadState<List<MediaPlaylist>>,
     artworkUrlProvider: (String?) -> String?,
     onRetry: () -> Unit,
-    onPlaylistClick: (MediaPlaylist) -> Unit
+    onPlaylistClick: (MediaPlaylist) -> Unit,
+    pinnedKeys: Set<String> = emptySet(),
+    onTogglePin: (MediaPlaylist) -> Unit = {}
 ) {
     val columnState = rememberResponsiveColumnState()
+    val haptics = LocalHapticFeedback.current
+    val sortedPlaylists = remember(state, pinnedKeys) {
+        if (state is UiLoadState.Loaded) PlaylistSorter.sort(state.data, pinnedKeys) else emptyList()
+    }
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
             item {
@@ -105,29 +118,75 @@ fun PlaylistsScreen(
                 UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem() }
                 is UiLoadState.Error -> item { ErrorStateItem(state.message, onAction = onRetry) }
                 is UiLoadState.Loaded -> {
-                    if (state.data.isEmpty()) {
+                    if (sortedPlaylists.isEmpty()) {
                         item { EmptyStateItem("No audio playlists found.") }
                     } else {
-                        items(state.data, key = { it.ratingKey }) { playlist ->
-                            Chip(
-                                onClick = { onPlaylistClick(playlist) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                                label = {
-                                    Text(playlist.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                },
-                                secondaryLabel = {
-                                    Text("${playlist.trackCount} tracks", maxLines = 1)
-                                },
-                                icon = {
-                                    ArtworkThumb(
-                                        model = artworkUrlProvider(playlist.thumbPath),
-                                        contentDescription = playlist.title,
-                                        size = 40.dp,
-                                        fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic
+                        items(sortedPlaylists, key = { it.ratingKey }) { playlist ->
+                            val isPinned = playlist.ratingKey in pinnedKeys
+                            val borderMod = if (isPinned) {
+                                Modifier.border(
+                                    width = 1.dp,
+                                    color = WristTunesPalette.Primary.copy(alpha = 0.42f),
+                                    shape = RoundedCornerShape(50)
+                                )
+                            } else {
+                                Modifier
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (isPinned) WristTunesPalette.SurfaceElevated else WristTunesPalette.Surface
                                     )
-                                },
-                                colors = ChipDefaults.secondaryChipColors()
-                            )
+                                    .then(borderMod)
+                                    .combinedClickable(
+                                        role = Role.Button,
+                                        onClick = { onPlaylistClick(playlist) },
+                                        onLongClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onTogglePin(playlist)
+                                        }
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ArtworkThumb(
+                                    model = artworkUrlProvider(playlist.thumbPath),
+                                    contentDescription = playlist.title,
+                                    size = 40.dp,
+                                    fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = playlist.title,
+                                        style = MaterialTheme.typography.button,
+                                        color = WristTunesPalette.OnSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isPinned) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PushPin,
+                                                contentDescription = "Pinned",
+                                                tint = WristTunesPalette.Primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                        }
+                                        Text(
+                                            text = FormatUtils.formatTrackCount(playlist.trackCount),
+                                            style = MaterialTheme.typography.caption2,
+                                            color = WristTunesPalette.OnSurfaceMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -323,7 +382,9 @@ fun TrackListScreen(
     onDownloadTrack: ((MediaTrack) -> Unit)? = null,
     onDeleteTrack: ((MediaTrack) -> Unit)? = null,
     onTrackLongClick: ((MediaTrack) -> Unit)? = null,
-    favoriteOverrides: Map<String, Boolean> = emptyMap()
+    favoriteOverrides: Map<String, Boolean> = emptyMap(),
+    isPinned: Boolean = false,
+    onTogglePin: (() -> Unit)? = null
 ) {
     val columnState = rememberResponsiveColumnState()
     var revealedRowKey by remember(title) { mutableStateOf<String?>(null) }
@@ -447,10 +508,34 @@ fun TrackListScreen(
                             }
                         }
 
+                        if (onTogglePin != null) {
+                            item(key = "pin_toggle") {
+                                CompactChip(
+                                    onClick = onTogglePin,
+                                    label = {
+                                        Text(
+                                            text = if (isPinned) "Pinned" else "Pin to top",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PushPin,
+                                            contentDescription = if (isPinned) "Unpin playlist" else "Pin playlist",
+                                            tint = if (isPinned) WristTunesPalette.Primary else WristTunesPalette.OnSurfaceMuted,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    },
+                                    colors = ChipDefaults.secondaryChipColors()
+                                )
+                            }
+                        }
+
                         if (pagination.totalCount != null && pagination.totalCount > tracks.size) {
                             item {
                                 Text(
-                                    text = "${tracks.size} of ${pagination.totalCount} · Swipe or hold",
+                                    text = "${FormatUtils.formatCount(tracks.size)} of ${FormatUtils.formatCount(pagination.totalCount)} · Swipe or hold",
                                     style = MaterialTheme.typography.caption3,
                                     color = WristTunesPalette.OnSurfaceMuted,
                                     textAlign = TextAlign.Center,

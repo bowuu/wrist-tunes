@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.data.api.MediaServerApi
@@ -16,6 +17,7 @@ import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.OfflineStorageLimit
+import io.github.wristtunes.data.model.PlayerBackgroundMode
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.update.AvailableUpdate
@@ -89,6 +91,8 @@ class SettingsRepository(
             streamQuality = StreamQuality.fromStored(prefs[KEY_STREAM_QUALITY]),
             downloadQuality = DownloadQuality.fromStored(prefs[KEY_DOWNLOAD_QUALITY]),
             accentColor = AccentColor.fromStored(prefs[KEY_ACCENT_COLOR]),
+            playerBackgroundMode = PlayerBackgroundMode.fromStored(prefs[KEY_PLAYER_BACKGROUND_MODE]),
+            pinnedPlaylistKeys = readPinnedPlaylistKeys(prefs),
             loudnessLevelingEnabled = prefs[KEY_LOUDNESS_LEVELING] ?: true,
             requireBluetoothForPlayback = prefs[KEY_REQUIRE_BLUETOOTH] ?: true,
             offlineStorageLimit = OfflineStorageLimit.fromStored(prefs[KEY_OFFLINE_STORAGE_LIMIT]),
@@ -251,6 +255,22 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setPlayerBackgroundMode(mode: PlayerBackgroundMode) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_PLAYER_BACKGROUND_MODE] = mode.name
+        }
+    }
+
+    suspend fun togglePinnedPlaylist(ratingKey: String): Boolean {
+        val normalized = ratingKey.trim()
+        if (normalized.isEmpty()) return false
+        var isNowPinned = false
+        context.settingsDataStore.edit { prefs ->
+            isNowPinned = togglePinnedPlaylistKey(prefs, normalized)
+        }
+        return isNowPinned
+    }
+
     suspend fun setLoudnessLevelingEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_LOUDNESS_LEVELING] = enabled
@@ -341,6 +361,8 @@ class SettingsRepository(
         private val KEY_STREAM_QUALITY = stringPreferencesKey("stream_quality")
         private val KEY_DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
         private val KEY_ACCENT_COLOR = stringPreferencesKey("accent_color")
+        private val KEY_PLAYER_BACKGROUND_MODE = stringPreferencesKey("player_background_mode")
+        private val KEY_PINNED_PLAYLIST_KEYS = stringSetPreferencesKey("pinned_playlist_keys")
         private val KEY_LOUDNESS_LEVELING = booleanPreferencesKey("loudness_leveling_enabled")
         private val KEY_REQUIRE_BLUETOOTH = booleanPreferencesKey("require_bluetooth")
         private val KEY_OFFLINE_STORAGE_LIMIT = stringPreferencesKey("offline_storage_limit")
@@ -373,5 +395,36 @@ class SettingsRepository(
 
         internal fun readActiveSection(prefs: Preferences): Pair<String, String> =
             prefs[KEY_ACTIVE_SECTION_ID].orEmpty() to prefs[KEY_ACTIVE_SECTION_TITLE].orEmpty()
+
+        internal fun togglePinnedPlaylistKey(
+            prefs: MutablePreferences,
+            ratingKey: String
+        ): Boolean {
+            val normalized = ratingKey.trim()
+            if (normalized.isEmpty()) return false
+            val current = prefs[KEY_PINNED_PLAYLIST_KEYS]?.toMutableSet() ?: mutableSetOf()
+            val isNowPinned = if (current.contains(normalized)) {
+                current.remove(normalized)
+                false
+            } else {
+                current.add(normalized)
+                true
+            }
+            prefs[KEY_PINNED_PLAYLIST_KEYS] = current
+            return isNowPinned
+        }
+
+        internal fun readPinnedPlaylistKeys(prefs: Preferences): Set<String> =
+            prefs[KEY_PINNED_PLAYLIST_KEYS] ?: emptySet()
+
+        internal fun readPlayerBackgroundMode(prefs: Preferences): PlayerBackgroundMode =
+            PlayerBackgroundMode.fromStored(prefs[KEY_PLAYER_BACKGROUND_MODE])
+
+        internal fun writePlayerBackgroundMode(
+            prefs: MutablePreferences,
+            mode: PlayerBackgroundMode
+        ) {
+            prefs[KEY_PLAYER_BACKGROUND_MODE] = mode.name
+        }
     }
 }

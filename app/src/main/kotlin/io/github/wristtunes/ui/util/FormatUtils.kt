@@ -1,8 +1,18 @@
 package io.github.wristtunes.ui.util
 
+import java.text.NumberFormat
 import java.util.Locale
 
 object FormatUtils {
+    fun formatCount(count: Int, locale: Locale = Locale.getDefault()): String =
+        NumberFormat.getIntegerInstance(locale).format(count.coerceAtLeast(0))
+
+    fun formatTrackCount(count: Int, locale: Locale = Locale.getDefault()): String {
+        val safeCount = count.coerceAtLeast(0)
+        val formatted = formatCount(safeCount, locale)
+        return if (safeCount == 1) "$formatted track" else "$formatted tracks"
+    }
+
     fun formatDuration(durationMs: Long): String {
         if (durationMs <= 0L) return "0:00"
         val totalSeconds = durationMs / 1000L

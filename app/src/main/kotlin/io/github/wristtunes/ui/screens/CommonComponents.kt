@@ -279,7 +279,7 @@ fun TrackActionsDialog(
                     ),
                 autoCentering = null,
                 rotaryScrollableBehavior = null,
-                contentPadding = PaddingValues(top = 26.dp, bottom = 32.dp, start = 14.dp, end = 14.dp),
+                contentPadding = PaddingValues(top = 26.dp, bottom = 48.dp, start = 14.dp, end = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {

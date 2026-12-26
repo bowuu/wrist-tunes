@@ -1,7 +1,9 @@
 package io.github.wristtunes.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -22,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material.Chip
@@ -35,6 +38,7 @@ import com.google.android.horologist.compose.layout.ScreenScaffold
 import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
 import com.google.android.horologist.compose.material.ListHeaderDefaults
 import com.google.android.horologist.compose.material.ResponsiveListHeader
+import io.github.wristtunes.R
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.data.update.AvailableUpdate
@@ -64,11 +68,22 @@ fun HomeScreen(
         ScalingLazyColumn(columnState = columnState) {
             item {
                 ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text(
-                        text = "WristTunes",
-                        style = MaterialTheme.typography.title3,
-                        color = WristTunesPalette.Primary
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_stat_wristtunes),
+                            contentDescription = null,
+                            tint = WristTunesPalette.Primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "WristTunes",
+                            style = MaterialTheme.typography.title3,
+                            color = WristTunesPalette.Primary
+                        )
+                    }
                 }
             }
 

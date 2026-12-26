@@ -81,27 +81,41 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
         isPlaying: Boolean,
         tapAction: PendingIntent?
     ): ComplicationData? {
-        val icon = Icon.createWithResource(this, R.drawable.ic_stat_wristtunes)
-        val monoImage = MonochromaticImage.Builder(icon).build()
-        val payload = ComplicationTextFormatter.format(
+        val spec = ComplicationMapper.map(
+            type = type,
             title = title,
             artist = artist,
             isPlaying = isPlaying
-        )
-        val contentDesc = PlainComplicationText.Builder(payload.contentDescription).build()
+        ) ?: return null
+        val colorIcon = Icon.createWithResource(this, spec.colorIconRes)
+        val monoIcon = Icon.createWithResource(this, spec.monoIconRes)
+        val monoImage = MonochromaticImage.Builder(monoIcon).build()
+        val smallImage = SmallImage.Builder(colorIcon, SmallImageType.ICON)
+            .setAmbientImage(monoIcon)
+            .build()
+        val contentDesc = PlainComplicationText.Builder(spec.contentDescription).build()
 
         return when (type) {
             ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(
-                text = PlainComplicationText.Builder(payload.shortText).build(),
+                text = PlainComplicationText.Builder(spec.shortText).build(),
                 contentDescription = contentDesc
             )
+                .apply {
+                    if (spec.includeMonochromaticImage) setMonochromaticImage(monoImage)
+                    if (spec.includeSmallImage) setSmallImage(smallImage)
+                }
                 .setTapAction(tapAction)
                 .build()
 
             ComplicationType.LONG_TEXT -> LongTextComplicationData.Builder(
-                text = PlainComplicationText.Builder(payload.longText).build(),
+                text = PlainComplicationText.Builder(spec.longText).build(),
                 contentDescription = contentDesc
             )
+                .apply {
+                    // Omit monochromaticImage on LONG_TEXT so Samsung One UI Watch renders full-color SmallImage.
+                    if (spec.includeMonochromaticImage) setMonochromaticImage(monoImage)
+                    if (spec.includeSmallImage) setSmallImage(smallImage)
+                }
                 .setTapAction(tapAction)
                 .build()
 
@@ -113,7 +127,7 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
                 .build()
 
             ComplicationType.SMALL_IMAGE -> SmallImageComplicationData.Builder(
-                smallImage = SmallImage.Builder(icon, SmallImageType.ICON).build(),
+                smallImage = smallImage,
                 contentDescription = contentDesc
             )
                 .setTapAction(tapAction)
@@ -135,10 +149,65 @@ internal data class ComplicationTextPayload(
     val contentDescription: String
 )
 
-internal object ComplicationTextFormatter {
-    const val PAUSED_GLYPH = "▶\uFE0E"
-    const val PLAYING_GLYPH = "❚❚"
+internal data class ComplicationVisualSpec(
+    val type: ComplicationType,
+    val shortText: String,
+    val longText: String,
+    val contentDescription: String,
+    val colorIconRes: Int,
+    val monoIconRes: Int,
+    val includeSmallImage: Boolean,
+    val includeMonochromaticImage: Boolean
+)
 
+/**
+ * Pure mapper used by [NowPlayingComplicationService].
+ * Tap action opens the Player screen (status display, not a play/pause toggle), so icons
+ * reflect current playback state: green Play when playing, red Pause when paused.
+ */
+internal object ComplicationMapper {
+    fun map(
+        type: ComplicationType,
+        title: String,
+        artist: String,
+        isPlaying: Boolean
+    ): ComplicationVisualSpec? {
+        val (includeSmallImage, includeMonochromaticImage) = when (type) {
+            ComplicationType.LONG_TEXT -> true to false
+            ComplicationType.SHORT_TEXT -> true to true
+            ComplicationType.SMALL_IMAGE -> true to false
+            ComplicationType.MONOCHROMATIC_IMAGE -> false to true
+            else -> return null
+        }
+        val payload = ComplicationTextFormatter.format(
+            title = title,
+            artist = artist,
+            isPlaying = isPlaying
+        )
+        val colorIconRes = if (isPlaying) {
+            R.drawable.ic_complication_play_color
+        } else {
+            R.drawable.ic_complication_pause_color
+        }
+        val monoIconRes = if (isPlaying) {
+            R.drawable.ic_complication_play_mono
+        } else {
+            R.drawable.ic_complication_pause_mono
+        }
+        return ComplicationVisualSpec(
+            type = type,
+            shortText = payload.shortText,
+            longText = payload.longText,
+            contentDescription = payload.contentDescription,
+            colorIconRes = colorIconRes,
+            monoIconRes = monoIconRes,
+            includeSmallImage = includeSmallImage,
+            includeMonochromaticImage = includeMonochromaticImage
+        )
+    }
+}
+
+internal object ComplicationTextFormatter {
     fun format(
         title: String,
         artist: String,
@@ -146,12 +215,11 @@ internal object ComplicationTextFormatter {
     ): ComplicationTextPayload {
         val cleanTitle = title.trim().ifBlank { "WristTunes" }
         val cleanArtist = artist.trim()
-        val glyph = if (isPlaying) PLAYING_GLYPH else PAUSED_GLYPH
-        val shortText = "$glyph $cleanTitle"
+        val shortText = cleanTitle
         val longText = if (cleanArtist.isNotEmpty()) {
-            "$glyph $cleanTitle • $cleanArtist"
+            "$cleanTitle • $cleanArtist"
         } else {
-            "$glyph $cleanTitle"
+            cleanTitle
         }
         val contentDescription = buildString {
             append(if (isPlaying) "Playing " else "Paused ")

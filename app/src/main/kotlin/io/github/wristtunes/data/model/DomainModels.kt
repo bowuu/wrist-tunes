@@ -2,6 +2,7 @@ package io.github.wristtunes.data.model
 
 import io.github.wristtunes.data.update.AvailableUpdate
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 enum class StreamQuality(
     val maxBitrateKbps: Int?,
@@ -104,6 +105,18 @@ enum class AccentColor(
         val DEFAULT: AccentColor = AMBER
 
         fun fromStored(value: String?): AccentColor =
+            entries.firstOrNull { it.name == value } ?: DEFAULT
+    }
+}
+
+enum class PlayerBackgroundMode(val label: String) {
+    PURE_BLACK("Pure Black"),
+    SUBTLE_ART("Subtle Art");
+
+    companion object {
+        val DEFAULT: PlayerBackgroundMode = PURE_BLACK
+
+        fun fromStored(value: String?): PlayerBackgroundMode =
             entries.firstOrNull { it.name == value } ?: DEFAULT
     }
 }
@@ -233,6 +246,8 @@ data class AppSettings(
     val streamQuality: StreamQuality = StreamQuality.HIGH,
     val downloadQuality: DownloadQuality = DownloadQuality.HIGH,
     val accentColor: AccentColor = AccentColor.DEFAULT,
+    val playerBackgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
+    val pinnedPlaylistKeys: Set<String> = emptySet(),
     val loudnessLevelingEnabled: Boolean = true,
     val requireBluetoothForPlayback: Boolean = true,
     val offlineStorageLimit: OfflineStorageLimit = OfflineStorageLimit.FOUR_GB,
@@ -250,4 +265,15 @@ data class AppSettings(
 ) {
     val hasServerCredentials: Boolean
         get() = activeBaseUrl.isNotBlank() && activeToken.isNotBlank()
+}
+
+object PlaylistSorter {
+    fun sort(
+        playlists: List<MediaPlaylist>,
+        pinnedKeys: Set<String>
+    ): List<MediaPlaylist> = playlists.sortedWith(
+        compareByDescending<MediaPlaylist> { it.ratingKey in pinnedKeys }
+            .thenBy { it.title.lowercase(Locale.ROOT) }
+            .thenBy { it.ratingKey }
+    )
 }

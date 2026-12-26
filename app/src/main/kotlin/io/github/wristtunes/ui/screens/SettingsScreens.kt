@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -101,6 +102,7 @@ fun SettingsScreen(
     onOpenStreamQuality: () -> Unit,
     onOpenDownloadQuality: () -> Unit,
     onOpenAccentColor: () -> Unit,
+    onTogglePlayerBackground: () -> Unit,
     onSelectStorageLimit: (OfflineStorageLimit) -> Unit,
     onToggleWarnLargeLteDownloads: () -> Unit,
     onClearStreamCache: () -> Unit,
@@ -173,6 +175,19 @@ fun SettingsScreen(
                                 .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
                         )
                     },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                Chip(
+                    onClick = onTogglePlayerBackground,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Player Background", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(settings.playerBackgroundMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
             }
