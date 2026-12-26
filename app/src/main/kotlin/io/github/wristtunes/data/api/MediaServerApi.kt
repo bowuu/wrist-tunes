@@ -40,6 +40,12 @@ class MediaServerApiException(
     override val message: String
 ) : IOException(message)
 
+data class TrackPage(
+    val tracks: List<MediaTrack>,
+    val totalSize: Int?,
+    val offset: Int
+)
+
 /**
  * Stateless REST client for personal media server discovery, PIN auth, and music browsing.
  */
@@ -219,6 +225,34 @@ class MediaServerApi(
         return envelope.mediaContainer.metadata.map { it.toMediaTrack() }
     }
 
+    suspend fun getPlaylistTracksPage(
+        baseUrl: String,
+        token: String,
+        playlistRatingKey: String,
+        start: Int = 0,
+        size: Int = DEFAULT_PLAYLIST_PAGE_SIZE
+    ): TrackPage {
+        val safeStart = start.coerceAtLeast(0)
+        val safeSize = size.coerceAtLeast(1)
+        val envelope = getContainer(
+            url = buildEndpointUrl(
+                baseUrl = baseUrl,
+                segments = listOf("playlists", playlistRatingKey, "items"),
+                queryParams = listOf(
+                    "X-Plex-Container-Start" to safeStart.toString(),
+                    "X-Plex-Container-Size" to safeSize.toString()
+                )
+            ),
+            token = token
+        )
+        val container = envelope.mediaContainer
+        return TrackPage(
+            tracks = container.metadata.map { it.toMediaTrack() },
+            totalSize = container.totalSize,
+            offset = safeStart
+        )
+    }
+
     suspend fun getRecentlyAddedAlbums(
         baseUrl: String,
         token: String,
@@ -356,6 +390,7 @@ class MediaServerApi(
     }
 
     companion object {
+        const val DEFAULT_PLAYLIST_PAGE_SIZE = 50
         const val LOCAL_PROBE_TIMEOUT_MS = 3_000L
         const val REMOTE_PROBE_TIMEOUT_MS = 5_000L
         private const val PROBE_PEEK_BYTES = 4_096L

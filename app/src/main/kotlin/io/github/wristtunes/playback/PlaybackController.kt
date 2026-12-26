@@ -112,7 +112,8 @@ class PlaybackController(
     suspend fun playTracks(
         tracks: List<MediaTrack>,
         startIndex: Int = 0,
-        offlineOnly: Boolean = false
+        offlineOnly: Boolean = false,
+        enableShuffle: Boolean = false
     ): Result<Unit> = runCatching {
         require(tracks.isNotEmpty()) { "Queue is empty." }
         ensureInitialized()
@@ -153,6 +154,7 @@ class PlaybackController(
         val safeStart = mappedStartIndex.coerceIn(0, resolvedItems.lastIndex)
         withContext(Dispatchers.Main.immediate) {
             val player = requireController()
+            player.shuffleModeEnabled = enableShuffle
             player.setMediaItems(resolvedItems, safeStart, 0L)
             player.prepare()
             player.play()

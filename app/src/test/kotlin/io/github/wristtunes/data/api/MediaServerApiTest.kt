@@ -408,4 +408,46 @@ class MediaServerApiTest {
         val req = server.takeRequest()
         assertEquals("/library/metadata/50%2Fextra%3Fx=1/children", req.requestUrl?.encodedPath)
     }
+
+    @Test
+    fun `getPlaylistTracksPage sends pagination query params and reads totalSize`() = runTest {
+        val body = """
+            {
+              "MediaContainer": {
+                "size": 2,
+                "totalSize": 420,
+                "Metadata": [
+                  {
+                    "ratingKey": "101",
+                    "title": "Koe",
+                    "grandparentTitle": "yutori",
+                    "parentTitle": "Single",
+                    "duration": 180000
+                  },
+                  {
+                    "ratingKey": "102",
+                    "title": "answer",
+                    "grandparentTitle": "yutori",
+                    "parentTitle": "Single",
+                    "duration": 200000
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setBody(body).setResponseCode(200))
+        val base = server.url("/").toString().trimEnd('/')
+
+        val page = api.getPlaylistTracksPage(base, "srv-token", "99", start = 50, size = 50)
+        assertEquals(2, page.tracks.size)
+        assertEquals(420, page.totalSize)
+        assertEquals(50, page.offset)
+        assertEquals("Koe", page.tracks[0].title)
+        assertEquals("yutori", page.tracks[0].artist)
+
+        val req = server.takeRequest()
+        assertEquals("/playlists/99/items", req.requestUrl?.encodedPath)
+        assertEquals("50", req.requestUrl?.queryParameter("X-Plex-Container-Start"))
+        assertEquals("50", req.requestUrl?.queryParameter("X-Plex-Container-Size"))
+    }
 }

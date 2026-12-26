@@ -1,9 +1,16 @@
 package io.github.wristtunes.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -15,11 +22,22 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
@@ -40,10 +58,14 @@ import io.github.wristtunes.data.model.MediaAlbum
 import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaPlaylist
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.ui.state.TrackListPaginationState
 import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun PlaylistsScreen(
@@ -203,11 +225,36 @@ fun TrackListScreen(
     artworkUrlProvider: (String?) -> String?,
     onRetry: () -> Unit,
     onPlayTrack: (tracks: List<MediaTrack>, index: Int) -> Unit,
+    onShufflePlay: (tracks: List<MediaTrack>) -> Unit = { tracks ->
+        if (tracks.isNotEmpty()) onPlayTrack(tracks.shuffled(), 0)
+    },
+    pagination: TrackListPaginationState = TrackListPaginationState(),
+    onLoadMore: () -> Unit = {},
     onDownloadAll: ((List<MediaTrack>) -> Unit)? = null,
     onDownloadTrack: ((MediaTrack) -> Unit)? = null,
     onDeleteTrack: ((MediaTrack) -> Unit)? = null
 ) {
     val columnState = rememberResponsiveColumnState()
+    var revealedRowKey by remember(title) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(columnState, state, pagination.hasMore, pagination.isLoadingMore, pagination.loadMoreError) {
+        val loadedCount = (state as? UiLoadState.Loaded)?.data?.size ?: return@LaunchedEffect
+        if (!pagination.hasMore || pagination.isLoadingMore || pagination.loadMoreError != null) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val layout = columnState.state.layoutInfo
+            layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+        }
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                // Account for header + action row (+ optional count caption) -> trigger ~8 items early.
+                if (lastVisible >= loadedCount - 6) {
+                    onLoadMore()
+                }
+            }
+    }
+
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
             item {
@@ -225,34 +272,73 @@ fun TrackListScreen(
                         item { EmptyStateItem("No tracks available.") }
                     } else {
                         item {
+                            val showDownloadAll = !isOfflineMode && onDownloadAll != null
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.Center,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Button(
+                                    onClick = { onShufflePlay(tracks) },
+                                    colors = ButtonDefaults.secondaryButtonColors(),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Shuffle,
+                                        contentDescription = "Shuffle",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Button(
                                     onClick = { onPlayTrack(tracks, 0) },
                                     colors = ButtonDefaults.primaryButtonColors(),
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(50.dp)
                                 ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play All")
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play All",
+                                        modifier = Modifier.size(26.dp)
+                                    )
                                 }
-                                if (!isOfflineMode && onDownloadAll != null) {
-                                    Spacer(modifier = Modifier.width(12.dp))
+                                if (showDownloadAll) {
                                     Button(
                                         onClick = { onDownloadAll(tracks) },
                                         colors = ButtonDefaults.secondaryButtonColors(),
-                                        modifier = Modifier.size(48.dp)
+                                        modifier = Modifier.size(44.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Download, contentDescription = "Download All")
+                                        Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = "Download All",
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
+                                } else {
+                                    // Balance Shuffle on the left so Play stays dead-center.
+                                    Spacer(modifier = Modifier.size(44.dp))
                                 }
                             }
                         }
 
+                        if (pagination.totalCount != null && pagination.totalCount > tracks.size) {
+                            item {
+                                Text(
+                                    text = "${tracks.size} of ${pagination.totalCount} · Swipe left",
+                                    style = MaterialTheme.typography.caption3,
+                                    color = WristTunesPalette.OnSurfaceMuted,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
                         itemsIndexed(tracks, key = { idx, t -> "${t.ratingKey}_$idx" }) { index, track ->
+                            val rowKey = "${track.ratingKey}_$index"
                             val isSaved = track.ratingKey in downloadedKeys || track.isOfflineAvailable
                             val localThumbFile = remember(track.localThumbPath) {
                                 track.localThumbPath?.takeIf { File(it).exists() }?.let(::File)
@@ -262,76 +348,202 @@ fun TrackListScreen(
                                 isOfflineMode -> null
                                 else -> artworkUrlProvider(track.thumbPath)
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Chip(
-                                    onClick = { onPlayTrack(tracks, index) },
-                                    modifier = Modifier.weight(1f),
-                                    label = {
-                                        Text(
-                                            text = track.title,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    secondaryLabel = {
-                                        val duration = FormatUtils.formatDuration(track.durationMs)
-                                        Text(
-                                            text = "${track.artist} · $duration",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    icon = {
-                                        ArtworkThumb(
-                                            model = thumbModel,
-                                            contentDescription = track.title,
-                                            size = 28.dp
-                                        )
-                                    },
-                                    colors = ChipDefaults.secondaryChipColors()
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                if (isOfflineMode && onDeleteTrack != null) {
-                                    CompactButton(
-                                        onClick = { onDeleteTrack(track) },
-                                        colors = ButtonDefaults.secondaryButtonColors()
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Delete,
-                                            contentDescription = "Delete",
-                                            tint = WristTunesPalette.Error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+
+                            val hasAction = (isOfflineMode && onDeleteTrack != null) ||
+                                (!isOfflineMode && onDownloadTrack != null)
+
+                            SwipeableTrackRow(
+                                rowKey = rowKey,
+                                track = track,
+                                thumbModel = thumbModel,
+                                isSaved = isSaved,
+                                isOfflineMode = isOfflineMode,
+                                hasTrailingAction = hasAction,
+                                isRevealed = revealedRowKey == rowKey,
+                                onRevealChange = { revealed ->
+                                    revealedRowKey = if (revealed) {
+                                        rowKey
+                                    } else if (revealedRowKey == rowKey) {
+                                        null
+                                    } else {
+                                        revealedRowKey
                                     }
-                                } else if (onDownloadTrack != null) {
-                                    CompactButton(
-                                        onClick = { if (!isSaved) onDownloadTrack(track) },
-                                        colors = ButtonDefaults.secondaryButtonColors()
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isSaved) {
-                                                Icons.Rounded.CheckCircle
-                                            } else {
-                                                Icons.Rounded.Download
-                                            },
-                                            contentDescription = if (isSaved) "Downloaded" else "Download",
-                                            tint = if (isSaved) {
-                                                WristTunesPalette.Primary
-                                            } else {
-                                                WristTunesPalette.OnSurface
-                                            },
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                },
+                                onPlayClick = { onPlayTrack(tracks, index) },
+                                onActionClick = {
+                                    revealedRowKey = null
+                                    if (isOfflineMode && onDeleteTrack != null) {
+                                        onDeleteTrack(track)
+                                    } else if (!isSaved && onDownloadTrack != null) {
+                                        onDownloadTrack(track)
                                     }
                                 }
+                            )
+                        }
+
+                        if (pagination.isLoadingMore) {
+                            item(key = "pagination_loading") {
+                                LoadingStateItem("Loading more...")
+                            }
+                        } else if (pagination.loadMoreError != null) {
+                            item(key = "pagination_error") {
+                                ErrorStateItem(
+                                    message = pagination.loadMoreError,
+                                    actionLabel = "Load more",
+                                    onAction = onLoadMore
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SwipeableTrackRow(
+    rowKey: String,
+    track: MediaTrack,
+    thumbModel: Any?,
+    isSaved: Boolean,
+    isOfflineMode: Boolean,
+    hasTrailingAction: Boolean,
+    isRevealed: Boolean,
+    onRevealChange: (Boolean) -> Unit,
+    onPlayClick: () -> Unit,
+    onActionClick: () -> Unit
+) {
+    val density = LocalDensity.current
+    val revealWidthPx = remember(density) { with(density) { 52.dp.toPx() } }
+    val offsetAnim = remember(rowKey) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(isRevealed) {
+        val target = if (isRevealed && hasTrailingAction) -revealWidthPx else 0f
+        if (offsetAnim.targetValue != target) {
+            offsetAnim.animateTo(target, animationSpec = tween(durationMillis = 160))
+        }
+    }
+
+    val revealFraction = (-offsetAnim.value / revealWidthPx).coerceIn(0f, 1f)
+    val actionInteractive = hasTrailingAction && revealFraction > 0.25f
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        if (hasTrailingAction && revealFraction > 0.02f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 4.dp)
+                    .graphicsLayer { alpha = revealFraction }
+            ) {
+                if (isOfflineMode) {
+                    CompactButton(
+                        onClick = { if (actionInteractive) onActionClick() },
+                        colors = ButtonDefaults.secondaryButtonColors()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = "Delete",
+                            tint = WristTunesPalette.Error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else {
+                    CompactButton(
+                        onClick = { if (actionInteractive) onActionClick() },
+                        colors = ButtonDefaults.secondaryButtonColors()
+                    ) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
+                            contentDescription = if (isSaved) "Downloaded" else "Download",
+                            tint = if (isSaved) WristTunesPalette.Primary else WristTunesPalette.OnSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        val dragModifier = if (hasTrailingAction) {
+            Modifier.draggable(
+                orientation = Orientation.Horizontal,
+                state = rememberDraggableState { delta ->
+                    if (delta < 0f || offsetAnim.value < 0f) {
+                        scope.launch {
+                            offsetAnim.snapTo((offsetAnim.value + delta).coerceIn(-revealWidthPx, 0f))
+                        }
+                    }
+                },
+                onDragStarted = {
+                    if (!isRevealed) {
+                        onRevealChange(true)
+                    }
+                },
+                onDragStopped = { velocity ->
+                    val shouldOpen = offsetAnim.value < -revealWidthPx * 0.35f || velocity < -300f
+                    onRevealChange(shouldOpen)
+                    scope.launch {
+                        offsetAnim.animateTo(
+                            targetValue = if (shouldOpen) -revealWidthPx else 0f,
+                            animationSpec = tween(durationMillis = 160)
+                        )
+                    }
+                }
+            )
+        } else {
+            Modifier
+        }
+
+        Chip(
+            onClick = {
+                if (offsetAnim.value < -1f || isRevealed) {
+                    onRevealChange(false)
+                    scope.launch {
+                        offsetAnim.animateTo(0f, animationSpec = tween(durationMillis = 160))
+                    }
+                } else {
+                    onPlayClick()
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetAnim.value.roundToInt(), 0) }
+                .then(dragModifier),
+            label = {
+                Text(
+                    text = track.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            secondaryLabel = {
+                val duration = FormatUtils.formatDuration(track.durationMs)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isSaved && !isOfflineMode) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Offline",
+                            tint = WristTunesPalette.Primary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                    }
+                    Text(
+                        text = "${track.artist} · $duration",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            icon = {
+                ArtworkThumb(
+                    model = thumbModel,
+                    contentDescription = track.title,
+                    size = 28.dp
+                )
+            },
+            colors = ChipDefaults.secondaryChipColors()
+        )
     }
 }

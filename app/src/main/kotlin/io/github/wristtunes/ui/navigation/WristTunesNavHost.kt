@@ -81,6 +81,7 @@ fun WristTunesNavHost(
     val artistsState by viewModel.artistsState.collectAsState()
     val artistAlbumsState by viewModel.artistAlbumsState.collectAsState()
     val tracksState by viewModel.tracksState.collectAsState()
+    val trackPagination by viewModel.trackPagination.collectAsState()
     val manualBusy by viewModel.manualAuthBusy.collectAsState()
     val manualError by viewModel.manualAuthMessage.collectAsState()
     val serverScanBusy by viewModel.serverScanBusy.collectAsState()
@@ -304,6 +305,11 @@ fun WristTunesNavHost(
                             navController.navigate(Routes.PLAYER)
                         }
                     },
+                    onShufflePlay = { tracks ->
+                        viewModel.requestShuffleTracks(tracks, offlineOnly = false) {
+                            navController.navigate(Routes.PLAYER)
+                        }
+                    },
                     onDownloadAll = { tracks ->
                         val artist = tracks.firstOrNull()?.artist ?: "Album"
                         viewModel.downloadAlbum(albumKey, albumTitle, artist, tracks)
@@ -328,12 +334,19 @@ fun WristTunesNavHost(
                     downloadedKeys = downloadedKeys,
                     isOfflineMode = false,
                     artworkUrlProvider = { viewModel.artworkUrl(it) },
-                    onRetry = { viewModel.loadPlaylistTracks(playlistKey) },
+                    onRetry = { viewModel.loadPlaylistTracks(playlistKey, forceRefresh = true) },
                     onPlayTrack = { tracks, index ->
                         viewModel.requestPlayTracks(tracks, index, offlineOnly = false) {
                             navController.navigate(Routes.PLAYER)
                         }
                     },
+                    onShufflePlay = { tracks ->
+                        viewModel.requestShuffleTracks(tracks, offlineOnly = false) {
+                            navController.navigate(Routes.PLAYER)
+                        }
+                    },
+                    pagination = trackPagination,
+                    onLoadMore = { viewModel.loadMorePlaylistTracks() },
                     onDownloadAll = { tracks ->
                         viewModel.downloadPlaylist(playlistKey, playlistTitle, tracks)
                     },
@@ -360,6 +373,11 @@ fun WristTunesNavHost(
                     onRetry = { viewModel.loadOfflineCollectionTracks(collectionKey) },
                     onPlayTrack = { tracks, index ->
                         viewModel.requestPlayTracks(tracks, index, offlineOnly = true) {
+                            navController.navigate(Routes.PLAYER)
+                        }
+                    },
+                    onShufflePlay = { tracks ->
+                        viewModel.requestShuffleTracks(tracks, offlineOnly = true) {
                             navController.navigate(Routes.PLAYER)
                         }
                     },

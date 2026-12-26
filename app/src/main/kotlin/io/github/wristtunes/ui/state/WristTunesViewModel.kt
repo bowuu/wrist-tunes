@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.WristTunesApp
+import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlin.random.Random
 
 sealed interface UiLoadState<out T> {
     data object Idle : UiLoadState<Nothing>
@@ -55,6 +57,15 @@ data class OfflineStorageUiState(
     val usedBytes: Long = 0L,
     val availableBytes: Long = 0L,
     val trackCount: Int = 0
+)
+
+data class TrackListPaginationState(
+    val isPlaylist: Boolean = false,
+    val playlistKey: String = "",
+    val totalCount: Int? = null,
+    val isLoadingMore: Boolean = false,
+    val loadMoreError: String? = null,
+    val hasMore: Boolean = false
 )
 
 class WristTunesViewModel(application: Application) : AndroidViewModel(application) {
@@ -132,6 +143,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val _tracksState = MutableStateFlow<UiLoadState<List<MediaTrack>>>(UiLoadState.Idle)
     val tracksState: StateFlow<UiLoadState<List<MediaTrack>>> = _tracksState.asStateFlow()
 
+    private val _trackPagination = MutableStateFlow(TrackListPaginationState())
+    val trackPagination: StateFlow<TrackListPaginationState> = _trackPagination.asStateFlow()
+
     private val _manualAuthMessage = MutableStateFlow<String?>(null)
     val manualAuthMessage: StateFlow<String?> = _manualAuthMessage.asStateFlow()
 
@@ -153,6 +167,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private var artistsJob: Job? = null
     private var artistAlbumsJob: Job? = null
     private var tracksJob: Job? = null
+    private var loadMoreTracksJob: Job? = null
+    private var playlistActionJob: Job? = null
     private var pendingSpeakerGuardedAction: (() -> Unit)? = null
 
     init {
@@ -294,12 +310,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             artistsJob?.cancel()
             artistAlbumsJob?.cancel()
             tracksJob?.cancel()
+            loadMoreTracksJob?.cancel()
+            playlistActionJob?.cancel()
             authRepository.logout()
             _playlistsState.value = UiLoadState.Idle
             _recentAlbumsState.value = UiLoadState.Idle
             _artistsState.value = UiLoadState.Idle
             _artistAlbumsState.value = UiLoadState.Idle
             _tracksState.value = UiLoadState.Idle
+            _trackPagination.value = TrackListPaginationState()
             onComplete()
         }
     }
@@ -415,6 +434,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         tracksJob?.cancel()
+        loadMoreTracksJob?.cancel()
+        playlistActionJob?.cancel()
+        _trackPagination.value = TrackListPaginationState()
         tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
             runCatching {
@@ -430,21 +452,55 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun loadPlaylistTracks(playlistKey: String) {
+    fun loadPlaylistTracks(playlistKey: String, forceRefresh: Boolean = false) {
         val current = settings.value
         if (!current.hasServerCredentials) {
             _tracksState.value = UiLoadState.Error("Connect a media server first.")
             return
         }
+        val existingPagination = _trackPagination.value
+        if (!forceRefresh &&
+            existingPagination.isPlaylist &&
+            existingPagination.playlistKey == playlistKey &&
+            _tracksState.value is UiLoadState.Loaded
+        ) {
+            return
+        }
         tracksJob?.cancel()
+        loadMoreTracksJob?.cancel()
+        playlistActionJob?.cancel()
+        _trackPagination.value = TrackListPaginationState(
+            isPlaylist = true,
+            playlistKey = playlistKey
+        )
         tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
+            val pageSize = MediaServerApi.DEFAULT_PLAYLIST_PAGE_SIZE
             runCatching {
                 authRepository.executeWithFailover { url, token ->
-                    api.getPlaylistTracks(url, token, playlistKey)
+                    api.getPlaylistTracksPage(
+                        baseUrl = url,
+                        token = token,
+                        playlistRatingKey = playlistKey,
+                        start = 0,
+                        size = pageSize
+                    )
                 }
-            }.onSuccess {
-                _tracksState.value = UiLoadState.Loaded(it)
+            }.onSuccess { page ->
+                val hasMore = if (page.totalSize != null) {
+                    page.tracks.size < page.totalSize
+                } else {
+                    page.tracks.size >= pageSize
+                }
+                _tracksState.value = UiLoadState.Loaded(page.tracks)
+                _trackPagination.value = TrackListPaginationState(
+                    isPlaylist = true,
+                    playlistKey = playlistKey,
+                    totalCount = page.totalSize,
+                    isLoadingMore = false,
+                    loadMoreError = null,
+                    hasMore = hasMore
+                )
             }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 _tracksState.value = UiLoadState.Error(it.message ?: "Failed to load")
@@ -452,8 +508,67 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun loadMorePlaylistTracks() {
+        val pagination = _trackPagination.value
+        val currentState = _tracksState.value
+        if (!pagination.isPlaylist || !pagination.hasMore || pagination.isLoadingMore) return
+        if (currentState !is UiLoadState.Loaded) return
+        val loaded = currentState.data
+        val pageSize = MediaServerApi.DEFAULT_PLAYLIST_PAGE_SIZE
+
+        loadMoreTracksJob?.cancel()
+        _trackPagination.value = pagination.copy(isLoadingMore = true, loadMoreError = null)
+        loadMoreTracksJob = viewModelScope.launch {
+            runCatching {
+                authRepository.executeWithFailover { url, token ->
+                    api.getPlaylistTracksPage(
+                        baseUrl = url,
+                        token = token,
+                        playlistRatingKey = pagination.playlistKey,
+                        start = loaded.size,
+                        size = pageSize
+                    )
+                }
+            }.onSuccess { page ->
+                val serverIgnoredOffset = page.tracks.isNotEmpty() &&
+                    loaded.isNotEmpty() &&
+                    page.tracks.size == loaded.size &&
+                    page.tracks.first().ratingKey == loaded.first().ratingKey &&
+                    page.tracks.last().ratingKey == loaded.last().ratingKey
+
+                val merged = if (serverIgnoredOffset || page.tracks.isEmpty()) {
+                    loaded
+                } else {
+                    loaded + page.tracks
+                }
+                val total = page.totalSize ?: pagination.totalCount
+                val hasMore = when {
+                    serverIgnoredOffset || page.tracks.isEmpty() -> false
+                    total != null -> merged.size < total
+                    else -> page.tracks.size >= pageSize
+                }
+                _tracksState.value = UiLoadState.Loaded(merged)
+                _trackPagination.value = pagination.copy(
+                    totalCount = total,
+                    isLoadingMore = false,
+                    loadMoreError = null,
+                    hasMore = hasMore
+                )
+            }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                _trackPagination.value = pagination.copy(
+                    isLoadingMore = false,
+                    loadMoreError = it.message ?: "Failed to load more"
+                )
+            }
+        }
+    }
+
     fun loadOfflineCollectionTracks(collectionKey: String) {
         tracksJob?.cancel()
+        loadMoreTracksJob?.cancel()
+        playlistActionJob?.cancel()
+        _trackPagination.value = TrackListPaginationState()
         tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
             offlineRepository.observeTracksForCollection(collectionKey).collect { tracks ->
@@ -493,6 +608,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         tracks: List<MediaTrack>,
         startIndex: Int,
         offlineOnly: Boolean,
+        enableShuffle: Boolean = false,
         onStarted: () -> Unit = {}
     ) {
         runWithSpeakerGuard {
@@ -500,13 +616,64 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 playbackController.playTracks(
                     tracks = tracks,
                     startIndex = startIndex,
-                    offlineOnly = offlineOnly
+                    offlineOnly = offlineOnly,
+                    enableShuffle = enableShuffle
                 ).onSuccess {
                     onStarted()
                 }.onFailure { err ->
                     _toastMessage.value = err.message ?: "Playback failed"
                 }
             }
+        }
+    }
+
+    fun requestShuffleTracks(
+        loadedTracks: List<MediaTrack>,
+        offlineOnly: Boolean,
+        onStarted: () -> Unit = {}
+    ) {
+        if (loadedTracks.isEmpty()) return
+        val pagination = _trackPagination.value
+        val pageSize = MediaServerApi.DEFAULT_PLAYLIST_PAGE_SIZE
+        val total = pagination.totalCount ?: 0
+
+        if (!offlineOnly && pagination.isPlaylist && pagination.hasMore && total > pageSize) {
+            runWithSpeakerGuard {
+                playlistActionJob?.cancel()
+                playlistActionJob = viewModelScope.launch {
+                    val maxStart = (total - pageSize).coerceAtLeast(0)
+                    val randomStart = Random.nextInt(maxStart + 1)
+                    val sample = runCatching {
+                        authRepository.executeWithFailover { url, token ->
+                            api.getPlaylistTracksPage(
+                                baseUrl = url,
+                                token = token,
+                                playlistRatingKey = pagination.playlistKey,
+                                start = randomStart,
+                                size = pageSize
+                            )
+                        }.tracks
+                    }.getOrNull()?.takeIf { it.isNotEmpty() } ?: loadedTracks
+                    playbackController.playTracks(
+                        tracks = sample.shuffled(),
+                        startIndex = 0,
+                        offlineOnly = false,
+                        enableShuffle = true
+                    ).onSuccess {
+                        onStarted()
+                    }.onFailure { err ->
+                        _toastMessage.value = err.message ?: "Playback failed"
+                    }
+                }
+            }
+        } else {
+            requestPlayTracks(
+                tracks = loadedTracks.shuffled(),
+                startIndex = 0,
+                offlineOnly = offlineOnly,
+                enableShuffle = true,
+                onStarted = onStarted
+            )
         }
     }
 
@@ -591,14 +758,63 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _toastMessage.value = "Connect a server first"
             return
         }
-        downloadController.enqueueCollection(
-            collectionKey = OfflineCollectionEntity.playlistKey(playlistKey),
-            collectionType = "playlist",
-            collectionTitle = title,
-            collectionSubtitle = "${tracks.size} tracks",
-            tracks = tracks
-        )
-        _toastMessage.value = "Downloading playlist"
+        val pagination = _trackPagination.value
+        if (pagination.isPlaylist && pagination.playlistKey == playlistKey && pagination.hasMore) {
+            playlistActionJob?.cancel()
+            _toastMessage.value = "Queuing full playlist…"
+            playlistActionJob = viewModelScope.launch {
+                val allTracks = runCatching { fetchAllPlaylistTracks(playlistKey, tracks) }
+                    .getOrDefault(tracks)
+                downloadController.enqueueCollection(
+                    collectionKey = OfflineCollectionEntity.playlistKey(playlistKey),
+                    collectionType = "playlist",
+                    collectionTitle = title,
+                    collectionSubtitle = "${allTracks.size} tracks",
+                    tracks = allTracks
+                )
+                _toastMessage.value = "Downloading ${allTracks.size} tracks"
+            }
+        } else {
+            downloadController.enqueueCollection(
+                collectionKey = OfflineCollectionEntity.playlistKey(playlistKey),
+                collectionType = "playlist",
+                collectionTitle = title,
+                collectionSubtitle = "${tracks.size} tracks",
+                tracks = tracks
+            )
+            _toastMessage.value = "Downloading playlist"
+        }
+    }
+
+    private suspend fun fetchAllPlaylistTracks(
+        playlistKey: String,
+        initial: List<MediaTrack>
+    ): List<MediaTrack> {
+        val acc = initial.toMutableList()
+        val pageSize = 100
+        while (true) {
+            val page = authRepository.executeWithFailover { url, token ->
+                api.getPlaylistTracksPage(
+                    baseUrl = url,
+                    token = token,
+                    playlistRatingKey = playlistKey,
+                    start = acc.size,
+                    size = pageSize
+                )
+            }
+            if (page.tracks.isEmpty()) break
+            if (acc.isNotEmpty() &&
+                page.tracks.size == acc.size &&
+                page.tracks.first().ratingKey == acc.first().ratingKey &&
+                page.tracks.last().ratingKey == acc.last().ratingKey
+            ) {
+                break
+            }
+            acc.addAll(page.tracks)
+            val total = page.totalSize
+            if ((total != null && acc.size >= total) || page.tracks.size < pageSize) break
+        }
+        return acc
     }
 
     fun deleteOfflineCollection(collectionKey: String) {
