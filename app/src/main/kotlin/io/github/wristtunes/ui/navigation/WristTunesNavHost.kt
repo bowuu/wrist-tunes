@@ -3,8 +3,10 @@ package io.github.wristtunes.ui.navigation
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -29,6 +31,8 @@ import io.github.wristtunes.ui.screens.SettingsScreen
 import io.github.wristtunes.ui.screens.SpeakerGuardDialog
 import io.github.wristtunes.ui.screens.TrackListScreen
 import io.github.wristtunes.ui.state.WristTunesViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private object Routes {
     const val HOME = "home"
@@ -69,24 +73,14 @@ fun WristTunesNavHost(
     val navController = rememberSwipeDismissableNavController()
     val context = LocalContext.current
 
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
-    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
-    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
-    val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
-    val offlineCollections by viewModel.offlineCollections.collectAsStateWithLifecycle()
-    val offlineStorage by viewModel.offlineStorage.collectAsStateWithLifecycle()
-    val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
-    val authState by viewModel.authState.collectAsStateWithLifecycle()
-    val playlistsState by viewModel.playlistsState.collectAsStateWithLifecycle()
-    val recentAlbumsState by viewModel.recentAlbumsState.collectAsStateWithLifecycle()
-    val artistsState by viewModel.artistsState.collectAsStateWithLifecycle()
-    val artistAlbumsState by viewModel.artistAlbumsState.collectAsStateWithLifecycle()
-    val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
-    val trackPagination by viewModel.trackPagination.collectAsStateWithLifecycle()
-    val manualBusy by viewModel.manualAuthBusy.collectAsStateWithLifecycle()
-    val manualError by viewModel.manualAuthMessage.collectAsStateWithLifecycle()
-    val serverScanBusy by viewModel.serverScanBusy.collectAsStateWithLifecycle()
+    val playbackErrorFlow = remember(viewModel) {
+        viewModel.playbackState.map { it.errorMessage }.distinctUntilChanged()
+    }
+    val downloadErrorFlow = remember(viewModel) {
+        viewModel.downloadState.map { it.lastError }.distinctUntilChanged()
+    }
+    val playbackError by playbackErrorFlow.collectAsStateWithLifecycle(initialValue = null)
+    val downloadError by downloadErrorFlow.collectAsStateWithLifecycle(initialValue = null)
     val showSpeakerGuard by viewModel.showSpeakerGuardDialog.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
@@ -103,14 +97,14 @@ fun WristTunesNavHost(
         viewModel.consumeToast()
     }
 
-    LaunchedEffect(playbackState.errorMessage) {
-        val err = playbackState.errorMessage ?: return@LaunchedEffect
+    LaunchedEffect(playbackError) {
+        val err = playbackError ?: return@LaunchedEffect
         Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
         viewModel.playbackController.clearError()
     }
 
-    LaunchedEffect(downloadState.lastError) {
-        val err = downloadState.lastError ?: return@LaunchedEffect
+    LaunchedEffect(downloadError) {
+        val err = downloadError ?: return@LaunchedEffect
         Toast.makeText(context, "Download failed: $err", Toast.LENGTH_SHORT).show()
         viewModel.downloadController.clearLastError()
     }
@@ -130,11 +124,16 @@ fun WristTunesNavHost(
             startDestination = Routes.HOME
         ) {
             composable(Routes.HOME) {
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
+                val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+                val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+                val offlineTrackCount by viewModel.offlineTrackCount.collectAsStateWithLifecycle()
+                val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
                 HomeScreen(
                     settings = settings,
                     playbackState = playbackState,
                     downloadState = downloadState,
-                    offlineTrackCount = offlineStorage.trackCount,
+                    offlineTrackCount = offlineTrackCount,
                     availableUpdate = availableUpdate,
                     onOpenPlayer = { navController.navigate(Routes.PLAYER) },
                     onOpenDownloaded = { navController.navigate(Routes.DOWNLOADED) },
@@ -151,6 +150,7 @@ fun WristTunesNavHost(
             }
 
             composable(Routes.AUTH) {
+                val authState by viewModel.authState.collectAsStateWithLifecycle()
                 PinAuthScreen(
                     authState = authState,
                     onRequestPin = { viewModel.startPinAuth() },
@@ -178,6 +178,9 @@ fun WristTunesNavHost(
             }
 
             composable(Routes.MANUAL_AUTH) {
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
+                val manualBusy by viewModel.manualAuthBusy.collectAsStateWithLifecycle()
+                val manualError by viewModel.manualAuthMessage.collectAsStateWithLifecycle()
                 ManualServerScreen(
                     initialUrl = settings.activeBaseUrl,
                     isBusy = manualBusy,
@@ -193,6 +196,8 @@ fun WristTunesNavHost(
             }
 
             composable(Routes.SERVERS) {
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
+                val serverScanBusy by viewModel.serverScanBusy.collectAsStateWithLifecycle()
                 ServerPickerScreen(
                     settings = settings,
                     isScanning = serverScanBusy,
@@ -212,6 +217,8 @@ fun WristTunesNavHost(
             }
 
             composable(Routes.DOWNLOADED) {
+                val offlineCollections by viewModel.offlineCollections.collectAsStateWithLifecycle()
+                val offlineStorage by viewModel.offlineStorage.collectAsStateWithLifecycle()
                 DownloadedScreen(
                     collections = offlineCollections,
                     storage = offlineStorage,
@@ -237,11 +244,12 @@ fun WristTunesNavHost(
             }
 
             composable(Routes.PLAYLISTS) {
+                val playlistsState by viewModel.playlistsState.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) { viewModel.loadPlaylists() }
                 PlaylistsScreen(
                     state = playlistsState,
                     artworkUrlProvider = { viewModel.artworkUrl(it) },
-                    onRetry = { viewModel.loadPlaylists() },
+                    onRetry = { viewModel.loadPlaylists(forceRefresh = true) },
                     onPlaylistClick = { playlist ->
                         navController.navigate(Routes.playlistTracks(playlist.ratingKey, playlist.title))
                     }
@@ -249,12 +257,13 @@ fun WristTunesNavHost(
             }
 
             composable(Routes.RECENTLY_ADDED) {
+                val recentAlbumsState by viewModel.recentAlbumsState.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) { viewModel.loadRecentlyAddedAlbums() }
                 AlbumsScreen(
                     headerTitle = "Recently Added",
                     state = recentAlbumsState,
                     artworkUrlProvider = { viewModel.artworkUrl(it) },
-                    onRetry = { viewModel.loadRecentlyAddedAlbums() },
+                    onRetry = { viewModel.loadRecentlyAddedAlbums(forceRefresh = true) },
                     onAlbumClick = { album ->
                         navController.navigate(Routes.albumTracks(album.ratingKey, album.title))
                     }
@@ -262,11 +271,12 @@ fun WristTunesNavHost(
             }
 
             composable(Routes.ARTISTS) {
+                val artistsState by viewModel.artistsState.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) { viewModel.loadArtists() }
                 ArtistsScreen(
                     state = artistsState,
                     artworkUrlProvider = { viewModel.artworkUrl(it) },
-                    onRetry = { viewModel.loadArtists() },
+                    onRetry = { viewModel.loadArtists(forceRefresh = true) },
                     onArtistClick = { artist ->
                         navController.navigate(Routes.artistAlbums(artist.ratingKey, artist.title))
                     }
@@ -282,12 +292,13 @@ fun WristTunesNavHost(
             ) { entry ->
                 val artistKey = Uri.decode(entry.arguments?.getString("artistKey").orEmpty())
                 val artistTitle = Uri.decode(entry.arguments?.getString("artistTitle").orEmpty())
+                val artistAlbumsState by viewModel.artistAlbumsState.collectAsStateWithLifecycle()
                 LaunchedEffect(artistKey) { viewModel.loadArtistAlbums(artistKey) }
                 AlbumsScreen(
                     headerTitle = artistTitle.ifBlank { "Albums" },
                     state = artistAlbumsState,
                     artworkUrlProvider = { viewModel.artworkUrl(it) },
-                    onRetry = { viewModel.loadArtistAlbums(artistKey) },
+                    onRetry = { viewModel.loadArtistAlbums(artistKey, forceRefresh = true) },
                     onAlbumClick = { album ->
                         navController.navigate(Routes.albumTracks(album.ratingKey, album.title))
                     }
@@ -303,6 +314,8 @@ fun WristTunesNavHost(
             ) { entry ->
                 val albumKey = Uri.decode(entry.arguments?.getString("albumKey").orEmpty())
                 val albumTitle = Uri.decode(entry.arguments?.getString("albumTitle").orEmpty())
+                val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
+                val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
                 LaunchedEffect(albumKey) { viewModel.loadAlbumTracks(albumKey) }
                 TrackListScreen(
                     title = albumTitle.ifBlank { "Album" },
@@ -338,6 +351,9 @@ fun WristTunesNavHost(
             ) { entry ->
                 val playlistKey = Uri.decode(entry.arguments?.getString("playlistKey").orEmpty())
                 val playlistTitle = Uri.decode(entry.arguments?.getString("playlistTitle").orEmpty())
+                val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
+                val trackPagination by viewModel.trackPagination.collectAsStateWithLifecycle()
+                val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
                 LaunchedEffect(playlistKey) { viewModel.loadPlaylistTracks(playlistKey) }
                 TrackListScreen(
                     title = playlistTitle.ifBlank { "Playlist" },
@@ -383,6 +399,8 @@ fun WristTunesNavHost(
             ) { entry ->
                 val collectionKey = Uri.decode(entry.arguments?.getString("collectionKey").orEmpty())
                 val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+                val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
+                val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
                 LaunchedEffect(collectionKey) { viewModel.loadOfflineCollectionTracks(collectionKey) }
                 TrackListScreen(
                     title = title.ifBlank { "Offline" },
@@ -408,8 +426,17 @@ fun WristTunesNavHost(
             }
 
             composable(Routes.PLAYER) {
+                val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+                val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+                DisposableEffect(Unit) {
+                    viewModel.playbackController.setPlayerVisible(true)
+                    onDispose {
+                        viewModel.playbackController.setPlayerVisible(false)
+                    }
+                }
                 PlayerWatchScreen(
                     playbackState = playbackState,
+                    positionState = viewModel.playbackController.positionState,
                     isCurrentDownloaded = playbackState.ratingKey in downloadedKeys,
                     audioRoutingGuard = viewModel.audioRoutingGuard,
                     onTogglePlayPause = { viewModel.togglePlayPauseGuarded() },
@@ -423,6 +450,9 @@ fun WristTunesNavHost(
             }
 
             composable(Routes.SETTINGS) {
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
+                val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+                val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
                 SettingsScreen(
                     settings = settings,
                     updateState = updateState,

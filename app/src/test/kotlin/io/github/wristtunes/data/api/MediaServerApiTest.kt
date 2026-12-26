@@ -182,6 +182,8 @@ class MediaServerApiTest {
         )
         assertNotNull(artUrl)
         assertTrue(artUrl!!.contains("/photo/:/transcode"))
+        assertTrue(artUrl.contains("width=${MediaUrlBuilder.DEFAULT_ARTWORK_SIZE_PX}"))
+        assertTrue(artUrl.contains("height=${MediaUrlBuilder.DEFAULT_ARTWORK_SIZE_PX}"))
         assertNull(MediaUrlBuilder.buildArtworkUrl("http://192.168.1.50:32400", null))
     }
 

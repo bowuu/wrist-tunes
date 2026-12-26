@@ -34,6 +34,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.random.Random
@@ -112,6 +115,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     val downloadedKeys: StateFlow<Set<String>> = offlineRepository.downloadedKeysFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    val offlineTrackCount: StateFlow<Int> = offlineRepository.downloadedKeysFlow
+        .map { it.size }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     val offlineStorage: StateFlow<OfflineStorageUiState> = combine(
         offlineRepository.usedBytesFlow,
         offlineRepository.downloadedKeysFlow
@@ -121,11 +129,12 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             availableBytes = offlineRepository.readAvailableBytes(),
             trackCount = keys.size
         )
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
-        OfflineStorageUiState()
-    )
+    }.conflate()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            OfflineStorageUiState()
+        )
 
     private val _authState = MutableStateFlow<AuthUiState>(AuthUiState.Idle)
     val authState: StateFlow<AuthUiState> = _authState.asStateFlow()
@@ -170,7 +179,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private var artistAlbumsJob: Job? = null
     private var tracksJob: Job? = null
     private var loadMoreTracksJob: Job? = null
-    private var playlistActionJob: Job? = null
+    private var playlistExpandJob: Job? = null
+    private var playlistDownloadJob: Job? = null
+    private var downloadCurrentJob: Job? = null
+    private var playlistsCacheKey: String? = null
+    private var recentAlbumsCacheKey: String? = null
+    private var artistsCacheKey: String? = null
+    private var artistAlbumsCacheKey: String? = null
     private var pendingSpeakerGuardedAction: (() -> Unit)? = null
 
     init {
@@ -204,7 +219,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    fun artworkUrl(thumbPath: String?, sizePx: Int = 240): String? =
+    fun artworkUrl(thumbPath: String?, sizePx: Int = MediaUrlBuilder.DEFAULT_ARTWORK_SIZE_PX): String? =
         MediaUrlBuilder.buildArtworkUrl(settings.value.activeBaseUrl, thumbPath, sizePx)
 
     // --- Authentication & Server Discovery ---
@@ -331,6 +346,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             authRepository.refreshMusicSections()
                 .onSuccess { sections ->
+                    playlistsCacheKey = null
+                    recentAlbumsCacheKey = null
+                    artistsCacheKey = null
+                    artistAlbumsCacheKey = null
                     val name = sections.firstOrNull()?.title ?: "None"
                     _toastMessage.value = "Library: $name"
                 }
@@ -350,8 +369,14 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             artistAlbumsJob?.cancel()
             tracksJob?.cancel()
             loadMoreTracksJob?.cancel()
-            playlistActionJob?.cancel()
+            playlistExpandJob?.cancel()
+            playlistDownloadJob?.cancel()
+            downloadCurrentJob?.cancel()
             authRepository.logout()
+            playlistsCacheKey = null
+            recentAlbumsCacheKey = null
+            artistsCacheKey = null
+            artistAlbumsCacheKey = null
             _playlistsState.value = UiLoadState.Idle
             _recentAlbumsState.value = UiLoadState.Idle
             _artistsState.value = UiLoadState.Idle
@@ -376,10 +401,17 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         return music.id
     }
 
-    fun loadPlaylists() {
+    private fun libraryCacheKey(current: AppSettings): String =
+        "${current.activeBaseUrl}|${current.activeSectionId}"
+
+    fun loadPlaylists(forceRefresh: Boolean = false) {
         val current = settings.value
         if (!current.hasServerCredentials) {
             _playlistsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        val key = libraryCacheKey(current)
+        if (!forceRefresh && playlistsCacheKey == key && _playlistsState.value is UiLoadState.Loaded) {
             return
         }
         playlistsJob?.cancel()
@@ -390,7 +422,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     api.getPlaylists(url, token)
                 }
             }
-                .onSuccess { _playlistsState.value = UiLoadState.Loaded(it) }
+                .onSuccess {
+                    playlistsCacheKey = key
+                    _playlistsState.value = UiLoadState.Loaded(it)
+                }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
                     _playlistsState.value = UiLoadState.Error(it.message ?: "Failed to load")
@@ -398,10 +433,14 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun loadRecentlyAddedAlbums() {
+    fun loadRecentlyAddedAlbums(forceRefresh: Boolean = false) {
         val current = settings.value
         if (!current.hasServerCredentials) {
             _recentAlbumsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        val key = libraryCacheKey(current)
+        if (!forceRefresh && recentAlbumsCacheKey == key && _recentAlbumsState.value is UiLoadState.Loaded) {
             return
         }
         recentAlbumsJob?.cancel()
@@ -410,10 +449,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             runCatching {
                 authRepository.executeWithFailover { url, token ->
                     val sectionId = ensureMusicSectionId(current, url, token)
-                    api.getRecentlyAddedAlbums(url, token, sectionId)
+                    sectionId to api.getRecentlyAddedAlbums(url, token, sectionId)
                 }
-            }.onSuccess {
-                _recentAlbumsState.value = UiLoadState.Loaded(it)
+            }.onSuccess { (sectionId, albums) ->
+                recentAlbumsCacheKey = "${settings.value.activeBaseUrl}|$sectionId"
+                _recentAlbumsState.value = UiLoadState.Loaded(albums)
             }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 _recentAlbumsState.value = UiLoadState.Error(it.message ?: "Failed to load")
@@ -421,10 +461,14 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun loadArtists() {
+    fun loadArtists(forceRefresh: Boolean = false) {
         val current = settings.value
         if (!current.hasServerCredentials) {
             _artistsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        val key = libraryCacheKey(current)
+        if (!forceRefresh && artistsCacheKey == key && _artistsState.value is UiLoadState.Loaded) {
             return
         }
         artistsJob?.cancel()
@@ -433,10 +477,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             runCatching {
                 authRepository.executeWithFailover { url, token ->
                     val sectionId = ensureMusicSectionId(current, url, token)
-                    api.getArtists(url, token, sectionId)
+                    sectionId to api.getArtists(url, token, sectionId)
                 }
-            }.onSuccess {
-                _artistsState.value = UiLoadState.Loaded(it)
+            }.onSuccess { (sectionId, artists) ->
+                artistsCacheKey = "${settings.value.activeBaseUrl}|$sectionId"
+                _artistsState.value = UiLoadState.Loaded(artists)
             }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 _artistsState.value = UiLoadState.Error(it.message ?: "Failed to load")
@@ -444,10 +489,14 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun loadArtistAlbums(artistKey: String) {
+    fun loadArtistAlbums(artistKey: String, forceRefresh: Boolean = false) {
         val current = settings.value
         if (!current.hasServerCredentials) {
             _artistAlbumsState.value = UiLoadState.Error("Connect a media server first.")
+            return
+        }
+        val key = "${current.activeBaseUrl}|$artistKey"
+        if (!forceRefresh && artistAlbumsCacheKey == key && _artistAlbumsState.value is UiLoadState.Loaded) {
             return
         }
         artistAlbumsJob?.cancel()
@@ -458,6 +507,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     api.getArtistAlbums(url, token, artistKey)
                 }
             }.onSuccess {
+                artistAlbumsCacheKey = key
                 _artistAlbumsState.value = UiLoadState.Loaded(it)
             }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
@@ -474,7 +524,6 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
         tracksJob?.cancel()
         loadMoreTracksJob?.cancel()
-        playlistActionJob?.cancel()
         _trackPagination.value = TrackListPaginationState()
         tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
@@ -507,7 +556,6 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
         tracksJob?.cancel()
         loadMoreTracksJob?.cancel()
-        playlistActionJob?.cancel()
         _trackPagination.value = TrackListPaginationState(
             isPlaylist = true,
             playlistKey = playlistKey
@@ -606,7 +654,6 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun loadOfflineCollectionTracks(collectionKey: String) {
         tracksJob?.cancel()
         loadMoreTracksJob?.cancel()
-        playlistActionJob?.cancel()
         _trackPagination.value = TrackListPaginationState()
         tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
@@ -659,8 +706,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             pagination.hasMore
 
         runWithSpeakerGuard {
-            playlistActionJob?.cancel()
-            playlistActionJob = viewModelScope.launch {
+            playlistExpandJob?.cancel()
+            playlistExpandJob = viewModelScope.launch {
                 val result = playbackController.playTracks(
                     tracks = tracks,
                     startIndex = startIndex,
@@ -716,8 +763,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             total > pageSize
         ) {
             runWithSpeakerGuard {
-                playlistActionJob?.cancel()
-                playlistActionJob = viewModelScope.launch {
+                playlistExpandJob?.cancel()
+                playlistExpandJob = viewModelScope.launch {
                     val maxStart = (total - pageSize).coerceAtLeast(0)
                     val randomStart = Random.nextInt(maxStart + 1)
                     val fetchedWindow = runCatching {
@@ -822,9 +869,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun downloadCurrentTrack() {
         val current = playbackState.value
         if (current.ratingKey.isBlank() || current.isOfflineTrack) return
+        if (downloadCurrentJob?.isActive == true) return
         val s = settings.value
         if (!s.hasServerCredentials) return
-        viewModelScope.launch {
+        downloadCurrentJob = viewModelScope.launch {
             val track = runCatching {
                 authRepository.executeWithFailover { url, token ->
                     api.getTrackMetadata(url, token, current.ratingKey)
@@ -861,9 +909,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
         val pagination = _trackPagination.value
         if (pagination.isPlaylist && pagination.playlistKey == playlistKey && pagination.hasMore) {
-            playlistActionJob?.cancel()
+            playlistDownloadJob?.cancel()
             _toastMessage.value = "Queuing full playlist…"
-            playlistActionJob = viewModelScope.launch {
+            playlistDownloadJob = viewModelScope.launch {
                 val fullResult = runCatching {
                     fetchAllPlaylistTracks(
                         playlistKey = playlistKey,

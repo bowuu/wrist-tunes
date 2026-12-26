@@ -32,12 +32,15 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.Job
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +80,7 @@ import io.github.wristtunes.ui.util.FormatUtils
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 @Composable
@@ -359,7 +363,7 @@ fun TrackListScreen(
                             val rowKey = "${track.ratingKey}_$index"
                             val isSaved = track.ratingKey in downloadedKeys || track.isOfflineAvailable
                             val localThumbFile = remember(track.localThumbPath) {
-                                track.localThumbPath?.takeIf { File(it).exists() }?.let(::File)
+                                track.localThumbPath?.takeIf { it.isNotBlank() }?.let(::File)
                             }
                             val thumbModel: Any? = when {
                                 localThumbFile != null -> localThumbFile
@@ -435,30 +439,49 @@ private fun SwipeableTrackRow(
 ) {
     val density = LocalDensity.current
     val revealWidthPx = remember(density) { with(density) { 52.dp.toPx() } }
-    val offsetAnim = remember(rowKey) { Animatable(0f) }
+    val rawOffset = remember(rowKey) { mutableFloatStateOf(0f) }
+    val settleAnim = remember(rowKey) { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val settleJobRef = remember(rowKey) { AtomicReference<Job?>(null) }
 
-    LaunchedEffect(isRevealed) {
+    fun animateOffsetTo(target: Float) {
+        val nextJob = scope.launch {
+            settleAnim.snapTo(rawOffset.floatValue)
+            settleAnim.animateTo(target, animationSpec = tween(durationMillis = 160)) {
+                rawOffset.floatValue = value
+            }
+        }
+        settleJobRef.getAndSet(nextJob)?.cancel()
+    }
+
+    LaunchedEffect(isRevealed, hasTrailingAction, revealWidthPx) {
         val target = if (isRevealed && hasTrailingAction) -revealWidthPx else 0f
-        if (offsetAnim.targetValue != target) {
-            offsetAnim.animateTo(target, animationSpec = tween(durationMillis = 160))
+        if (rawOffset.floatValue != target) {
+            animateOffsetTo(target)
         }
     }
 
-    val revealFraction = (-offsetAnim.value / revealWidthPx).coerceIn(0f, 1f)
-    val actionInteractive = hasTrailingAction && revealFraction > 0.25f
+    val showAction by remember(hasTrailingAction, revealWidthPx) {
+        derivedStateOf { hasTrailingAction && (-rawOffset.floatValue / revealWidthPx) > 0.02f }
+    }
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        if (hasTrailingAction && revealFraction > 0.02f) {
+        if (showAction) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 4.dp)
-                    .graphicsLayer { alpha = revealFraction }
+                    .graphicsLayer {
+                        alpha = (-rawOffset.floatValue / revealWidthPx).coerceIn(0f, 1f)
+                    }
             ) {
                 if (isOfflineMode) {
                     CompactButton(
-                        onClick = { if (actionInteractive) onActionClick() },
+                        onClick = {
+                            if (hasTrailingAction && (-rawOffset.floatValue / revealWidthPx) > 0.25f) {
+                                onActionClick()
+                            }
+                        },
                         colors = ButtonDefaults.secondaryButtonColors()
                     ) {
                         Icon(
@@ -470,7 +493,11 @@ private fun SwipeableTrackRow(
                     }
                 } else {
                     CompactButton(
-                        onClick = { if (actionInteractive) onActionClick() },
+                        onClick = {
+                            if (hasTrailingAction && (-rawOffset.floatValue / revealWidthPx) > 0.25f) {
+                                onActionClick()
+                            }
+                        },
                         colors = ButtonDefaults.secondaryButtonColors()
                     ) {
                         Icon(
@@ -495,7 +522,7 @@ private fun SwipeableTrackRow(
                     var claimedLeftOrClose = false
                     val dragChange = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
                         val movingLeft = overSlop < 0f
-                        val canCloseRight = overSlop > 0f && (isRevealed || offsetAnim.value < -1f)
+                        val canCloseRight = overSlop > 0f && (isRevealed || rawOffset.floatValue < -1f)
                         if (movingLeft || canCloseRight) {
                             claimedLeftOrClose = true
                             change.consume()
@@ -504,32 +531,24 @@ private fun SwipeableTrackRow(
                     if (!claimedLeftOrClose || dragChange == null) {
                         return@awaitEachGesture
                     }
+                    settleJobRef.getAndSet(null)?.cancel()
                     velocityTracker.addPosition(dragChange.uptimeMillis, dragChange.position)
                     val initialDelta = dragChange.positionChange().x
-                    if (initialDelta < 0f || offsetAnim.value < 0f) {
-                        scope.launch {
-                            offsetAnim.snapTo((offsetAnim.value + initialDelta).coerceIn(-revealWidthPx, 0f))
-                        }
+                    if (initialDelta < 0f || rawOffset.floatValue < 0f) {
+                        rawOffset.floatValue = (rawOffset.floatValue + initialDelta).coerceIn(-revealWidthPx, 0f)
                     }
                     horizontalDrag(dragChange.id) { change ->
                         val delta = change.positionChange().x
-                        if (delta < 0f || offsetAnim.value < 0f) {
+                        if (delta < 0f || rawOffset.floatValue < 0f) {
                             change.consume()
                             velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            scope.launch {
-                                offsetAnim.snapTo((offsetAnim.value + delta).coerceIn(-revealWidthPx, 0f))
-                            }
+                            rawOffset.floatValue = (rawOffset.floatValue + delta).coerceIn(-revealWidthPx, 0f)
                         }
                     }
                     val velocityX = velocityTracker.calculateVelocity().x
-                    val shouldOpen = offsetAnim.value < -revealWidthPx * 0.35f || velocityX < -300f
+                    val shouldOpen = rawOffset.floatValue < -revealWidthPx * 0.35f || velocityX < -300f
                     onRevealChange(shouldOpen)
-                    scope.launch {
-                        offsetAnim.animateTo(
-                            targetValue = if (shouldOpen) -revealWidthPx else 0f,
-                            animationSpec = tween(durationMillis = 160)
-                        )
-                    }
+                    animateOffsetTo(if (shouldOpen) -revealWidthPx else 0f)
                 }
             }
         } else {
@@ -541,18 +560,16 @@ private fun SwipeableTrackRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
-                .offset { IntOffset(offsetAnim.value.roundToInt(), 0) }
+                .offset { IntOffset(rawOffset.floatValue.roundToInt(), 0) }
                 .clip(RoundedCornerShape(50))
                 .background(WristTunesPalette.Surface)
                 .then(swipeModifier)
                 .combinedClickable(
                     role = Role.Button,
                     onClick = {
-                        if (offsetAnim.value < -1f || isRevealed) {
+                        if (rawOffset.floatValue < -1f || isRevealed) {
                             onRevealChange(false)
-                            scope.launch {
-                                offsetAnim.animateTo(0f, animationSpec = tween(durationMillis = 160))
-                            }
+                            animateOffsetTo(0f)
                         } else {
                             onPlayClick()
                         }

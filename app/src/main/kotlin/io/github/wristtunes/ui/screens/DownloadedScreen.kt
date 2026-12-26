@@ -115,7 +115,7 @@ fun DownloadedScreen(
                         else -> Icons.Rounded.MusicNote
                     }
                     val localThumb = remember(item.localThumbPath) {
-                        item.localThumbPath?.takeIf { File(it).exists() }?.let(::File)
+                        item.localThumbPath?.takeIf { it.isNotBlank() }?.let(::File)
                     }
 
                     Row(
