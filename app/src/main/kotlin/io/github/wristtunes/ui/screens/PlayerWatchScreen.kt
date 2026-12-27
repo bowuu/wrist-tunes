@@ -25,27 +25,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,11 +71,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.media3.common.Player
 import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.pager.HorizontalPager
+import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
+import androidx.wear.compose.material.HorizontalPageIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.PageIndicatorState
 import androidx.wear.compose.material.Text
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -94,19 +96,27 @@ import com.google.android.horologist.compose.layout.rememberResponsiveColumnStat
 import com.google.android.horologist.compose.material.ListHeaderDefaults
 import com.google.android.horologist.compose.material.ResponsiveListHeader
 import io.github.wristtunes.data.model.PlayerBackgroundMode
+import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.playback.AudioRoutingGuard
 import io.github.wristtunes.playback.PlaybackPositionState
 import io.github.wristtunes.playback.PlaybackUiState
 import io.github.wristtunes.playback.QueueItemUi
+import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 @Composable
 fun PlayerWatchScreen(
     playbackState: PlaybackUiState,
     positionState: StateFlow<PlaybackPositionState>,
+    queueItems: List<QueueItemUi>,
+    currentQueueIndex: Int,
+    downloadedKeys: Set<String>,
     isCurrentDownloaded: Boolean,
+    currentRatingState: TrackRatingState,
+    sleepTimerState: SleepTimerState,
     audioRoutingGuard: AudioRoutingGuard,
     backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
     isAuthReady: Boolean = true,
@@ -119,36 +129,90 @@ fun PlayerWatchScreen(
     onCycleRepeat: () -> Unit,
     onDownloadCurrent: () -> Unit,
     onOpenOutputPicker: () -> Unit,
-    onToggleFavorite: () -> Unit = {},
+    onOpenSleepTimer: () -> Unit,
+    onJumpToQueueIndex: (Int) -> Unit,
+    onRemoveQueueIndex: ((Int) -> Unit)? = null,
+    onCycleRating: () -> Unit = {},
     onOpenTrackActions: () -> Unit = {}
 ) {
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val scope = rememberCoroutineScope()
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isUiActive = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
 
-    LaunchedEffect(isUiActive) {
-        onNowPlayingVisibleChanged(isUiActive)
+    LaunchedEffect(isUiActive, pagerState.currentPage) {
+        onNowPlayingVisibleChanged(isUiActive && pagerState.currentPage == 0)
+    }
+
+    val pageIndicatorState = remember(pagerState) {
+        object : PageIndicatorState {
+            override val selectedPage: Int
+                get() = pagerState.currentPage
+            override val pageOffset: Float
+                get() = pagerState.currentPageOffsetFraction
+            override val pageCount: Int
+                get() = pagerState.pageCount
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        NowPlayingPage(
-            playbackState = playbackState,
-            positionState = positionState,
-            isCurrentDownloaded = isCurrentDownloaded,
-            isPageActive = isUiActive,
-            isUiActive = isUiActive,
-            isAuthReady = isAuthReady,
-            hasActiveOverlay = hasActiveOverlay,
-            backgroundMode = backgroundMode,
-            audioRoutingGuard = audioRoutingGuard,
-            onTogglePlayPause = onTogglePlayPause,
-            onSkipPrevious = onSkipPrevious,
-            onSkipNext = onSkipNext,
-            onToggleShuffle = onToggleShuffle,
-            onCycleRepeat = onCycleRepeat,
-            onDownloadCurrent = onDownloadCurrent,
-            onOpenOutputPicker = onOpenOutputPicker,
-            onToggleFavorite = onToggleFavorite,
-            onOpenTrackActions = onOpenTrackActions
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            if (page == 0) {
+                NowPlayingPage(
+                    playbackState = playbackState,
+                    positionState = positionState,
+                    currentRatingState = currentRatingState,
+                    isPageActive = isUiActive && pagerState.currentPage == 0,
+                    isUiActive = isUiActive,
+                    isAuthReady = isAuthReady,
+                    hasActiveOverlay = hasActiveOverlay,
+                    backgroundMode = backgroundMode,
+                    audioRoutingGuard = audioRoutingGuard,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSkipPrevious = onSkipPrevious,
+                    onSkipNext = onSkipNext,
+                    onOpenOutputPicker = onOpenOutputPicker,
+                    onCycleRating = onCycleRating,
+                    onOpenQueuePage = { scope.launch { pagerState.animateScrollToPage(1) } },
+                    onOpenTrackActions = onOpenTrackActions
+                )
+            } else {
+                UpNextQueuePage(
+                    queueItems = queueItems,
+                    currentQueueIndex = currentQueueIndex,
+                    downloadedKeys = downloadedKeys,
+                    isPageActive = isUiActive && pagerState.currentPage == 1,
+                    hasActiveOverlay = hasActiveOverlay,
+                    onJumpToIndex = { index ->
+                        onJumpToQueueIndex(index)
+                        scope.launch { pagerState.animateScrollToPage(0) }
+                    },
+                    onRemoveIndex = onRemoveQueueIndex,
+                    hasActiveItem = playbackState.hasActiveItem,
+                    shuffleEnabled = playbackState.shuffleEnabled,
+                    repeatMode = playbackState.repeatMode,
+                    isCurrentDownloaded = isCurrentDownloaded || playbackState.isOfflineTrack,
+                    sleepTimerState = sleepTimerState,
+                    onToggleShuffle = onToggleShuffle,
+                    onCycleRepeat = onCycleRepeat,
+                    onOpenSleepTimer = onOpenSleepTimer,
+                    onDownloadCurrent = onDownloadCurrent
+                )
+            }
+        }
+
+        HorizontalPageIndicator(
+            pageIndicatorState = pageIndicatorState,
+            selectedColor = WristTunesPalette.Primary,
+            unselectedColor = Color.White.copy(alpha = 0.28f),
+            indicatorSize = 4.dp,
+            spacing = 4.dp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 4.dp)
         )
     }
 }
@@ -157,7 +221,7 @@ fun PlayerWatchScreen(
 private fun NowPlayingPage(
     playbackState: PlaybackUiState,
     positionState: StateFlow<PlaybackPositionState>,
-    isCurrentDownloaded: Boolean,
+    currentRatingState: TrackRatingState,
     isPageActive: Boolean,
     isUiActive: Boolean,
     isAuthReady: Boolean,
@@ -167,11 +231,9 @@ private fun NowPlayingPage(
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
-    onToggleShuffle: () -> Unit,
-    onCycleRepeat: () -> Unit,
-    onDownloadCurrent: () -> Unit,
     onOpenOutputPicker: () -> Unit,
-    onToggleFavorite: () -> Unit,
+    onCycleRating: () -> Unit,
+    onOpenQueuePage: () -> Unit,
     onOpenTrackActions: () -> Unit
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -182,15 +244,14 @@ private fun NowPlayingPage(
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
 
     val isLargeWatch = screenWidthDp >= 210
-    val ringSize = if (isLargeWatch) 58.dp else 54.dp
-    val playButtonSize = if (isLargeWatch) 48.dp else 44.dp
-    val playIconSize = if (isLargeWatch) 26.dp else 24.dp
-    val skipButtonSize = if (isLargeWatch) 48.dp else 44.dp
-    val skipIconSize = if (isLargeWatch) 26.dp else 24.dp
-    val sideGap = if (isLargeWatch) 8.dp else 6.dp
-    val actionCircleSize = if (isLargeWatch) 36.dp else 34.dp
-    val actionIconSize = if (isLargeWatch) 20.dp else 18.dp
-    val actionGap = if (isLargeWatch) 8.dp else 4.dp
+    val playButtonSize = if (isLargeWatch) 66.dp else 58.dp
+    val playIconSize = if (isLargeWatch) 32.dp else 28.dp
+    val skipButtonSize = if (isLargeWatch) 50.dp else 46.dp
+    val skipIconSize = if (isLargeWatch) 32.dp else 28.dp
+    val sideGap = if (isLargeWatch) 10.dp else 6.dp
+    val actionCircleSize = if (isLargeWatch) 38.dp else 36.dp
+    val actionIconSize = if (isLargeWatch) 20.dp else 19.dp
+    val actionGap = if (isLargeWatch) 6.dp else 4.dp
     val animateMarquee = isPageActive && playbackState.isPlaying
 
     LaunchedEffect(isPageActive, hasActiveOverlay) {
@@ -234,7 +295,7 @@ private fun NowPlayingPage(
                 .fillMaxSize()
                 .padding(
                     top = if (isLargeWatch) 26.dp else 22.dp,
-                    bottom = 14.dp
+                    bottom = if (isLargeWatch) 18.dp else 16.dp
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
@@ -259,8 +320,8 @@ private fun NowPlayingPage(
                 ) {
                     Text(
                         text = playbackState.title,
-                        fontSize = if (isLargeWatch) 15.sp else 14.sp,
-                        lineHeight = if (isLargeWatch) 18.sp else 17.sp,
+                        fontSize = if (isLargeWatch) 16.sp else 15.sp,
+                        lineHeight = if (isLargeWatch) 19.sp else 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = WristTunesPalette.OnBackground,
                         maxLines = 1,
@@ -307,11 +368,11 @@ private fun NowPlayingPage(
                 }
             }
 
-            // Compact center transport row.
+            // Enlarged center transport row with YTM-style inner progress arc inside Play/Pause.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -335,24 +396,13 @@ private fun NowPlayingPage(
                 Spacer(modifier = Modifier.width(sideGap))
 
                 Box(
-                    modifier = Modifier.size(ringSize),
+                    modifier = Modifier.size(playButtonSize),
                     contentAlignment = Alignment.Center
                 ) {
-                    PlayerProgressRing(positionState = positionState)
-
-                    if (playbackState.isBuffering && isUiActive) {
-                        CircularProgressIndicator(
-                            indicatorColor = WristTunesPalette.Primary,
-                            trackColor = Color.Transparent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(playButtonSize + 4.dp)
-                        )
-                    }
-
                     Button(
                         onClick = onTogglePlayPause,
                         colors = ButtonDefaults.primaryButtonColors(),
-                        modifier = Modifier.size(playButtonSize)
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         Icon(
                             imageVector = if (playbackState.isPlaying) {
@@ -362,6 +412,21 @@ private fun NowPlayingPage(
                             },
                             contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
                             modifier = Modifier.size(playIconSize)
+                        )
+                    }
+
+                    // Progress arc hugging the inside perimeter of the filled accent Play/Pause circle.
+                    PlayerInnerProgressArc(
+                        positionState = positionState,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    if (playbackState.isBuffering && isUiActive) {
+                        CircularProgressIndicator(
+                            indicatorColor = WristTunesPalette.OnPrimary,
+                            trackColor = Color.Transparent,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(playButtonSize - 6.dp)
                         )
                     }
                 }
@@ -386,53 +451,14 @@ private fun NowPlayingPage(
                 }
             }
 
-            // Compact 4-button action bar ordered left->right: Repeat, Shuffle, Audio Output, Download.
+            // Minimal 3-button bottom bar: [Audio Output] [3-State Plex Star] [⋮ Queue & Controls].
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(actionGap, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val repeatActive = playbackState.repeatMode != Player.REPEAT_MODE_OFF
-                PlayerBottomIconButton(
-                    circleSize = actionCircleSize,
-                    isActive = repeatActive,
-                    onClick = onCycleRepeat
-                ) {
-                    val (icon, tint, repeatDesc) = when (playbackState.repeatMode) {
-                        Player.REPEAT_MODE_ONE ->
-                            Triple(Icons.Rounded.RepeatOne, WristTunesPalette.Primary, "Repeat one")
-                        Player.REPEAT_MODE_ALL ->
-                            Triple(Icons.Rounded.Repeat, WristTunesPalette.Primary, "Repeat all")
-                        else ->
-                            Triple(Icons.Rounded.Repeat, WristTunesPalette.OnSurfaceMuted, "Repeat off")
-                    }
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = repeatDesc,
-                        tint = tint,
-                        modifier = Modifier.size(actionIconSize)
-                    )
-                }
-
-                PlayerBottomIconButton(
-                    circleSize = actionCircleSize,
-                    isActive = playbackState.shuffleEnabled,
-                    onClick = onToggleShuffle
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = if (playbackState.shuffleEnabled) "Shuffle on" else "Shuffle off",
-                        tint = if (playbackState.shuffleEnabled) {
-                            WristTunesPalette.Primary
-                        } else {
-                            WristTunesPalette.OnSurfaceMuted
-                        },
-                        modifier = Modifier.size(actionIconSize)
-                    )
-                }
-
                 val isExternalOutput = audioOutput is AudioOutput.BluetoothHeadset ||
                     audioOutput.type == AudioOutput.TYPE_HEADPHONES
                 val (outputIcon, outputTint, outputDesc) = when {
@@ -441,7 +467,7 @@ private fun NowPlayingPage(
                     audioOutput.type == AudioOutput.TYPE_HEADPHONES ->
                         Triple(Icons.Rounded.Headphones, WristTunesPalette.Primary, "Audio output: Headphones")
                     else ->
-                        Triple(Icons.AutoMirrored.Rounded.VolumeUp, WristTunesPalette.OnSurfaceMuted, "Audio output")
+                        Triple(Icons.Rounded.Watch, WristTunesPalette.OnSurfaceMuted, "Audio output: Watch")
                 }
                 PlayerBottomIconButton(
                     circleSize = actionCircleSize,
@@ -456,84 +482,51 @@ private fun NowPlayingPage(
                     )
                 }
 
-                val downloaded = isCurrentDownloaded || playbackState.isOfflineTrack
+                val starTint = when (currentRatingState) {
+                    TrackRatingState.LIKED -> WristTunesPalette.Primary
+                    TrackRatingState.DISLIKED -> Color.White.copy(alpha = 0.88f)
+                    TrackRatingState.UNRATED -> if (playbackState.hasActiveItem) {
+                        WristTunesPalette.OnSurfaceMuted
+                    } else {
+                        WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
+                    }
+                }
+                val starDesc = when (currentRatingState) {
+                    TrackRatingState.LIKED -> "Liked, tap to dislike"
+                    TrackRatingState.DISLIKED -> "Disliked, tap to clear rating"
+                    TrackRatingState.UNRATED -> "Rate track, tap to like"
+                }
                 PlayerBottomIconButton(
                     circleSize = actionCircleSize,
                     enabled = playbackState.hasActiveItem,
-                    isActive = downloaded,
-                    onClick = { if (!downloaded) onDownloadCurrent() }
+                    containerColor = when (currentRatingState) {
+                        TrackRatingState.LIKED -> WristTunesPalette.Primary.copy(alpha = 0.22f)
+                        TrackRatingState.DISLIKED -> Color.White.copy(alpha = 0.14f)
+                        TrackRatingState.UNRATED -> Color.White.copy(alpha = 0.08f)
+                    },
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onCycleRating()
+                    }
                 ) {
-                    Icon(
-                        imageVector = if (downloaded) {
-                            Icons.Rounded.CheckCircle
-                        } else {
-                            Icons.Rounded.Download
-                        },
-                        contentDescription = if (downloaded) "Downloaded" else "Download track",
-                        tint = if (downloaded) {
-                            WristTunesPalette.Primary
-                        } else if (playbackState.hasActiveItem) {
-                            WristTunesPalette.OnSurfaceMuted
-                        } else {
-                            WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
-                        },
+                    TrackRatingIcon(
+                        state = currentRatingState,
+                        contentDescription = starDesc,
+                        tint = starTint,
                         modifier = Modifier.size(actionIconSize)
                     )
                 }
-            }
 
-            // Bottom chin row: [Codec/Format Pill] + [Compact Heart toggle].
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp)
-                    .heightIn(min = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (playbackState.hasActiveItem && playbackState.formatBadge.isNotBlank()) {
-                    AudioFormatBadge(
-                        badge = playbackState.formatBadge,
-                        isOffline = playbackState.isOfflineTrack
+                PlayerBottomIconButton(
+                    circleSize = actionCircleSize,
+                    onClick = onOpenQueuePage
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Queue and controls",
+                        tint = WristTunesPalette.OnSurfaceMuted,
+                        modifier = Modifier.size(actionIconSize)
                     )
-                }
-                if (playbackState.hasActiveItem) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 40.dp, height = 32.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClick = onToggleFavorite),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (playbackState.isFavorited) {
-                                        WristTunesPalette.Error.copy(alpha = 0.18f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.08f)
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (playbackState.isFavorited) {
-                                    Icons.Rounded.Favorite
-                                } else {
-                                    Icons.Rounded.FavoriteBorder
-                                },
-                                contentDescription = if (playbackState.isFavorited) "Unfavorite" else "Favorite",
-                                tint = if (playbackState.isFavorited) {
-                                    WristTunesPalette.Error
-                                } else {
-                                    Color.White.copy(alpha = 0.72f)
-                                },
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -557,17 +550,37 @@ internal fun UpNextQueuePage(
     isPageActive: Boolean = true,
     hasActiveOverlay: Boolean = false,
     onJumpToIndex: (Int) -> Unit,
-    onRemoveIndex: ((Int) -> Unit)? = null
+    onRemoveIndex: ((Int) -> Unit)? = null,
+    hasActiveItem: Boolean = false,
+    shuffleEnabled: Boolean = false,
+    repeatMode: Int = Player.REPEAT_MODE_OFF,
+    isCurrentDownloaded: Boolean = false,
+    sleepTimerState: SleepTimerState = SleepTimerState(),
+    onToggleShuffle: (() -> Unit)? = null,
+    onCycleRepeat: (() -> Unit)? = null,
+    onOpenSleepTimer: (() -> Unit)? = null,
+    onDownloadCurrent: (() -> Unit)? = null
 ) {
     val columnState = rememberResponsiveColumnState()
     val focusRequester = remember { FocusRequester() }
+    val showQuickControls = onToggleShuffle != null &&
+        onCycleRepeat != null &&
+        onOpenSleepTimer != null &&
+        onDownloadCurrent != null
+    val headerItemsCount = if (showQuickControls) 2 else 1
+
     LaunchedEffect(isPageActive, currentQueueIndex) {
         if (isPageActive &&
             !columnState.state.isScrollInProgress &&
             queueItems.isNotEmpty() &&
             currentQueueIndex in queueItems.indices
         ) {
-            columnState.state.scrollToItem((currentQueueIndex + 1).coerceAtLeast(0))
+            val targetItem = if (showQuickControls && currentQueueIndex == 0) {
+                0
+            } else {
+                (currentQueueIndex + headerItemsCount).coerceAtLeast(0)
+            }
+            columnState.state.scrollToItem(targetItem)
         }
     }
     LaunchedEffect(isPageActive, hasActiveOverlay) {
@@ -581,7 +594,7 @@ internal fun UpNextQueuePage(
             columnState = columnState,
             modifier = Modifier.focusRequester(focusRequester)
         ) {
-            item {
+            item(key = "queue_header") {
                 ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
                     val subtitle = if (queueItems.isNotEmpty()) {
                         "Up Next · ${(currentQueueIndex + 1).coerceAtMost(queueItems.size)}/${queueItems.size}"
@@ -589,6 +602,120 @@ internal fun UpNextQueuePage(
                         "Up Next"
                     }
                     Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            if (showQuickControls) {
+                item(key = "queue_quick_controls") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PlayerBottomIconButton(
+                                circleSize = 36.dp,
+                                minTouchSize = 40.dp,
+                                isActive = shuffleEnabled,
+                                onClick = onToggleShuffle
+                            ) {
+                                Icon(
+                                    imageVector = PlayerIcons.Shuffle,
+                                    contentDescription = if (shuffleEnabled) "Shuffle on" else "Shuffle off",
+                                    tint = if (shuffleEnabled) {
+                                        WristTunesPalette.Primary
+                                    } else {
+                                        WristTunesPalette.OnSurfaceMuted
+                                    },
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+
+                            val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
+                            PlayerBottomIconButton(
+                                circleSize = 36.dp,
+                                minTouchSize = 40.dp,
+                                isActive = repeatActive,
+                                onClick = onCycleRepeat
+                            ) {
+                                val (icon, tint, desc) = when (repeatMode) {
+                                    Player.REPEAT_MODE_ONE ->
+                                        Triple(PlayerIcons.RepeatOne, WristTunesPalette.Primary, "Repeat one")
+                                    Player.REPEAT_MODE_ALL ->
+                                        Triple(PlayerIcons.Repeat, WristTunesPalette.Primary, "Repeat all")
+                                    else ->
+                                        Triple(PlayerIcons.Repeat, WristTunesPalette.OnSurfaceMuted, "Repeat off")
+                                }
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = desc,
+                                    tint = tint,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+
+                            PlayerBottomIconButton(
+                                circleSize = 36.dp,
+                                minTouchSize = 40.dp,
+                                isActive = sleepTimerState.isActive,
+                                onClick = onOpenSleepTimer
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bedtime,
+                                    contentDescription = "Sleep timer: ${sleepTimerState.formattedBadge()}",
+                                    tint = if (sleepTimerState.isActive) {
+                                        WristTunesPalette.Primary
+                                    } else {
+                                        WristTunesPalette.OnSurfaceMuted
+                                    },
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+
+                            PlayerBottomIconButton(
+                                circleSize = 36.dp,
+                                minTouchSize = 40.dp,
+                                enabled = hasActiveItem,
+                                isActive = isCurrentDownloaded,
+                                onClick = { if (!isCurrentDownloaded) onDownloadCurrent() }
+                            ) {
+                                Icon(
+                                    imageVector = if (isCurrentDownloaded) {
+                                        Icons.Rounded.CheckCircle
+                                    } else {
+                                        Icons.Rounded.Download
+                                    },
+                                    contentDescription = if (isCurrentDownloaded) "Downloaded" else "Download track",
+                                    tint = if (isCurrentDownloaded) {
+                                        WristTunesPalette.Primary
+                                    } else if (hasActiveItem) {
+                                        WristTunesPalette.OnSurfaceMuted
+                                    } else {
+                                        WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
+                                    },
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        if (sleepTimerState.isActive) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "Sleep: ${sleepTimerState.formattedBadge()}",
+                                style = MaterialTheme.typography.caption3,
+                                color = WristTunesPalette.Primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 
@@ -719,32 +846,7 @@ internal fun UpNextQueuePage(
 }
 
 @Composable
-private fun AudioFormatBadge(
-    badge: String,
-    isOffline: Boolean
-) {
-    val accent = when {
-        isOffline || badge.equals("FLAC", ignoreCase = true) || badge.equals("ALAC", ignoreCase = true) ->
-            WristTunesPalette.Primary
-        badge.startsWith("DIRECT", ignoreCase = true) -> Color(0xFF93C5FD)
-        else -> WristTunesPalette.Primary.copy(alpha = 0.90f)
-    }
-    Text(
-        text = badge,
-        fontSize = 9.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.5.sp,
-        color = accent,
-        maxLines = 1,
-        modifier = Modifier
-            .background(Color.Black.copy(alpha = 0.50f), RoundedCornerShape(8.dp))
-            .border(0.75.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 7.dp, vertical = 2.dp)
-    )
-}
-
-@Composable
-private fun PlayerBackdrop(
+internal fun PlayerBackdrop(
     artworkModel: Any?,
     backgroundMode: PlayerBackgroundMode,
     isAuthReady: Boolean
@@ -876,24 +978,38 @@ internal data class SoftBlurTransformation(
 }
 
 @Composable
-private fun PlayerProgressRing(positionState: StateFlow<PlaybackPositionState>) {
+private fun PlayerInnerProgressArc(
+    positionState: StateFlow<PlaybackPositionState>,
+    modifier: Modifier = Modifier
+) {
     val position by positionState.collectAsStateWithLifecycle()
     val progress = position.progress
-    val primaryColor = WristTunesPalette.Primary
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val strokeWidth = 3.5.dp.toPx()
+    val onPrimary = WristTunesPalette.OnPrimary
+    Canvas(modifier = modifier) {
+        val strokeWidth = 2.75.dp.toPx()
+        val inset = 3.5.dp.toPx()
+        val diameter = (minOf(size.width, size.height) - inset * 2f).coerceAtLeast(1f)
+        val topLeft = androidx.compose.ui.geometry.Offset(
+            x = (size.width - diameter) / 2f,
+            y = (size.height - diameter) / 2f
+        )
+        val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
         drawArc(
-            color = Color.White.copy(alpha = 0.16f),
+            color = onPrimary.copy(alpha = 0.20f),
             startAngle = -90f,
             sweepAngle = 360f,
             useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
             style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
         )
         drawArc(
-            color = primaryColor,
+            color = onPrimary,
             startAngle = -90f,
             sweepAngle = 360f * progress,
             useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
             style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
         )
     }
@@ -920,14 +1036,21 @@ private fun TransportSkipButton(
 private fun PlayerBottomIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    circleSize: androidx.compose.ui.unit.Dp = 32.dp,
+    circleSize: androidx.compose.ui.unit.Dp = 38.dp,
+    minTouchSize: androidx.compose.ui.unit.Dp = 44.dp,
     enabled: Boolean = true,
     isActive: Boolean = false,
+    containerColor: Color? = null,
     content: @Composable () -> Unit
 ) {
+    val resolvedColor = containerColor ?: if (isActive) {
+        WristTunesPalette.Primary.copy(alpha = 0.22f)
+    } else {
+        Color.White.copy(alpha = 0.08f)
+    }
     Box(
         modifier = modifier
-            .size(circleSize + 2.dp)
+            .size((circleSize + 6.dp).coerceAtLeast(minTouchSize))
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -936,13 +1059,7 @@ private fun PlayerBottomIconButton(
             modifier = Modifier
                 .size(circleSize)
                 .clip(CircleShape)
-                .background(
-                    if (isActive) {
-                        WristTunesPalette.Primary.copy(alpha = 0.22f)
-                    } else {
-                        Color.White.copy(alpha = 0.06f)
-                    }
-                ),
+                .background(resolvedColor),
             contentAlignment = Alignment.Center
         ) {
             content()

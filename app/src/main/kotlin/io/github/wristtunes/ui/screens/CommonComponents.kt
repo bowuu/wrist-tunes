@@ -22,9 +22,8 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
@@ -63,6 +62,8 @@ import androidx.wear.compose.material.dialog.Alert
 import androidx.wear.compose.material.dialog.Dialog
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import io.github.wristtunes.data.model.PlayerBackgroundMode
+import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.playback.SleepTimerPreset
 import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.theme.WristTunesPalette
@@ -248,12 +249,18 @@ fun TrackActionsDialog(
     artist: String = "",
     album: String = "",
     formatBadge: String = "",
-    isFavorited: Boolean,
+    artworkModel: Any? = null,
+    backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.PURE_BLACK,
+    isAuthReady: Boolean = true,
+    ratingState: TrackRatingState = TrackRatingState.UNRATED,
     hasServerCredentials: Boolean,
     hasAlbumKey: Boolean,
+    hasArtistKey: Boolean = false,
     isDownloaded: Boolean,
     isOfflineMode: Boolean,
-    onToggleFavorite: () -> Unit,
+    onCycleRating: () -> Unit,
+    onGoToAlbum: (() -> Unit)? = null,
+    onGoToArtist: (() -> Unit)? = null,
     onStartTrackRadio: () -> Unit,
     onOpenSimilarTracks: () -> Unit,
     onOpenSimilarAlbums: () -> Unit,
@@ -279,6 +286,12 @@ fun TrackActionsDialog(
                 .fillMaxSize()
                 .background(WristTunesPalette.Background)
         ) {
+            PlayerBackdrop(
+                artworkModel = artworkModel,
+                backgroundMode = backgroundMode,
+                isAuthReady = isAuthReady
+            )
+
             ScalingLazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -289,7 +302,7 @@ fun TrackActionsDialog(
                     ),
                 autoCentering = null,
                 rotaryScrollableBehavior = null,
-                contentPadding = PaddingValues(top = 26.dp, bottom = 48.dp, start = 14.dp, end = 14.dp),
+                contentPadding = PaddingValues(top = 24.dp, bottom = 48.dp, start = 14.dp, end = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -300,6 +313,12 @@ fun TrackActionsDialog(
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        ArtworkThumb(
+                            model = artworkModel,
+                            contentDescription = title,
+                            size = 58.dp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = title.ifBlank { "Track Actions" },
                             style = MaterialTheme.typography.title3,
@@ -327,32 +346,62 @@ fun TrackActionsDialog(
                             Spacer(modifier = Modifier.height(1.dp))
                             Text(
                                 text = metaLine,
-                                style = MaterialTheme.typography.caption2,
+                                style = MaterialTheme.typography.caption3,
                                 color = WristTunesPalette.OnSurfaceMuted,
                                 textAlign = TextAlign.Center
                             )
                         }
                     }
                 }
-                item(key = "favorite") {
+                if (hasServerCredentials && hasAlbumKey && onGoToAlbum != null) {
+                    item(key = "go_to_album") {
+                        Chip(
+                            onClick = {
+                                onDismiss()
+                                onGoToAlbum()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Go to Album", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+                }
+                if (hasServerCredentials && hasArtistKey && onGoToArtist != null) {
+                    item(key = "go_to_artist") {
+                        Chip(
+                            onClick = {
+                                onDismiss()
+                                onGoToArtist()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Go to Artist", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                            colors = ChipDefaults.secondaryChipColors()
+                        )
+                    }
+                }
+                item(key = "rating") {
+                    val label = when (ratingState) {
+                        TrackRatingState.LIKED -> "Rate: Liked"
+                        TrackRatingState.DISLIKED -> "Rate: Disliked"
+                        TrackRatingState.UNRATED -> "Rate: None"
+                    }
+                    val tint = when (ratingState) {
+                        TrackRatingState.LIKED -> WristTunesPalette.Primary
+                        TrackRatingState.DISLIKED -> WristTunesPalette.OnSurface
+                        TrackRatingState.UNRATED -> WristTunesPalette.OnSurfaceMuted
+                    }
                     Chip(
-                        onClick = {
-                            onToggleFavorite()
-                            onDismiss()
-                        },
+                        onClick = onCycleRating,
                         modifier = Modifier.fillMaxWidth(),
-                        label = {
-                            Text(
-                                text = if (isFavorited) "Unfavorite" else "Favorite",
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
+                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         icon = {
-                            Icon(
-                                imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            TrackRatingIcon(
+                                state = ratingState,
                                 contentDescription = null,
-                                tint = if (isFavorited) WristTunesPalette.Error else WristTunesPalette.OnSurface
+                                tint = tint,
+                                modifier = Modifier.size(20.dp)
                             )
                         },
                         colors = ChipDefaults.secondaryChipColors()

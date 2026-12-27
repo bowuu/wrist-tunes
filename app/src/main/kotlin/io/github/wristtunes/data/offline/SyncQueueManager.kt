@@ -2,7 +2,7 @@ package io.github.wristtunes.data.offline
 
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaServerApiException
-import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.data.repository.ServerAuthRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -44,17 +44,13 @@ class SyncQueueManager(
     val pendingScrobbleCountFlow: Flow<Int> = offlineRepository.pendingScrobbleCountFlow
     val pendingRatingCountFlow: Flow<Int> = offlineRepository.pendingRatingCountFlow
 
-    suspend fun toggleFavoriteAndQueue(
+    suspend fun setTrackRatingAndQueue(
         ratingKey: String,
-        targetFavorited: Boolean,
+        targetState: TrackRatingState,
         isOnline: Boolean
     ): Float {
-        val targetRating = if (targetFavorited) {
-            MediaTrack.FAVORITE_RATING_VALUE
-        } else {
-            MediaTrack.CLEAR_RATING_VALUE
-        }
-        val storedLocalRating: Float? = if (targetFavorited) MediaTrack.FAVORITE_RATING_VALUE else null
+        val targetRating = targetState.wireRating
+        val storedLocalRating: Float? = targetState.localRating
         val now = System.currentTimeMillis()
         offlineRepository.updateTrackUserRating(ratingKey, storedLocalRating)
         offlineRepository.upsertPendingRating(ratingKey, targetRating, now)
@@ -71,8 +67,18 @@ class SyncQueueManager(
                 // Keep mutation queued for opportunistic flush on next online request.
             }
         }
-        return if (targetFavorited) MediaTrack.FAVORITE_RATING_VALUE else 0f
+        return storedLocalRating ?: 0f
     }
+
+    suspend fun toggleFavoriteAndQueue(
+        ratingKey: String,
+        targetFavorited: Boolean,
+        isOnline: Boolean
+    ): Float = setTrackRatingAndQueue(
+        ratingKey = ratingKey,
+        targetState = if (targetFavorited) TrackRatingState.LIKED else TrackRatingState.UNRATED,
+        isOnline = isOnline
+    )
 
     suspend fun recordScrobble(
         ratingKey: String,

@@ -2,6 +2,8 @@ package io.github.wristtunes.data.offline
 
 import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.wristtunes.data.api.MediaServerApi
+import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.TrackRatingState
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -66,5 +68,38 @@ class SyncQueueManagerTest {
         )
         assertEquals(1, parsed.mediaContainer.metadata.size)
         assertTrue(parsed.mediaContainer.hubs.isEmpty())
+    }
+
+    @Test
+    fun `TrackRatingState maps Plex ratings and cycles Unrated to Liked to Disliked`() {
+        assertEquals(TrackRatingState.UNRATED, TrackRatingState.fromUserRating(null))
+        assertEquals(TrackRatingState.UNRATED, TrackRatingState.fromUserRating(-1f))
+        assertEquals(TrackRatingState.UNRATED, TrackRatingState.fromUserRating(0f))
+        assertEquals(TrackRatingState.DISLIKED, TrackRatingState.fromUserRating(1f))
+        assertEquals(TrackRatingState.DISLIKED, TrackRatingState.fromUserRating(2f))
+        assertEquals(TrackRatingState.DISLIKED, TrackRatingState.fromUserRating(4f))
+        assertEquals(TrackRatingState.UNRATED, TrackRatingState.fromUserRating(6f))
+        assertEquals(TrackRatingState.LIKED, TrackRatingState.fromUserRating(8f))
+        assertEquals(TrackRatingState.LIKED, TrackRatingState.fromUserRating(10f))
+
+        assertEquals(TrackRatingState.LIKED, TrackRatingState.UNRATED.next())
+        assertEquals(TrackRatingState.DISLIKED, TrackRatingState.LIKED.next())
+        assertEquals(TrackRatingState.UNRATED, TrackRatingState.DISLIKED.next())
+
+        assertEquals(-1f, TrackRatingState.UNRATED.wireRating, 0.001f)
+        assertEquals(10f, TrackRatingState.LIKED.wireRating, 0.001f)
+        assertEquals(2f, TrackRatingState.DISLIKED.wireRating, 0.001f)
+
+        val dislikedTrack = MediaTrack("1", "T", "A", "Alb", userRating = 2f)
+        assertEquals(TrackRatingState.DISLIKED, dislikedTrack.ratingState)
+        assertFalse(dislikedTrack.isFavorited)
+
+        val likedTrack = MediaTrack("2", "T", "A", "Alb", userRating = 10f)
+        assertEquals(TrackRatingState.LIKED, likedTrack.ratingState)
+        assertTrue(likedTrack.isFavorited)
+
+        val unratedTrack = MediaTrack("3", "T", "A", "Alb", userRating = null)
+        assertEquals(TrackRatingState.UNRATED, unratedTrack.ratingState)
+        assertFalse(unratedTrack.isFavorited)
     }
 }

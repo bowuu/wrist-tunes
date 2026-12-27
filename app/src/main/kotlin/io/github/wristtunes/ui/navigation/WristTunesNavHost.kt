@@ -23,7 +23,6 @@ import io.github.wristtunes.ui.screens.AboutScreen
 import io.github.wristtunes.ui.screens.AccentColorScreen
 import io.github.wristtunes.ui.screens.AlbumsScreen
 import io.github.wristtunes.ui.screens.ArtistsScreen
-import io.github.wristtunes.ui.screens.DiagnosticsUiState
 import io.github.wristtunes.ui.screens.DownloadQualityScreen
 import io.github.wristtunes.ui.screens.DownloadedScreen
 import io.github.wristtunes.ui.screens.HomeScreen
@@ -45,6 +44,7 @@ import io.github.wristtunes.ui.screens.TrackListScreen
 import io.github.wristtunes.ui.screens.UpNextQueuePage
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.PlayerBackgroundMode
+import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.tile.WristTunesTileService
 import io.github.wristtunes.ui.state.WristTunesViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -130,7 +130,7 @@ fun WristTunesNavHost(
     val showSpeakerGuard by viewModel.showSpeakerGuardDialog.collectAsStateWithLifecycle()
     val pendingLteDownload by viewModel.pendingLteDownload.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
-    val favoriteOverrides by viewModel.favoriteOverrides.collectAsStateWithLifecycle()
+    val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
     val dialogSettingsFlow = remember(viewModel) {
         viewModel.settings
             .map {
@@ -150,7 +150,9 @@ fun WristTunesNavHost(
     val queueForDialogs by viewModel.queueState.collectAsStateWithLifecycle()
     var actionTrack by remember { mutableStateOf<MediaTrack?>(null) }
     var actionTrackFormatBadge by remember { mutableStateOf("") }
+    var actionTrackArtworkModel by remember { mutableStateOf<Any?>(null) }
     var actionTrackOfflineMode by remember { mutableStateOf(false) }
+    var actionFromPlayer by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     val hasActiveOverlay = showSpeakerGuard ||
         pendingLteDownload != null ||
@@ -417,9 +419,12 @@ fun WristTunesNavHost(
                     onDownloadTrack = { track -> viewModel.downloadTrack(track) },
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = false
+                        actionTrackFormatBadge = ""
+                        actionTrackArtworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath
+                        actionFromPlayer = false
                         actionTrack = track
                     },
-                    favoriteOverrides = favoriteOverrides
+                    ratingOverrides = ratingOverrides
                 )
             }
 
@@ -489,9 +494,11 @@ fun WristTunesNavHost(
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = !settingsForDialogs.hasServerCredentials
                         actionTrackFormatBadge = ""
+                        actionTrackArtworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath
+                        actionFromPlayer = false
                         actionTrack = track
                     },
-                    favoriteOverrides = favoriteOverrides
+                    ratingOverrides = ratingOverrides
                 )
             }
 
@@ -523,6 +530,7 @@ fun WristTunesNavHost(
             }
 
             composable(Routes.QUEUE) {
+                val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
                 val queueItems by viewModel.queueState.collectAsStateWithLifecycle()
                 val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
                 val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
@@ -531,11 +539,21 @@ fun WristTunesNavHost(
                     currentQueueIndex = currentQueueIndex,
                     downloadedKeys = downloadedKeys,
                     isPageActive = true,
+                    hasActiveOverlay = hasActiveOverlay,
                     onJumpToIndex = { index ->
                         viewModel.jumpToQueueIndex(index)
                         navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                     },
-                    onRemoveIndex = { index -> viewModel.removeQueueItem(index) }
+                    onRemoveIndex = { index -> viewModel.removeQueueItem(index) },
+                    hasActiveItem = playbackState.hasActiveItem,
+                    shuffleEnabled = playbackState.shuffleEnabled,
+                    repeatMode = playbackState.repeatMode,
+                    isCurrentDownloaded = playbackState.ratingKey in downloadedKeys || playbackState.isOfflineTrack,
+                    sleepTimerState = sleepTimerState,
+                    onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
+                    onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
+                    onOpenSleepTimer = { showSleepTimerDialog = true },
+                    onDownloadCurrent = { viewModel.downloadCurrentTrack() }
                 )
             }
 
@@ -661,9 +679,11 @@ fun WristTunesNavHost(
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = false
                         actionTrackFormatBadge = ""
+                        actionTrackArtworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath
+                        actionFromPlayer = false
                         actionTrack = track
                     },
-                    favoriteOverrides = favoriteOverrides
+                    ratingOverrides = ratingOverrides
                 )
             }
 
@@ -726,9 +746,11 @@ fun WristTunesNavHost(
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = false
                         actionTrackFormatBadge = ""
+                        actionTrackArtworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath
+                        actionFromPlayer = false
                         actionTrack = track
                     },
-                    favoriteOverrides = favoriteOverrides,
+                    ratingOverrides = ratingOverrides,
                     isPinned = playlistKey in settingsForDialogs.pinnedPlaylistKeys,
                     onTogglePin = { viewModel.togglePinnedPlaylist(playlistKey, playlistTitle) }
                 )
@@ -768,16 +790,26 @@ fun WristTunesNavHost(
                     },
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = true
+                        actionTrackFormatBadge = ""
+                        actionTrackArtworkModel = track.localThumbPath?.let { java.io.File(it) }
+                        actionFromPlayer = false
                         actionTrack = track
                     },
-                    favoriteOverrides = favoriteOverrides
+                    ratingOverrides = ratingOverrides
                 )
             }
 
             composable(Routes.PLAYER) {
                 val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+                val queueItems by viewModel.queueState.collectAsStateWithLifecycle()
+                val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
                 val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
                 val isAuthInitialized by viewModel.isAuthInitialized.collectAsStateWithLifecycle()
+                val effectiveRating = if (playbackState.ratingKey.isNotBlank()) {
+                    ratingOverrides[playbackState.ratingKey] ?: playbackState.userRating
+                } else {
+                    playbackState.userRating
+                }
                 DisposableEffect(Unit) {
                     viewModel.playbackController.setPlayerVisible(true)
                     onDispose {
@@ -787,7 +819,12 @@ fun WristTunesNavHost(
                 PlayerWatchScreen(
                     playbackState = playbackState,
                     positionState = viewModel.playbackController.positionState,
+                    queueItems = queueItems,
+                    currentQueueIndex = currentQueueIndex,
+                    downloadedKeys = downloadedKeys,
                     isCurrentDownloaded = playbackState.ratingKey in downloadedKeys,
+                    currentRatingState = TrackRatingState.fromUserRating(effectiveRating),
+                    sleepTimerState = sleepTimerState,
                     audioRoutingGuard = viewModel.audioRoutingGuard,
                     backgroundMode = settingsForDialogs.playerBackgroundMode,
                     isAuthReady = isAuthInitialized || playbackState.isOfflineTrack,
@@ -802,22 +839,27 @@ fun WristTunesNavHost(
                     onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
                     onDownloadCurrent = { viewModel.downloadCurrentTrack() },
                     onOpenOutputPicker = { viewModel.openBluetoothOutputPicker() },
-                    onToggleFavorite = {
+                    onOpenSleepTimer = { showSleepTimerDialog = true },
+                    onJumpToQueueIndex = { index -> viewModel.jumpToQueueIndex(index) },
+                    onRemoveQueueIndex = { index -> viewModel.removeQueueItem(index) },
+                    onCycleRating = {
                         if (playbackState.hasActiveItem && playbackState.ratingKey.isNotBlank()) {
-                            val isFav = favoriteOverrides[playbackState.ratingKey] ?: playbackState.isFavorited
-                            viewModel.toggleFavoriteTrack(playbackState.ratingKey, isFav)
+                            viewModel.cycleTrackRating(playbackState.ratingKey, effectiveRating)
                         }
                     },
                     onOpenTrackActions = {
                         if (playbackState.hasActiveItem && playbackState.ratingKey.isNotBlank()) {
                             actionTrackOfflineMode = playbackState.isOfflineTrack
                             actionTrackFormatBadge = playbackState.formatBadge
+                            actionTrackArtworkModel = playbackState.artworkModel
+                            actionFromPlayer = true
                             actionTrack = MediaTrack(
                                 ratingKey = playbackState.ratingKey,
                                 title = playbackState.title,
                                 artist = playbackState.artist,
                                 album = playbackState.album,
                                 albumRatingKey = playbackState.albumRatingKey,
+                                artistRatingKey = playbackState.artistRatingKey,
                                 userRating = playbackState.userRating
                             )
                         }
@@ -830,26 +872,14 @@ fun WristTunesNavHost(
                 val storage by viewModel.offlineStorage.collectAsStateWithLifecycle()
                 val streamCacheBytes by viewModel.streamCacheUsedBytes.collectAsStateWithLifecycle()
                 val endpointHealth by viewModel.endpointHealth.collectAsStateWithLifecycle()
-                val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
-                val pendingScrobbles by viewModel.pendingScrobbleCount.collectAsStateWithLifecycle()
-                val pendingRatings by viewModel.pendingRatingCount.collectAsStateWithLifecycle()
                 val isRetestingDirect by viewModel.retestingDirect.collectAsStateWithLifecycle()
                 val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                 val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
-                val diagnostics = DiagnosticsUiState(
-                    endpointHealth = endpointHealth,
-                    streamCodecTier = playbackState.formatBadge.takeIf { playbackState.hasActiveItem && it.isNotBlank() }
-                        ?: settings.streamQuality.compactLabel,
-                    streamCacheBytes = streamCacheBytes,
-                    offlineUsedBytes = storage.usedBytes,
-                    pendingScrobbles = pendingScrobbles,
-                    pendingRatings = pendingRatings
-                )
                 SettingsScreen(
                     settings = settings,
                     storage = storage,
                     streamCacheBytes = streamCacheBytes,
-                    diagnostics = diagnostics,
+                    endpointHealth = endpointHealth,
                     isRetestingDirect = isRetestingDirect,
                     updateState = updateState,
                     availableUpdate = availableUpdate,
@@ -964,20 +994,33 @@ fun WristTunesNavHost(
 
     val selectedActionTrack = actionTrack
     if (selectedActionTrack != null) {
-        val isFav = favoriteOverrides[selectedActionTrack.ratingKey] ?: selectedActionTrack.isFavorited
+        val effectiveRating = ratingOverrides[selectedActionTrack.ratingKey] ?: selectedActionTrack.userRating
+        val currentRatingState = TrackRatingState.fromUserRating(effectiveRating)
         val isSaved = selectedActionTrack.ratingKey in downloadedKeysForDialogs || selectedActionTrack.isOfflineAvailable
+        val albKey = selectedActionTrack.albumRatingKey
+        val artKey = selectedActionTrack.artistRatingKey
         TrackActionsDialog(
             show = true,
             title = selectedActionTrack.title,
             artist = selectedActionTrack.artist,
             album = selectedActionTrack.album,
             formatBadge = actionTrackFormatBadge,
-            isFavorited = isFav,
+            artworkModel = actionTrackArtworkModel,
+            backgroundMode = settingsForDialogs.playerBackgroundMode,
+            isAuthReady = isAuthInitialized || actionTrackOfflineMode,
+            ratingState = currentRatingState,
             hasServerCredentials = settingsForDialogs.hasServerCredentials,
-            hasAlbumKey = !selectedActionTrack.albumRatingKey.isNullOrBlank(),
+            hasAlbumKey = !albKey.isNullOrBlank(),
+            hasArtistKey = !artKey.isNullOrBlank(),
             isDownloaded = isSaved,
             isOfflineMode = actionTrackOfflineMode,
-            onToggleFavorite = { viewModel.toggleFavoriteTrack(selectedActionTrack.ratingKey, isFav) },
+            onCycleRating = { viewModel.cycleTrackRating(selectedActionTrack.ratingKey, effectiveRating) },
+            onGoToAlbum = if (!albKey.isNullOrBlank()) {
+                { navController.navigate(Routes.albumTracks(albKey, selectedActionTrack.album)) }
+            } else null,
+            onGoToArtist = if (!artKey.isNullOrBlank()) {
+                { navController.navigate(Routes.artistAlbums(artKey, selectedActionTrack.artist)) }
+            } else null,
             onStartTrackRadio = {
                 viewModel.startTrackRadio(selectedActionTrack.ratingKey) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
@@ -987,8 +1030,8 @@ fun WristTunesNavHost(
                 navController.navigate(Routes.sonicTracks(selectedActionTrack.ratingKey, selectedActionTrack.title))
             },
             onOpenSimilarAlbums = {
-                val albKey = selectedActionTrack.albumRatingKey ?: return@TrackActionsDialog
-                navController.navigate(Routes.sonicAlbums(albKey, selectedActionTrack.album))
+                val targetAlbumKey = albKey ?: return@TrackActionsDialog
+                navController.navigate(Routes.sonicAlbums(targetAlbumKey, selectedActionTrack.album))
             },
             onDownloadOrDelete = {
                 if (actionTrackOfflineMode) {
@@ -998,10 +1041,12 @@ fun WristTunesNavHost(
                 }
             },
             sleepTimerState = sleepTimerState,
-            onOpenQueue = if (queueForDialogs.isNotEmpty()) {
+            onOpenQueue = if (!actionFromPlayer && queueForDialogs.isNotEmpty()) {
                 { navController.navigate(Routes.QUEUE) { launchSingleTop = true } }
             } else null,
-            onOpenSleepTimer = { showSleepTimerDialog = true },
+            onOpenSleepTimer = if (!actionFromPlayer) {
+                { showSleepTimerDialog = true }
+            } else null,
             onDismiss = { actionTrack = null }
         )
     }

@@ -28,12 +28,12 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -530,7 +530,7 @@ fun TrackListScreen(
     onDownloadTrack: ((MediaTrack) -> Unit)? = null,
     onDeleteTrack: ((MediaTrack) -> Unit)? = null,
     onTrackLongClick: ((MediaTrack) -> Unit)? = null,
-    favoriteOverrides: Map<String, Boolean> = emptyMap(),
+    ratingOverrides: Map<String, Float> = emptyMap(),
     isPinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null
 ) {
@@ -729,7 +729,9 @@ fun TrackListScreen(
                                     }
                                 },
                                 onPlayClick = { onPlayTrack(tracks, index) },
-                                isFavorited = favoriteOverrides[track.ratingKey] ?: track.isFavorited,
+                                ratingState = io.github.wristtunes.data.model.TrackRatingState.fromUserRating(
+                                    ratingOverrides[track.ratingKey] ?: track.userRating
+                                ),
                                 onLongPress = if (onTrackLongClick != null) {
                                     { onTrackLongClick(track) }
                                 } else {
@@ -778,7 +780,7 @@ private fun SwipeableTrackRow(
     isRevealed: Boolean,
     onRevealChange: (Boolean) -> Unit,
     onPlayClick: () -> Unit,
-    isFavorited: Boolean = false,
+    ratingState: io.github.wristtunes.data.model.TrackRatingState = io.github.wristtunes.data.model.TrackRatingState.UNRATED,
     onLongPress: (() -> Unit)? = null,
     onActionClick: () -> Unit
 ) {
@@ -943,14 +945,25 @@ private fun SwipeableTrackRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isFavorited) {
-                        Icon(
-                            imageVector = Icons.Rounded.Favorite,
-                            contentDescription = "Favorited",
-                            tint = WristTunesPalette.Error,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
+                    when (ratingState) {
+                        io.github.wristtunes.data.model.TrackRatingState.LIKED -> {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "Liked",
+                                tint = WristTunesPalette.Primary,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                        }
+                        io.github.wristtunes.data.model.TrackRatingState.DISLIKED -> {
+                            SlashedStarIcon(
+                                contentDescription = "Disliked",
+                                tint = WristTunesPalette.OnSurfaceMuted,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                        }
+                        io.github.wristtunes.data.model.TrackRatingState.UNRATED -> Unit
                     }
                     if (isSaved && !isOfflineMode) {
                         Icon(

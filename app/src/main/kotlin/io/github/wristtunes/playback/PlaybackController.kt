@@ -14,6 +14,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.data.offline.OfflineRepository
 import io.github.wristtunes.data.offline.OfflineTrackLookup
 import io.github.wristtunes.data.offline.OfflineTrackResolver
@@ -87,7 +88,9 @@ data class PlaybackUiState(
     val isOfflineTrack: Boolean = false,
     val formatBadge: String = "",
     val albumRatingKey: String? = null,
+    val artistRatingKey: String? = null,
     val userRating: Float? = null,
+    val ratingState: TrackRatingState = TrackRatingState.UNRATED,
     val isFavorited: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -415,10 +418,11 @@ class PlaybackController(
 
     fun updateTrackUserRating(ratingKey: String, rating: Float) {
         if (_uiState.value.ratingKey == ratingKey) {
-            val isFav = rating >= MediaTrack.FAVORITE_RATING_THRESHOLD
+            val nextState = TrackRatingState.fromUserRating(rating)
             _uiState.value = _uiState.value.copy(
                 userRating = rating.takeIf { it > 0f },
-                isFavorited = isFav
+                ratingState = nextState,
+                isFavorited = nextState == TrackRatingState.LIKED
             )
         }
         val player = controller ?: return
@@ -527,11 +531,13 @@ class PlaybackController(
             ?.takeIf { it.isNotBlank() }
             ?: if (isOffline) "OFFLINE" else ""
         val albumRatingKey = extras?.getString(PlaybackService.EXTRA_ALBUM_RATING_KEY)
+        val artistRatingKey = extras?.getString(PlaybackService.EXTRA_ARTIST_RATING_KEY)
         val userRating = if (extras != null && extras.containsKey(PlaybackService.EXTRA_USER_RATING)) {
             extras.getFloat(PlaybackService.EXTRA_USER_RATING)
         } else {
             null
         }
+        val ratingState = TrackRatingState.fromUserRating(userRating)
 
         val effectivelyPlaying = PlaybackIntentPolicy.isEffectivelyPlaying(
             player.playWhenReady,
@@ -547,8 +553,10 @@ class PlaybackController(
             isOfflineTrack = isOffline,
             formatBadge = formatBadge,
             albumRatingKey = albumRatingKey,
+            artistRatingKey = artistRatingKey,
             userRating = userRating,
-            isFavorited = (userRating ?: 0f) >= MediaTrack.FAVORITE_RATING_THRESHOLD,
+            ratingState = ratingState,
+            isFavorited = ratingState == TrackRatingState.LIKED,
             isPlaying = effectivelyPlaying,
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
             shuffleEnabled = player.shuffleModeEnabled,

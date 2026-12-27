@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -84,22 +83,12 @@ import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
 
-data class DiagnosticsUiState(
-    val endpointHealth: EndpointHealth,
-    val streamCodecTier: String,
-    val streamCacheBytes: Long,
-    val offlineUsedBytes: Long,
-    val pendingScrobbles: Int,
-    val pendingRatings: Int,
-    val appVersion: String = BuildConfig.VERSION_NAME
-)
-
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
     storage: OfflineStorageUiState,
     streamCacheBytes: Long,
-    diagnostics: DiagnosticsUiState,
+    endpointHealth: EndpointHealth,
     isRetestingDirect: Boolean,
     updateState: UpdateState,
     availableUpdate: AvailableUpdate?,
@@ -677,17 +666,16 @@ fun SettingsScreen(
                 }
             }
 
-            item {
-                ResponsiveListHeader {
-                    Text("Diagnostics")
+            if (endpointHealth.isRelay) {
+                item {
+                    ResponsiveListHeader {
+                        Text("Connection")
+                    }
                 }
-            }
-
-            if (diagnostics.endpointHealth.isRelay) {
                 item {
                     UpdateHelperCard(
                         title = "Plex Relay Active",
-                        body = diagnostics.endpointHealth.warningMessage
+                        body = endpointHealth.warningMessage
                             ?: "Warning: Connected via Plex Relay (throttled). Check remote port-forwarding.",
                         command = "2 Mbps Relay limit"
                     )
@@ -723,10 +711,6 @@ fun SettingsScreen(
                         colors = ChipDefaults.secondaryChipColors()
                     )
                 }
-            }
-
-            item {
-                DiagnosticsCard(diagnostics = diagnostics)
             }
         }
     }
@@ -1055,64 +1039,6 @@ private fun UpdateHelperCard(
             color = WristTunesPalette.OnSurface,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun DiagnosticsCard(diagnostics: DiagnosticsUiState) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(WristTunesPalette.Surface, RoundedCornerShape(14.dp))
-            .border(
-                1.dp,
-                if (diagnostics.endpointHealth.isRelay) {
-                    WristTunesPalette.Secondary.copy(alpha = 0.6f)
-                } else {
-                    WristTunesPalette.SurfaceElevated
-                },
-                RoundedCornerShape(14.dp)
-            )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        DiagnosticsRow("Endpoint", diagnostics.endpointHealth.type.label, highlightWarning = diagnostics.endpointHealth.isRelay)
-        DiagnosticsRow("Codec/Tier", diagnostics.streamCodecTier)
-        DiagnosticsRow("Stream Cache", FormatUtils.formatBytes(diagnostics.streamCacheBytes))
-        DiagnosticsRow("Offline Used", FormatUtils.formatBytes(diagnostics.offlineUsedBytes))
-        DiagnosticsRow("Pending Scrobbles", diagnostics.pendingScrobbles.toString())
-        if (diagnostics.pendingRatings > 0) {
-            DiagnosticsRow("Pending Ratings", diagnostics.pendingRatings.toString())
-        }
-        DiagnosticsRow("Version", "v${diagnostics.appVersion}")
-    }
-}
-
-@Composable
-private fun DiagnosticsRow(
-    label: String,
-    value: String,
-    highlightWarning: Boolean = false
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.caption3,
-            color = WristTunesPalette.OnSurfaceMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.caption3,
-            color = if (highlightWarning) WristTunesPalette.Secondary else WristTunesPalette.Primary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
         )
     }
 }

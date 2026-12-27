@@ -172,6 +172,43 @@ data class MediaStation(
     val stationType: String = "station"
 )
 
+enum class TrackRatingState(
+    val wireRating: Float,
+    val localRating: Float?,
+    val label: String
+) {
+    UNRATED(
+        wireRating = MediaTrack.CLEAR_RATING_VALUE,
+        localRating = null,
+        label = "Unrated"
+    ),
+    LIKED(
+        wireRating = MediaTrack.FAVORITE_RATING_VALUE,
+        localRating = MediaTrack.FAVORITE_RATING_VALUE,
+        label = "Liked"
+    ),
+    DISLIKED(
+        wireRating = MediaTrack.DISLIKED_RATING_VALUE,
+        localRating = MediaTrack.DISLIKED_RATING_VALUE,
+        label = "Disliked"
+    );
+
+    fun next(): TrackRatingState = when (this) {
+        UNRATED -> LIKED
+        LIKED -> DISLIKED
+        DISLIKED -> UNRATED
+    }
+
+    companion object {
+        fun fromUserRating(rating: Float?): TrackRatingState = when {
+            rating == null || rating <= 0f -> UNRATED
+            rating >= MediaTrack.FAVORITE_RATING_THRESHOLD -> LIKED
+            rating <= MediaTrack.DISLIKED_RATING_MAX -> DISLIKED
+            else -> UNRATED
+        }
+    }
+}
+
 data class MediaTrack(
     val ratingKey: String,
     val title: String,
@@ -195,13 +232,18 @@ data class MediaTrack(
     val isOfflineAvailable: Boolean
         get() = !localFilePath.isNullOrBlank()
 
+    val ratingState: TrackRatingState
+        get() = TrackRatingState.fromUserRating(userRating)
+
     val isFavorited: Boolean
-        get() = (userRating ?: 0f) >= FAVORITE_RATING_THRESHOLD
+        get() = ratingState == TrackRatingState.LIKED
 
     companion object {
         const val FAVORITE_RATING_VALUE = 10f
+        const val DISLIKED_RATING_VALUE = 2f
         const val CLEAR_RATING_VALUE = -1f
         const val FAVORITE_RATING_THRESHOLD = 8f
+        const val DISLIKED_RATING_MAX = 4f
     }
 }
 

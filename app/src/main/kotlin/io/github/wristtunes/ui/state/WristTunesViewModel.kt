@@ -220,8 +220,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val _searchState = MutableStateFlow<UiLoadState<SearchResults>>(UiLoadState.Idle)
     val searchState: StateFlow<UiLoadState<SearchResults>> = _searchState.asStateFlow()
 
-    private val _favoriteOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    val favoriteOverrides: StateFlow<Map<String, Boolean>> = _favoriteOverrides.asStateFlow()
+    private val _ratingOverrides = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val ratingOverrides: StateFlow<Map<String, Float>> = _ratingOverrides.asStateFlow()
 
     private val _trackPagination = MutableStateFlow(TrackListPaginationState())
     val trackPagination: StateFlow<TrackListPaginationState> = _trackPagination.asStateFlow()
@@ -633,7 +633,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             artistAlbumsCacheKey = null
             stationsCacheKey = null
             autoSyncedCollectionKeys.clear()
-            _favoriteOverrides.value = emptyMap()
+            _ratingOverrides.value = emptyMap()
             _playlistsState.value = UiLoadState.Idle
             _recentAlbumsState.value = UiLoadState.Idle
             _artistsState.value = UiLoadState.Idle
@@ -1272,24 +1272,31 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun toggleFavoriteTrack(ratingKey: String, currentlyFavorited: Boolean) {
+    fun cycleTrackRating(ratingKey: String, currentRating: Float?) {
         if (ratingKey.isBlank()) return
-        val nextFav = !currentlyFavorited
-        _favoriteOverrides.value = _favoriteOverrides.value + (ratingKey to nextFav)
-        val optimisticRating = if (nextFav) MediaTrack.FAVORITE_RATING_VALUE else 0f
+        val nextState = io.github.wristtunes.data.model.TrackRatingState.fromUserRating(currentRating).next()
+        setTrackRating(ratingKey, nextState)
+    }
+
+    fun setTrackRating(ratingKey: String, targetState: io.github.wristtunes.data.model.TrackRatingState) {
+        if (ratingKey.isBlank()) return
+        val optimisticRating = targetState.localRating ?: 0f
+        _ratingOverrides.value = _ratingOverrides.value + (ratingKey to optimisticRating)
         playbackController.updateTrackUserRating(ratingKey, optimisticRating)
         viewModelScope.launch {
             val online = settings.value.hasServerCredentials && hasValidatedInternet()
-            syncQueueManager.toggleFavoriteAndQueue(
+            syncQueueManager.setTrackRatingAndQueue(
                 ratingKey = ratingKey,
-                targetFavorited = nextFav,
+                targetState = targetState,
                 isOnline = online
             )
-            _toastMessage.value = when {
-                nextFav && online -> "Favorited"
-                nextFav -> "Favorited (will sync)"
-                online -> "Removed favorite"
-                else -> "Unfavorited (will sync)"
+            _toastMessage.value = when (targetState) {
+                io.github.wristtunes.data.model.TrackRatingState.LIKED ->
+                    if (online) "Liked" else "Liked (will sync)"
+                io.github.wristtunes.data.model.TrackRatingState.DISLIKED ->
+                    if (online) "Disliked" else "Disliked (will sync)"
+                io.github.wristtunes.data.model.TrackRatingState.UNRATED ->
+                    if (online) "Rating cleared" else "Rating cleared (will sync)"
             }
         }
     }
