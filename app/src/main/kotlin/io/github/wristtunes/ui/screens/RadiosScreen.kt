@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,9 +54,8 @@ fun RadiosScreen(
                     },
                     icon = {
                         Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = null,
-                            tint = WristTunesPalette.Primary
+                            imageVector = PlayerIcons.Shuffle,
+                            contentDescription = null
                         )
                     },
                     colors = ChipDefaults.primaryChipColors()

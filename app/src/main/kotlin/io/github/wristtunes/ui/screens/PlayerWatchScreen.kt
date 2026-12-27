@@ -1,17 +1,18 @@
 package io.github.wristtunes.ui.screens
 
 import android.graphics.Bitmap
+import android.graphics.Paint
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,24 +47,46 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -104,8 +128,10 @@ import io.github.wristtunes.playback.QueueItemUi
 import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
 
 @Composable
 fun PlayerWatchScreen(
@@ -244,14 +270,16 @@ private fun NowPlayingPage(
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
 
     val isLargeWatch = screenWidthDp >= 210
-    val playButtonSize = if (isLargeWatch) 66.dp else 58.dp
-    val playIconSize = if (isLargeWatch) 32.dp else 28.dp
-    val skipButtonSize = if (isLargeWatch) 50.dp else 46.dp
-    val skipIconSize = if (isLargeWatch) 32.dp else 28.dp
+    val playButtonSize = if (isLargeWatch) 74.dp else 64.dp
+    val playIconSize = if (isLargeWatch) 38.dp else 32.dp
+    val skipButtonSize = if (isLargeWatch) 54.dp else 48.dp
+    val skipIconSize = if (isLargeWatch) 36.dp else 30.dp
     val sideGap = if (isLargeWatch) 10.dp else 6.dp
     val actionCircleSize = if (isLargeWatch) 38.dp else 36.dp
     val actionIconSize = if (isLargeWatch) 20.dp else 19.dp
-    val actionGap = if (isLargeWatch) 6.dp else 4.dp
+    val actionTouchSize = actionCircleSize + 6.dp
+    val curveDx = if (isLargeWatch) 52.dp else 44.dp
+    val curveLift = if (isLargeWatch) 17.dp else 14.dp
     val animateMarquee = isPageActive && playbackState.isPlaying
 
     LaunchedEffect(isPageActive, hasActiveOverlay) {
@@ -294,13 +322,12 @@ private fun NowPlayingPage(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    top = if (isLargeWatch) 26.dp else 22.dp,
-                    bottom = if (isLargeWatch) 18.dp else 16.dp
+                    top = if (isLargeWatch) 24.dp else 18.dp,
+                    bottom = if (isLargeWatch) 12.dp else 10.dp
                 ),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Single-line marquee Title & Artist inside chord-safe horizontal padding.
+            // Single-line rasterized smooth-scroll Title & Artist inside chord-safe padding.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -312,152 +339,130 @@ private fun NowPlayingPage(
                     .padding(vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
+                SmoothMarqueeText(
+                    text = playbackState.title,
+                    fontSize = if (isLargeWatch) 16.sp else 15.sp,
+                    lineHeight = if (isLargeWatch) 19.sp else 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WristTunesPalette.OnBackground,
+                    animate = animateMarquee,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 28.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = playbackState.title,
-                        fontSize = if (isLargeWatch) 16.sp else 15.sp,
-                        lineHeight = if (isLargeWatch) 19.sp else 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = WristTunesPalette.OnBackground,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = if (animateMarquee) {
-                            Modifier.basicMarquee(
-                                iterations = Int.MAX_VALUE,
-                                initialDelayMillis = 1500
-                            )
-                        } else {
-                            Modifier
-                        }
-                    )
-                }
+                        .padding(horizontal = 28.dp)
+                )
                 if (playbackState.artist.isNotBlank()) {
                     Spacer(modifier = Modifier.height(1.dp))
-                    Box(
+                    SmoothMarqueeText(
+                        text = playbackState.artist,
+                        fontSize = if (isLargeWatch) 13.sp else 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color.White.copy(alpha = 0.78f),
+                        animate = animateMarquee,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = playbackState.artist,
-                            fontSize = if (isLargeWatch) 13.sp else 12.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = if (animateMarquee) {
-                                Modifier.basicMarquee(
-                                    iterations = Int.MAX_VALUE,
-                                    initialDelayMillis = 1500
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                    }
+                            .padding(horizontal = 32.dp)
+                    )
                 }
             }
 
-            // Enlarged center transport row with YTM-style inner progress arc inside Play/Pause.
-            Row(
+            // Enlarged center transport row with clean YTM-style flush inner progress arc.
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
             ) {
-                TransportSkipButton(
-                    enabled = playbackState.hasPrevious || playbackState.hasActiveItem,
-                    onClick = onSkipPrevious,
-                    modifier = Modifier.size(skipButtonSize)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous",
-                        tint = if (playbackState.hasPrevious || playbackState.hasActiveItem) {
-                            WristTunesPalette.OnBackground
-                        } else {
-                            WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
-                        },
-                        modifier = Modifier.size(skipIconSize)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(sideGap))
-
-                Box(
-                    modifier = Modifier.size(playButtonSize),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Button(
-                        onClick = onTogglePlayPause,
-                        colors = ButtonDefaults.primaryButtonColors(),
-                        modifier = Modifier.fillMaxSize()
+                    TransportSkipButton(
+                        enabled = playbackState.hasPrevious || playbackState.hasActiveItem,
+                        onClick = onSkipPrevious,
+                        modifier = Modifier.size(skipButtonSize)
                     ) {
                         Icon(
-                            imageVector = if (playbackState.isPlaying) {
-                                Icons.Rounded.Pause
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "Previous",
+                            tint = if (playbackState.hasPrevious || playbackState.hasActiveItem) {
+                                WristTunesPalette.OnBackground
                             } else {
-                                Icons.Rounded.PlayArrow
+                                WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
                             },
-                            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(playIconSize)
+                            modifier = Modifier.size(skipIconSize)
                         )
                     }
 
-                    // Progress arc hugging the inside perimeter of the filled accent Play/Pause circle.
-                    PlayerInnerProgressArc(
-                        positionState = positionState,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    Spacer(modifier = Modifier.width(sideGap))
 
-                    if (playbackState.isBuffering && isUiActive) {
-                        CircularProgressIndicator(
-                            indicatorColor = WristTunesPalette.OnPrimary,
-                            trackColor = Color.Transparent,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(playButtonSize - 6.dp)
-                        )
-                    }
-                }
+                    Box(
+                        modifier = Modifier
+                            .size(playButtonSize)
+                            .clip(CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Button(
+                            onClick = onTogglePlayPause,
+                            colors = ButtonDefaults.primaryButtonColors(),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Icon(
+                                imageVector = if (playbackState.isPlaying) {
+                                    Icons.Rounded.Pause
+                                } else {
+                                    Icons.Rounded.PlayArrow
+                                },
+                                contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(playIconSize)
+                            )
+                        }
 
-                Spacer(modifier = Modifier.width(sideGap))
-
-                TransportSkipButton(
-                    enabled = playbackState.hasNext,
-                    onClick = onSkipNext,
-                    modifier = Modifier.size(skipButtonSize)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next",
-                        tint = if (playbackState.hasNext) {
-                            WristTunesPalette.OnBackground
+                        if (playbackState.isBuffering && isUiActive) {
+                            CircularProgressIndicator(
+                                indicatorColor = WristTunesPalette.OnPrimary,
+                                trackColor = Color.Transparent,
+                                strokeWidth = 3.25.dp,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         } else {
-                            WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
-                        },
-                        modifier = Modifier.size(skipIconSize)
-                    )
+                            // Clean YTM-style single progress arc flush on the inside button edge.
+                            PlayerInnerProgressArc(
+                                positionState = positionState,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(sideGap))
+
+                    TransportSkipButton(
+                        enabled = playbackState.hasNext,
+                        onClick = onSkipNext,
+                        modifier = Modifier.size(skipButtonSize)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Next",
+                            tint = if (playbackState.hasNext) {
+                                WristTunesPalette.OnBackground
+                            } else {
+                                WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
+                            },
+                            modifier = Modifier.size(skipIconSize)
+                        )
+                    }
                 }
             }
 
-            // Minimal 3-button bottom bar: [Audio Output] [3-State Plex Star] [⋮ Queue & Controls].
-            Row(
+            // Spotify-curved 3-button bottom bar: [Audio Output] [⋮ Queue & Controls] [Star].
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(actionGap, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
+                    .height(actionTouchSize + curveLift),
+                contentAlignment = Alignment.BottomCenter
             ) {
                 val isExternalOutput = audioOutput is AudioOutput.BluetoothHeadset ||
                     audioOutput.type == AudioOutput.TYPE_HEADPHONES
@@ -472,12 +477,25 @@ private fun NowPlayingPage(
                 PlayerBottomIconButton(
                     circleSize = actionCircleSize,
                     isActive = isExternalOutput,
-                    onClick = onOpenOutputPicker
+                    onClick = onOpenOutputPicker,
+                    modifier = Modifier.offset(x = -curveDx, y = -curveLift)
                 ) {
                     Icon(
                         imageVector = outputIcon,
                         contentDescription = outputDesc,
                         tint = outputTint,
+                        modifier = Modifier.size(actionIconSize)
+                    )
+                }
+
+                PlayerBottomIconButton(
+                    circleSize = actionCircleSize,
+                    onClick = onOpenQueuePage
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Queue and controls",
+                        tint = WristTunesPalette.OnSurfaceMuted,
                         modifier = Modifier.size(actionIconSize)
                     )
                 }
@@ -507,24 +525,13 @@ private fun NowPlayingPage(
                     onClick = {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onCycleRating()
-                    }
+                    },
+                    modifier = Modifier.offset(x = curveDx, y = -curveLift)
                 ) {
                     TrackRatingIcon(
                         state = currentRatingState,
                         contentDescription = starDesc,
                         tint = starTint,
-                        modifier = Modifier.size(actionIconSize)
-                    )
-                }
-
-                PlayerBottomIconButton(
-                    circleSize = actionCircleSize,
-                    onClick = onOpenQueuePage
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Queue and controls",
-                        tint = WristTunesPalette.OnSurfaceMuted,
                         modifier = Modifier.size(actionIconSize)
                     )
                 }
@@ -620,24 +627,6 @@ internal fun UpNextQueuePage(
                             horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            PlayerBottomIconButton(
-                                circleSize = 36.dp,
-                                minTouchSize = 40.dp,
-                                isActive = shuffleEnabled,
-                                onClick = onToggleShuffle
-                            ) {
-                                Icon(
-                                    imageVector = PlayerIcons.Shuffle,
-                                    contentDescription = if (shuffleEnabled) "Shuffle on" else "Shuffle off",
-                                    tint = if (shuffleEnabled) {
-                                        WristTunesPalette.Primary
-                                    } else {
-                                        WristTunesPalette.OnSurfaceMuted
-                                    },
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-
                             val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
                             PlayerBottomIconButton(
                                 circleSize = 36.dp,
@@ -664,13 +653,13 @@ internal fun UpNextQueuePage(
                             PlayerBottomIconButton(
                                 circleSize = 36.dp,
                                 minTouchSize = 40.dp,
-                                isActive = sleepTimerState.isActive,
-                                onClick = onOpenSleepTimer
+                                isActive = shuffleEnabled,
+                                onClick = onToggleShuffle
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Bedtime,
-                                    contentDescription = "Sleep timer: ${sleepTimerState.formattedBadge()}",
-                                    tint = if (sleepTimerState.isActive) {
+                                    imageVector = PlayerIcons.Shuffle,
+                                    contentDescription = if (shuffleEnabled) "Shuffle on" else "Shuffle off",
+                                    tint = if (shuffleEnabled) {
                                         WristTunesPalette.Primary
                                     } else {
                                         WristTunesPalette.OnSurfaceMuted
@@ -699,6 +688,24 @@ internal fun UpNextQueuePage(
                                         WristTunesPalette.OnSurfaceMuted
                                     } else {
                                         WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
+                                    },
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+
+                            PlayerBottomIconButton(
+                                circleSize = 36.dp,
+                                minTouchSize = 40.dp,
+                                isActive = sleepTimerState.isActive,
+                                onClick = onOpenSleepTimer
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bedtime,
+                                    contentDescription = "Sleep timer: ${sleepTimerState.formattedBadge()}",
+                                    tint = if (sleepTimerState.isActive) {
+                                        WristTunesPalette.Primary
+                                    } else {
+                                        WristTunesPalette.OnSurfaceMuted
                                     },
                                     modifier = Modifier.size(19.dp)
                                 )
@@ -978,6 +985,155 @@ internal data class SoftBlurTransformation(
 }
 
 @Composable
+private fun SmoothMarqueeText(
+    text: String,
+    fontSize: TextUnit,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    fontWeight: FontWeight = FontWeight.Normal,
+    color: Color,
+    animate: Boolean,
+    modifier: Modifier = Modifier,
+    initialDelayMillis: Long = 1_500L,
+    velocityDpPerSec: Dp = 32.dp,
+    gapDp: Dp = 40.dp,
+    edgeFadeDp: Dp = 10.dp
+) {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val textMeasurer = rememberTextMeasurer()
+    val textStyle = remember(color, fontSize, lineHeight, fontWeight) {
+        TextStyle(
+            color = color,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = fontWeight
+        )
+    }
+    val layoutResult = remember(text, textStyle, density, layoutDirection) {
+        textMeasurer.measure(
+            text = AnnotatedString(text),
+            style = textStyle,
+            maxLines = 1,
+            softWrap = false,
+            constraints = Constraints()
+        )
+    }
+
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        val maxWidthPx = constraints.maxWidth
+        val textWidthPx = layoutResult.size.width
+        if (text.isEmpty() || maxWidthPx <= 0 || textWidthPx <= maxWidthPx) {
+            Text(
+                text = text,
+                style = textStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            return@BoxWithConstraints
+        }
+
+        val renderWidthPx = (textWidthPx + 4).coerceIn(1, MAX_MARQUEE_BITMAP_WIDTH_PX)
+        val renderHeightPx = (ceil(layoutResult.size.height.toFloat()).toInt() + 2).coerceAtLeast(1)
+        val gapPx = with(density) { gapDp.toPx() }
+        val velocityPxPerSec = with(density) { velocityDpPerSec.toPx() }
+        val edgeFadePx = with(density) { edgeFadeDp.toPx() }
+        val cycleDistancePx = renderWidthPx.toFloat() + gapPx
+
+        // Rasterize once into a bitmap so slow horizontal scrolling never triggers per-glyph
+        // subpixel snapping/hinting jitter across frames.
+        val cachedBitmap = remember(text, textStyle, density, layoutDirection, renderWidthPx, renderHeightPx) {
+            val imageBitmap = ImageBitmap(renderWidthPx, renderHeightPx)
+            val canvas = androidx.compose.ui.graphics.Canvas(imageBitmap)
+            val drawScope = CanvasDrawScope()
+            drawScope.draw(
+                density = density,
+                layoutDirection = layoutDirection,
+                canvas = canvas,
+                size = androidx.compose.ui.geometry.Size(
+                    width = renderWidthPx.toFloat(),
+                    height = renderHeightPx.toFloat()
+                )
+            ) {
+                drawText(layoutResult)
+            }
+            imageBitmap.asAndroidBitmap()
+        }
+        val bitmapPaint = remember {
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        }
+        val scrollOffsetPx = remember(text, maxWidthPx, textWidthPx, animate) {
+            mutableFloatStateOf(0f)
+        }
+
+        LaunchedEffect(text, maxWidthPx, textWidthPx, animate, velocityPxPerSec, cycleDistancePx) {
+            scrollOffsetPx.floatValue = 0f
+            if (!animate || velocityPxPerSec <= 0f) return@LaunchedEffect
+            while (true) {
+                delay(initialDelayMillis)
+                var lastFrameNanos = 0L
+                var offset = 0f
+                while (offset < cycleDistancePx) {
+                    withFrameNanos { frameNanos ->
+                        if (lastFrameNanos != 0L) {
+                            val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f)
+                                .coerceIn(0f, 0.05f)
+                            offset += dtSec * velocityPxPerSec
+                            scrollOffsetPx.floatValue = offset.coerceAtMost(cycleDistancePx)
+                        }
+                        lastFrameNanos = frameNanos
+                    }
+                }
+                scrollOffsetPx.floatValue = 0f
+            }
+        }
+
+        val heightDp = with(density) { renderHeightPx.toDp() }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(heightDp)
+                .clipToBounds()
+                .semantics { this.text = AnnotatedString(text) }
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val width = size.width
+                    if (width > edgeFadePx * 2f && edgeFadePx > 0f) {
+                        val fadeFraction = (edgeFadePx / width).coerceIn(0.01f, 0.25f)
+                        val leftAlpha = 1f - (scrollOffsetPx.floatValue / edgeFadePx).coerceIn(0f, 1f)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0f to Color.Black.copy(alpha = leftAlpha),
+                                fadeFraction to Color.Black,
+                                (1f - fadeFraction) to Color.Black,
+                                1f to Color.Transparent
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+                }
+        ) {
+            val x = -scrollOffsetPx.floatValue
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                native.drawBitmap(cachedBitmap, x, 0f, bitmapPaint)
+                val secondX = x + cycleDistancePx
+                if (secondX < size.width) {
+                    native.drawBitmap(cachedBitmap, secondX, 0f, bitmapPaint)
+                }
+            }
+        }
+    }
+}
+
+private const val MAX_MARQUEE_BITMAP_WIDTH_PX = 4096
+
+@Composable
 private fun PlayerInnerProgressArc(
     positionState: StateFlow<PlaybackPositionState>,
     modifier: Modifier = Modifier
@@ -986,8 +1142,10 @@ private fun PlayerInnerProgressArc(
     val progress = position.progress
     val onPrimary = WristTunesPalette.OnPrimary
     Canvas(modifier = modifier) {
-        val strokeWidth = 2.75.dp.toPx()
-        val inset = 3.5.dp.toPx()
+        if (progress <= 0f) return@Canvas
+        val strokeWidth = 3.25.dp.toPx()
+        // Flush against the inner perimeter of the circular button (zero gap, no clipping).
+        val inset = strokeWidth / 2f
         val diameter = (minOf(size.width, size.height) - inset * 2f).coerceAtLeast(1f)
         val topLeft = androidx.compose.ui.geometry.Offset(
             x = (size.width - diameter) / 2f,
@@ -995,18 +1153,9 @@ private fun PlayerInnerProgressArc(
         )
         val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
         drawArc(
-            color = onPrimary.copy(alpha = 0.20f),
-            startAngle = -90f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-        )
-        drawArc(
             color = onPrimary,
             startAngle = -90f,
-            sweepAngle = 360f * progress,
+            sweepAngle = (360f * progress).coerceIn(0f, 360f),
             useCenter = false,
             topLeft = topLeft,
             size = arcSize,

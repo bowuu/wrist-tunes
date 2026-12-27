@@ -1,23 +1,18 @@
 package io.github.wristtunes.ui.screens
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,61 +21,47 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.Job
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.focus.FocusRequester
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn as FoundationScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
 import androidx.wear.compose.foundation.rotary.rotaryScrollable
-import androidx.wear.compose.material.PositionIndicator
-import androidx.wear.compose.material.dialog.Dialog
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
-import androidx.wear.compose.material.CompactButton
 import androidx.wear.compose.material.CompactChip
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Text
+import androidx.wear.compose.material.dialog.Dialog
 import com.google.android.horologist.compose.layout.ScalingLazyColumn
 import com.google.android.horologist.compose.layout.ScreenScaffold
 import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
@@ -91,6 +72,7 @@ import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaPlaylist
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.PlaylistSorter
+import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.ui.state.TrackListPaginationState
 import io.github.wristtunes.ui.state.UiLoadState
@@ -101,8 +83,6 @@ import io.github.wristtunes.ui.util.FormatUtils
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -261,7 +241,7 @@ fun AlbumsScreen(
                                             },
                                             icon = {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Shuffle,
+                                                    imageVector = PlayerIcons.Shuffle,
                                                     contentDescription = "Shuffle",
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -382,7 +362,7 @@ fun ArtistsScreen(
                     },
                     icon = {
                         Icon(
-                            imageVector = Icons.Rounded.Shuffle,
+                            imageVector = PlayerIcons.Shuffle,
                             contentDescription = "Shuffle all library tracks"
                         )
                     },
@@ -527,21 +507,12 @@ fun TrackListScreen(
     onDownloadAll: ((List<MediaTrack>) -> Unit)? = null,
     isCollectionSynced: Boolean = false,
     onSyncChanges: ((List<MediaTrack>) -> Unit)? = null,
-    onDownloadTrack: ((MediaTrack) -> Unit)? = null,
-    onDeleteTrack: ((MediaTrack) -> Unit)? = null,
     onTrackLongClick: ((MediaTrack) -> Unit)? = null,
     ratingOverrides: Map<String, Float> = emptyMap(),
     isPinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null
 ) {
     val columnState = rememberResponsiveColumnState()
-    var revealedRowKey by remember(title) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(columnState.state.isScrollInProgress) {
-        if (columnState.state.isScrollInProgress && revealedRowKey != null) {
-            revealedRowKey = null
-        }
-    }
 
     LaunchedEffect(columnState, state, pagination.hasMore, pagination.isLoadingMore, pagination.loadMoreError) {
         val loadedCount = (state as? UiLoadState.Loaded)?.data?.size ?: return@LaunchedEffect
@@ -595,7 +566,7 @@ fun TrackListScreen(
                                     modifier = Modifier.size(46.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Shuffle,
+                                        imageVector = PlayerIcons.Shuffle,
                                         contentDescription = "Shuffle",
                                         modifier = Modifier.size(22.dp)
                                     )
@@ -683,7 +654,7 @@ fun TrackListScreen(
                         if (pagination.totalCount != null && pagination.totalCount > tracks.size) {
                             item {
                                 Text(
-                                    text = "${FormatUtils.formatCount(tracks.size)} of ${FormatUtils.formatCount(pagination.totalCount)} · Swipe or hold",
+                                    text = "${FormatUtils.formatCount(tracks.size)} of ${FormatUtils.formatCount(pagination.totalCount)} · Hold for actions",
                                     style = MaterialTheme.typography.caption3,
                                     color = WristTunesPalette.OnSurfaceMuted,
                                     textAlign = TextAlign.Center,
@@ -697,7 +668,6 @@ fun TrackListScreen(
                         }
 
                         itemsIndexed(tracks, key = { idx, t -> "${t.ratingKey}_$idx" }) { index, track ->
-                            val rowKey = "${track.ratingKey}_$index"
                             val isSaved = track.ratingKey in downloadedKeys || track.isOfflineAvailable
                             val localThumbFile = remember(track.localThumbPath) {
                                 track.localThumbPath?.takeIf { it.isNotBlank() }?.let(::File)
@@ -708,42 +678,19 @@ fun TrackListScreen(
                                 else -> artworkUrlProvider(track.thumbPath)
                             }
 
-                            val hasAction = (isOfflineMode && onDeleteTrack != null) ||
-                                (!isOfflineMode && onDownloadTrack != null)
-
-                            SwipeableTrackRow(
-                                rowKey = rowKey,
+                            TrackRow(
                                 track = track,
                                 thumbModel = thumbModel,
                                 isSaved = isSaved,
                                 isOfflineMode = isOfflineMode,
-                                hasTrailingAction = hasAction,
-                                isRevealed = revealedRowKey == rowKey,
-                                onRevealChange = { revealed ->
-                                    revealedRowKey = if (revealed) {
-                                        rowKey
-                                    } else if (revealedRowKey == rowKey) {
-                                        null
-                                    } else {
-                                        revealedRowKey
-                                    }
-                                },
                                 onPlayClick = { onPlayTrack(tracks, index) },
-                                ratingState = io.github.wristtunes.data.model.TrackRatingState.fromUserRating(
+                                ratingState = TrackRatingState.fromUserRating(
                                     ratingOverrides[track.ratingKey] ?: track.userRating
                                 ),
                                 onLongPress = if (onTrackLongClick != null) {
                                     { onTrackLongClick(track) }
                                 } else {
                                     null
-                                },
-                                onActionClick = {
-                                    revealedRowKey = null
-                                    if (isOfflineMode && onDeleteTrack != null) {
-                                        onDeleteTrack(track)
-                                    } else if (!isSaved && onDownloadTrack != null) {
-                                        onDownloadTrack(track)
-                                    }
                                 }
                             )
                         }
@@ -770,218 +717,87 @@ fun TrackListScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SwipeableTrackRow(
-    rowKey: String,
+private fun TrackRow(
     track: MediaTrack,
     thumbModel: Any?,
     isSaved: Boolean,
     isOfflineMode: Boolean,
-    hasTrailingAction: Boolean,
-    isRevealed: Boolean,
-    onRevealChange: (Boolean) -> Unit,
     onPlayClick: () -> Unit,
-    ratingState: io.github.wristtunes.data.model.TrackRatingState = io.github.wristtunes.data.model.TrackRatingState.UNRATED,
-    onLongPress: (() -> Unit)? = null,
-    onActionClick: () -> Unit
+    ratingState: TrackRatingState = TrackRatingState.UNRATED,
+    onLongPress: (() -> Unit)? = null
 ) {
-    val density = LocalDensity.current
-    val revealWidthPx = remember(density) { with(density) { 52.dp.toPx() } }
-    val rawOffset = remember(rowKey) { mutableFloatStateOf(0f) }
-    val settleAnim = remember(rowKey) { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val settleJobRef = remember(rowKey) { AtomicReference<Job?>(null) }
-
-    fun animateOffsetTo(target: Float) {
-        val nextJob = scope.launch {
-            settleAnim.snapTo(rawOffset.floatValue)
-            settleAnim.animateTo(target, animationSpec = tween(durationMillis = 160)) {
-                rawOffset.floatValue = value
-            }
-        }
-        settleJobRef.getAndSet(nextJob)?.cancel()
-    }
-
-    LaunchedEffect(isRevealed, hasTrailingAction, revealWidthPx) {
-        val target = if (isRevealed && hasTrailingAction) -revealWidthPx else 0f
-        if (rawOffset.floatValue != target) {
-            animateOffsetTo(target)
-        }
-    }
-
-    val showAction by remember(hasTrailingAction, revealWidthPx) {
-        derivedStateOf { hasTrailingAction && (-rawOffset.floatValue / revealWidthPx) > 0.02f }
-    }
-
-    Box(modifier = Modifier.fillMaxWidth()) {
-        if (showAction) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp)
-                    .graphicsLayer {
-                        alpha = (-rawOffset.floatValue / revealWidthPx).coerceIn(0f, 1f)
-                    }
-            ) {
-                if (isOfflineMode) {
-                    CompactButton(
-                        onClick = {
-                            if (hasTrailingAction && (-rawOffset.floatValue / revealWidthPx) > 0.25f) {
-                                onActionClick()
-                            }
-                        },
-                        colors = ButtonDefaults.secondaryButtonColors()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = "Delete",
-                            tint = WristTunesPalette.Error,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                } else {
-                    CompactButton(
-                        onClick = {
-                            if (hasTrailingAction && (-rawOffset.floatValue / revealWidthPx) > 0.25f) {
-                                onActionClick()
-                            }
-                        },
-                        colors = ButtonDefaults.secondaryButtonColors()
-                    ) {
-                        Icon(
-                            imageVector = if (isSaved) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                            contentDescription = if (isSaved) "Downloaded" else "Download",
-                            tint = if (isSaved) WristTunesPalette.Primary else WristTunesPalette.OnSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
+    val haptics = LocalHapticFeedback.current
+    val duration = FormatUtils.formatDuration(track.durationMs)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(50))
+            .background(WristTunesPalette.Surface)
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onPlayClick,
+                onLongClick = onLongPress?.let { handler ->
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        handler()
                     }
                 }
-            }
-        }
-
-        // Handle only left-swipes when closed so Wear OS right-swipe back navigation and
-        // vertical ScalingLazyColumn scrolling remain completely unblocked.
-        val swipeModifier = if (hasTrailingAction) {
-            Modifier.pointerInput(rowKey, isRevealed, revealWidthPx) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val velocityTracker = VelocityTracker()
-                    velocityTracker.addPosition(down.uptimeMillis, down.position)
-                    var claimedLeftOrClose = false
-                    val dragChange = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
-                        val movingLeft = overSlop < 0f
-                        val canCloseRight = overSlop > 0f && (isRevealed || rawOffset.floatValue < -1f)
-                        if (movingLeft || canCloseRight) {
-                            claimedLeftOrClose = true
-                            change.consume()
-                        }
-                    }
-                    if (!claimedLeftOrClose || dragChange == null) {
-                        return@awaitEachGesture
-                    }
-                    settleJobRef.getAndSet(null)?.cancel()
-                    velocityTracker.addPosition(dragChange.uptimeMillis, dragChange.position)
-                    val initialDelta = dragChange.positionChange().x
-                    if (initialDelta < 0f || rawOffset.floatValue < 0f) {
-                        rawOffset.floatValue = (rawOffset.floatValue + initialDelta).coerceIn(-revealWidthPx, 0f)
-                    }
-                    horizontalDrag(dragChange.id) { change ->
-                        val delta = change.positionChange().x
-                        if (delta < 0f || rawOffset.floatValue < 0f) {
-                            change.consume()
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            rawOffset.floatValue = (rawOffset.floatValue + delta).coerceIn(-revealWidthPx, 0f)
-                        }
-                    }
-                    val velocityX = velocityTracker.calculateVelocity().x
-                    val shouldOpen = rawOffset.floatValue < -revealWidthPx * 0.35f || velocityX < -300f
-                    onRevealChange(shouldOpen)
-                    animateOffsetTo(if (shouldOpen) -revealWidthPx else 0f)
-                }
-            }
-        } else {
-            Modifier
-        }
-
-        val duration = FormatUtils.formatDuration(track.durationMs)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .offset { IntOffset(rawOffset.floatValue.roundToInt(), 0) }
-                .clip(RoundedCornerShape(50))
-                .background(WristTunesPalette.Surface)
-                .then(swipeModifier)
-                .combinedClickable(
-                    role = Role.Button,
-                    onClick = {
-                        if (rawOffset.floatValue < -1f || isRevealed) {
-                            onRevealChange(false)
-                            animateOffsetTo(0f)
-                        } else {
-                            onPlayClick()
-                        }
-                    },
-                    onLongClick = onLongPress ?: if (hasTrailingAction) {
-                        { onRevealChange(!isRevealed) }
-                    } else {
-                        null
-                    }
-                )
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ArtworkThumb(
-                model = thumbModel,
-                contentDescription = track.title,
-                size = 28.dp
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.button,
-                    color = WristTunesPalette.OnSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    when (ratingState) {
-                        io.github.wristtunes.data.model.TrackRatingState.LIKED -> {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = "Liked",
-                                tint = WristTunesPalette.Primary,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                        }
-                        io.github.wristtunes.data.model.TrackRatingState.DISLIKED -> {
-                            SlashedStarIcon(
-                                contentDescription = "Disliked",
-                                tint = WristTunesPalette.OnSurfaceMuted,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                        }
-                        io.github.wristtunes.data.model.TrackRatingState.UNRATED -> Unit
-                    }
-                    if (isSaved && !isOfflineMode) {
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ArtworkThumb(
+            model = thumbModel,
+            contentDescription = track.title,
+            size = 28.dp
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.button,
+                color = WristTunesPalette.OnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when (ratingState) {
+                    TrackRatingState.LIKED -> {
                         Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Offline",
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = "Liked",
                             tint = WristTunesPalette.Primary,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(11.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                     }
-                    Text(
-                        text = "${track.artist} · $duration",
-                        style = MaterialTheme.typography.caption2,
-                        color = WristTunesPalette.OnSurfaceMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    TrackRatingState.DISLIKED -> {
+                        SlashedStarIcon(
+                            contentDescription = "Disliked",
+                            tint = WristTunesPalette.OnSurfaceMuted,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                    }
+                    TrackRatingState.UNRATED -> Unit
                 }
+                if (isSaved && !isOfflineMode) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Offline",
+                        tint = WristTunesPalette.Primary,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                }
+                Text(
+                    text = "${track.artist} · $duration",
+                    style = MaterialTheme.typography.caption2,
+                    color = WristTunesPalette.OnSurfaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

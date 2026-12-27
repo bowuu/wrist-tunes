@@ -1,24 +1,58 @@
 package io.github.wristtunes.ui.navigation
 
 import android.net.Uri
+import android.os.Bundle
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
+import androidx.wear.compose.material.Icon
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.google.android.horologist.compose.layout.AppScaffold
+import io.github.wristtunes.ui.theme.WristTunesPalette
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
 import io.github.wristtunes.ui.screens.AboutScreen
 import io.github.wristtunes.ui.screens.AccentColorScreen
 import io.github.wristtunes.ui.screens.AlbumsScreen
@@ -108,6 +142,17 @@ data class TileLaunchRequest(
     val nonce: Long = 0L
 )
 
+private fun resolveConcreteRoute(pattern: String?, args: Bundle?): String {
+    if (pattern.isNullOrBlank()) return ""
+    if (!pattern.contains('{')) return pattern
+    return ROUTE_ARG_REGEX.replace(pattern) { match ->
+        val key = match.groupValues[1]
+        Uri.encode(args?.getString(key).orEmpty())
+    }
+}
+
+private val ROUTE_ARG_REGEX = Regex("\\{([^}]+)\\}")
+
 @Composable
 fun WristTunesNavHost(
     viewModel: WristTunesViewModel,
@@ -118,6 +163,33 @@ fun WristTunesNavHost(
 ) {
     val navController = rememberSwipeDismissableNavController()
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val forwardHistory = remember { ForwardHistoryTracker() }
+    var canGoForward by remember { mutableStateOf(false) }
+    var currentRoutePattern by remember { mutableStateOf<String?>(Routes.HOME) }
+    val contentOffsetX = remember { Animatable(0f) }
+    var forwardDragPx by remember { mutableFloatStateOf(0f) }
+
+    DisposableEffect(navController) {
+        val listener = NavController.OnDestinationChangedListener { controller, destination, arguments ->
+            val currentEntry = controller.currentBackStackEntry ?: return@OnDestinationChangedListener
+            val concreteRoute = resolveConcreteRoute(destination.route, arguments)
+            currentRoutePattern = destination.route
+            forwardHistory.onDestinationChanged(
+                entryId = currentEntry.id,
+                concreteRoute = concreteRoute,
+                previousEntryId = controller.previousBackStackEntry?.id
+            )
+            canGoForward = forwardHistory.canGoForward
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose {
+            navController.removeOnDestinationChangedListener(listener)
+        }
+    }
 
     val playbackErrorFlow = remember(viewModel) {
         viewModel.playbackState.map { it.errorMessage }.distinctUntilChanged()
@@ -232,11 +304,121 @@ fun WristTunesNavHost(
         }
     }
 
+    val allowForwardSwipe = canGoForward &&
+        currentRoutePattern != Routes.PLAYER &&
+        !hasActiveOverlay
+
     AppScaffold {
-        SwipeDismissableNavHost(
-            navController = navController,
-            startDestination = Routes.HOME
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(allowForwardSwipe, screenWidthPx) {
+                    if (!allowForwardSwipe) return@pointerInput
+                    val touchSlop = viewConfiguration.touchSlop
+                    val commitThresholdPx = screenWidthPx * 0.22f
+                    awaitEachGesture {
+                        val down = awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial
+                        )
+                        val pointerId = down.id
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        var claimedForward = false
+                        var crossedThreshold = false
+                        val velocityTracker = VelocityTracker()
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                if (claimedForward) {
+                                    change.consume()
+                                }
+                                break
+                            }
+                            val delta = change.positionChange()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            if (!claimedForward) {
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                if (hypot(totalDx, totalDy) > touchSlop) {
+                                    if (totalDx < 0f && abs(totalDx) > abs(totalDy)) {
+                                        claimedForward = true
+                                        forwardDragPx = totalDx.coerceIn(-screenWidthPx * 0.55f, 0f)
+                                        change.consume()
+                                    } else {
+                                        return@awaitEachGesture
+                                    }
+                                }
+                            } else {
+                                totalDx += delta.x
+                                val clamped = totalDx.coerceIn(-screenWidthPx * 0.55f, 0f)
+                                forwardDragPx = clamped
+                                val nowCrossed = -clamped >= commitThresholdPx
+                                if (nowCrossed && !crossedThreshold) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                crossedThreshold = nowCrossed
+                                change.consume()
+                            }
+                        }
+
+                        if (!claimedForward) return@awaitEachGesture
+                        val velocityX = velocityTracker.calculateVelocity().x
+                        val shouldCommit = -forwardDragPx >= commitThresholdPx || velocityX <= -350f
+                        val releaseOffset = forwardDragPx * 0.28f
+                        forwardDragPx = 0f
+                        if (shouldCommit) {
+                            val nextRoute = forwardHistory.consumeNextForwardRoute()
+                            canGoForward = forwardHistory.canGoForward
+                            if (!nextRoute.isNullOrBlank()) {
+                                val navigated = runCatching {
+                                    navController.navigate(nextRoute) { launchSingleTop = true }
+                                }.isSuccess
+                                if (navigated) {
+                                    scope.launch {
+                                        contentOffsetX.snapTo(screenWidthPx * 0.24f)
+                                        contentOffsetX.animateTo(0f, tween(durationMillis = 190))
+                                    }
+                                } else {
+                                    forwardHistory.clearForward()
+                                    canGoForward = false
+                                    scope.launch {
+                                        contentOffsetX.snapTo(releaseOffset)
+                                        contentOffsetX.animateTo(0f, tween(durationMillis = 140))
+                                    }
+                                }
+                            }
+                        } else {
+                            scope.launch {
+                                contentOffsetX.snapTo(releaseOffset)
+                                contentOffsetX.animateTo(0f, tween(durationMillis = 150))
+                            }
+                        }
+                    }
+                }
         ) {
+            val activeDragProgress = (-forwardDragPx / (screenWidthPx * 0.22f)).coerceIn(0f, 1.2f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationX = if (forwardDragPx < 0f) {
+                            forwardDragPx * 0.28f
+                        } else {
+                            contentOffsetX.value
+                        }
+                        if (forwardDragPx < 0f) {
+                            alpha = 1f - (activeDragProgress.coerceAtMost(1f) * 0.22f)
+                        }
+                    }
+            ) {
+                SwipeDismissableNavHost(
+                    navController = navController,
+                    startDestination = Routes.HOME
+                ) {
             composable(Routes.HOME) {
                 val settings by viewModel.settings.collectAsStateWithLifecycle()
                 val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -283,12 +465,16 @@ fun WristTunesNavHost(
                     onOpenDownloaded = { navController.navigate(Routes.DOWNLOADED) },
                     onLinked = {
                         viewModel.resetAuthState()
+                        forwardHistory.clearForward()
+                        canGoForward = false
                         navController.navigate(Routes.HOME) {
                             popUpTo(Routes.HOME) { inclusive = true }
                         }
                     },
                     onNeedsServerPick = {
                         viewModel.resetAuthState()
+                        forwardHistory.clearForward()
+                        canGoForward = false
                         navController.navigate(Routes.SERVERS) {
                             popUpTo(Routes.AUTH) { inclusive = true }
                         }
@@ -306,6 +492,8 @@ fun WristTunesNavHost(
                     errorMessage = manualError,
                     onSave = { url, token ->
                         viewModel.submitManualServer(url, token) {
+                            forwardHistory.clearForward()
+                            canGoForward = false
                             navController.navigate(Routes.HOME) {
                                 popUpTo(Routes.HOME) { inclusive = true }
                             }
@@ -322,6 +510,8 @@ fun WristTunesNavHost(
                     isScanning = serverScanBusy,
                     onSelectConnection = { server, conn ->
                         viewModel.selectConnection(server, conn) {
+                            forwardHistory.clearForward()
+                            canGoForward = false
                             navController.navigate(Routes.HOME) {
                                 popUpTo(Routes.HOME) { inclusive = true }
                             }
@@ -416,7 +606,6 @@ fun WristTunesNavHost(
                             navController.navigate(Routes.PLAYER)
                         }
                     },
-                    onDownloadTrack = { track -> viewModel.downloadTrack(track) },
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = false
                         actionTrackFormatBadge = ""
@@ -488,9 +677,6 @@ fun WristTunesNavHost(
                             navController.navigate(Routes.PLAYER)
                         }
                     },
-                    onDownloadTrack = if (settingsForDialogs.hasServerCredentials) {
-                        { track -> viewModel.downloadTrack(track) }
-                    } else null,
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = !settingsForDialogs.hasServerCredentials
                         actionTrackFormatBadge = ""
@@ -675,7 +861,6 @@ fun WristTunesNavHost(
                             viewModel.syncAlbumChanges(albumKey, albumTitle, artist)
                         }
                     } else null,
-                    onDownloadTrack = { track -> viewModel.downloadTrack(track) },
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = false
                         actionTrackFormatBadge = ""
@@ -742,7 +927,6 @@ fun WristTunesNavHost(
                     onSyncChanges = if (settingsForDialogs.hasServerCredentials) {
                         { _ -> viewModel.syncPlaylistChanges(playlistKey, playlistTitle) }
                     } else null,
-                    onDownloadTrack = { track -> viewModel.downloadTrack(track) },
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = false
                         actionTrackFormatBadge = ""
@@ -784,9 +968,6 @@ fun WristTunesNavHost(
                         viewModel.requestShuffleTracks(tracks, offlineOnly = true) {
                             navController.navigate(Routes.PLAYER)
                         }
-                    },
-                    onDeleteTrack = { track ->
-                        viewModel.deleteOfflineTrack(track.ratingKey)
                     },
                     onTrackLongClick = { track ->
                         actionTrackOfflineMode = true
@@ -914,6 +1095,8 @@ fun WristTunesNavHost(
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
                     onLogout = {
                         viewModel.logout {
+                            forwardHistory.clearForward()
+                            canGoForward = false
                             navController.navigate(Routes.HOME) {
                                 popUpTo(Routes.HOME) { inclusive = true }
                             }
@@ -928,6 +1111,7 @@ fun WristTunesNavHost(
                     selected = settings.streamQuality,
                     onSelect = { quality ->
                         viewModel.setStreamQuality(quality)
+                        forwardHistory.suppressNextPop()
                         navController.popBackStack()
                     }
                 )
@@ -939,6 +1123,7 @@ fun WristTunesNavHost(
                     selected = settings.downloadQuality,
                     onSelect = { quality ->
                         viewModel.setDownloadQuality(quality)
+                        forwardHistory.suppressNextPop()
                         navController.popBackStack()
                     }
                 )
@@ -950,6 +1135,7 @@ fun WristTunesNavHost(
                     selected = settings.accentColor,
                     onSelect = { accent ->
                         viewModel.setAccentColor(accent)
+                        forwardHistory.suppressNextPop()
                         navController.popBackStack()
                     }
                 )
@@ -965,6 +1151,7 @@ fun WristTunesNavHost(
                     onRetry = { viewModel.loadMusicSections(forceRefresh = true) },
                     onSelect = { section ->
                         viewModel.selectMusicSection(section) {
+                            forwardHistory.suppressNextPop()
                             navController.popBackStack()
                         }
                     }
@@ -973,6 +1160,39 @@ fun WristTunesNavHost(
 
             composable(Routes.ABOUT) {
                 AboutScreen()
+            }
+                }
+            }
+
+            if (forwardDragPx < -2f) {
+                val progress = activeDragProgress.coerceIn(0f, 1f)
+                val ready = activeDragProgress >= 1f
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp)
+                        .size((28f + 8f * progress).dp)
+                        .graphicsLayer {
+                            alpha = (progress * 1.15f).coerceIn(0f, 1f)
+                            translationX = (1f - progress) * 20f
+                        }
+                        .background(
+                            color = if (ready) {
+                                WristTunesPalette.Primary
+                            } else {
+                                Color.White.copy(alpha = 0.22f)
+                            },
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "Forward",
+                        tint = if (ready) WristTunesPalette.OnPrimary else Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
