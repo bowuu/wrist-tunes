@@ -12,20 +12,22 @@ import org.junit.Test
 class NowPlayingComplicationFormatterTest {
 
     @Test
-    fun `paused complication uses color pause emoji pipe separator and omits image slots on text types`() {
+    fun `paused complication uses red square emoji pipe separator and omits image slots on text types`() {
         val payload = ComplicationTextFormatter.format(
             title = "Latin Track",
             artist = "Keina Suda",
             isPlaying = false
         )
 
-        assertEquals("\u23F8\uFE0F Latin Track | Keina Suda", payload.shortText)
+        assertEquals("\uD83D\uDFE5 Latin Track | Keina Suda", payload.shortText)
         assertNull(payload.shortTitle)
-        assertEquals("\u23F8\uFE0F Latin Track | Keina Suda", payload.longText)
+        assertEquals("\uD83D\uDFE5 Latin Track | Keina Suda", payload.longText)
         assertFalse(payload.shortText.contains("•"))
         assertFalse(payload.shortText.contains('\uFE0E'))
+        assertFalse(payload.shortText.contains('\u23F8'))
         assertFalse(payload.longText.contains("•"))
         assertFalse(payload.longText.contains('\uFE0E'))
+        assertFalse(payload.longText.contains('\u23F8'))
         assertEquals("Paused Latin Track by Keina Suda", payload.contentDescription)
         assertEquals(0xFF4ADE80.toInt(), NowPlayingComplicationService.PLAY_ICON_COLOR_HEX)
         assertEquals(0xFFFF6B57.toInt(), NowPlayingComplicationService.PAUSE_ICON_COLOR_HEX)
@@ -54,14 +56,14 @@ class NowPlayingComplicationFormatterTest {
         assertFalse(shortSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_pause_color, shortSpec.colorIconRes)
         assertEquals(R.drawable.ic_complication_pause_mono, shortSpec.monochromaticIconRes)
-        assertEquals("\u23F8\uFE0F Latin Track | Keina Suda", shortSpec.shortText)
+        assertEquals("\uD83D\uDFE5 Latin Track | Keina Suda", shortSpec.shortText)
     }
 
     @Test
-    fun `playing complication uses color play emoji and preserves full long title and artist`() {
+    fun `playing complication uses green circle emoji and preserves full long title and artist`() {
         val longTitle = "A Very Long Track Title That Must Not Be Truncated Early In Kotlin"
         val longArtist = "The Extremely Elaborate Orchestra & Ensemble"
-        val expected = "\u25B6\uFE0F $longTitle | $longArtist"
+        val expected = "\uD83D\uDFE2 $longTitle | $longArtist"
 
         val payload = ComplicationTextFormatter.format(
             title = longTitle,
@@ -73,6 +75,7 @@ class NowPlayingComplicationFormatterTest {
         assertEquals(expected, payload.longText)
         assertNull(payload.shortTitle)
         assertFalse(payload.shortText.contains('❚'))
+        assertFalse(payload.shortText.contains('▶'))
         assertFalse(payload.shortText.contains('\uFE0E'))
         assertEquals("Playing $longTitle by $longArtist", payload.contentDescription)
 
@@ -132,9 +135,9 @@ class NowPlayingComplicationFormatterTest {
             isPlaying = false
         )
 
-        assertEquals("\u23F8\uFE0F WristTunes", payload.shortText)
+        assertEquals("\uD83D\uDFE5 WristTunes", payload.shortText)
         assertNull(payload.shortTitle)
-        assertEquals("\u23F8\uFE0F WristTunes", payload.longText)
+        assertEquals("\uD83D\uDFE5 WristTunes", payload.longText)
         assertFalse(payload.longText.contains("•"))
         assertFalse(payload.longText.contains("|"))
         assertEquals("Paused WristTunes", payload.contentDescription)
