@@ -483,8 +483,19 @@ class PlaybackController(
 
     fun seekTo(positionMs: Long) {
         val player = controller ?: return
-        player.seekTo(positionMs.coerceAtLeast(0L))
-        syncStateFromPlayer(player)
+        val currentDur = _positionState.value.durationMs
+        val safePos = if (currentDur > 0L) {
+            positionMs.coerceIn(0L, currentDur)
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
+        _positionState.value = _positionState.value.copy(positionMs = safePos)
+        // Route through PlaybackService because MediaController strips localConfiguration.uri,
+        // which the service needs to handle universal transcode offset seeks accurately.
+        player.sendCustomCommand(
+            SessionCommand(PlaybackService.ACTION_SEEK_TO_POSITION, android.os.Bundle.EMPTY),
+            bundleOf(PlaybackService.EXTRA_SEEK_POSITION_MS to safePos)
+        )
     }
 
     fun skipToQueueIndex(index: Int) {

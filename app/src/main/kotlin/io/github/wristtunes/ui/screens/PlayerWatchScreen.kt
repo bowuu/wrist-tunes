@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,13 +39,15 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -56,6 +57,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -65,6 +67,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -80,7 +83,6 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -107,11 +109,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.media3.common.Player
+import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
-import androidx.wear.compose.material.Button
-import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.HorizontalPageIndicator
 import androidx.wear.compose.material.Icon
@@ -141,14 +142,15 @@ import io.github.wristtunes.playback.QueueItemUi
 import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
-import io.github.wristtunes.ui.util.QueueScrollAccelerator
+import io.github.wristtunes.ui.util.PlayerSeekDialHelper
 import io.github.wristtunes.ui.util.QueueScrollHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 @Composable
 fun PlayerWatchScreen(
@@ -166,6 +168,7 @@ fun PlayerWatchScreen(
     hasActiveOverlay: Boolean = false,
     onNowPlayingVisibleChanged: (Boolean) -> Unit = {},
     onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit = {},
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
     onToggleShuffle: () -> Unit,
@@ -215,6 +218,7 @@ fun PlayerWatchScreen(
                     backgroundMode = backgroundMode,
                     audioRoutingGuard = audioRoutingGuard,
                     onTogglePlayPause = onTogglePlayPause,
+                    onSeekTo = onSeekTo,
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext,
                     onOpenOutputPicker = onOpenOutputPicker,
@@ -272,6 +276,7 @@ private fun NowPlayingPage(
     backgroundMode: PlayerBackgroundMode,
     audioRoutingGuard: AudioRoutingGuard,
     onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit = {},
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
     onOpenOutputPicker: () -> Unit,
@@ -284,7 +289,8 @@ private fun NowPlayingPage(
     val volumeState by audioRoutingGuard.volumeState.collectAsStateWithLifecycle()
     val audioOutput by audioRoutingGuard.audioOutput.collectAsStateWithLifecycle()
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
-    val animateMarquee = isPageActive && playbackState.isPlaying
+    var seekPreviewState by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    val animateMarquee = isPageActive && playbackState.isPlaying && seekPreviewState == null
 
     LaunchedEffect(isPageActive, hasActiveOverlay) {
         if (isPageActive && !hasActiveOverlay) {
@@ -319,15 +325,16 @@ private fun NowPlayingPage(
         val screenWidthDp = maxWidth.value
         val isLargeWatch = screenWidthDp >= 220f
         val isMediumWatch = screenWidthDp >= 205f && !isLargeWatch
-        val playButtonSize = when {
-            isLargeWatch -> 86.dp
-            isMediumWatch -> 80.dp
-            else -> 70.dp
+        val playRingDiameter = when {
+            isLargeWatch -> 76.dp
+            isMediumWatch -> 70.dp
+            else -> 62.dp
         }
+        val playRingContainerSize = playRingDiameter + 8.dp
         val playIconSize = when {
-            isLargeWatch -> 44.dp
-            isMediumWatch -> 42.dp
-            else -> 36.dp
+            isLargeWatch -> 40.dp
+            isMediumWatch -> 36.dp
+            else -> 32.dp
         }
         val skipButtonSize = when {
             isLargeWatch -> 58.dp
@@ -340,11 +347,19 @@ private fun NowPlayingPage(
             else -> 32.dp
         }
         val sideGap = when {
-            isLargeWatch -> 6.dp
-            isMediumWatch -> 5.dp
+            isLargeWatch -> 5.dp
             else -> 4.dp
         }
-        val arcStrokeWidth = if (isLargeWatch || isMediumWatch) 3.5.dp else 3.25.dp
+        val arcStrokeWidth = when {
+            isLargeWatch -> 6.5.dp
+            isMediumWatch -> 6.dp
+            else -> 5.5.dp
+        }
+        val seekDotDiameter = when {
+            isLargeWatch -> 11.dp
+            isMediumWatch -> 10.5.dp
+            else -> 9.5.dp
+        }
         val actionIconSize = when {
             isLargeWatch -> 28.dp
             isMediumWatch -> 26.dp
@@ -367,7 +382,7 @@ private fun NowPlayingPage(
             else -> 18.dp
         }
         val bottomPadding = if (isLargeWatch || isMediumWatch) 10.dp else 8.dp
-        val transportTopGap = if (isLargeWatch || isMediumWatch) 8.dp else 6.dp
+        val transportTopGap = if (isLargeWatch || isMediumWatch) 12.dp else 9.dp
 
         PlayerBackdrop(
             artworkModel = playbackState.artworkModel,
@@ -382,40 +397,69 @@ private fun NowPlayingPage(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Single-line rasterized smooth-scroll Title & Artist inside chord-safe padding.
+            // Swaps temporarily to live seek timestamp while dragging the progress dot.
+            val activeSeekPreview = seekPreviewState
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(
-                        enabled = playbackState.hasActiveItem,
+                        enabled = playbackState.hasActiveItem && activeSeekPreview == null,
                         role = Role.Button,
                         onClick = onOpenTrackActions
                     )
                     .padding(vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                SmoothMarqueeText(
-                    text = playbackState.title,
-                    fontSize = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp,
-                    lineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = WristTunesPalette.OnBackground,
-                    animate = animateMarquee,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 28.dp)
-                )
-                if (playbackState.artist.isNotBlank()) {
+                if (activeSeekPreview != null) {
+                    Text(
+                        text = FormatUtils.formatDuration(activeSeekPreview.first),
+                        fontSize = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp,
+                        lineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WristTunesPalette.Primary,
+                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 28.dp)
+                    )
                     Spacer(modifier = Modifier.height(1.dp))
-                    SmoothMarqueeText(
-                        text = playbackState.artist,
+                    Text(
+                        text = "/ ${FormatUtils.formatDuration(activeSeekPreview.second)}",
                         fontSize = if (isLargeWatch || isMediumWatch) 13.sp else 12.sp,
                         fontWeight = FontWeight.Normal,
                         color = Color.White.copy(alpha = 0.78f),
-                        animate = animateMarquee,
+                        maxLines = 1,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 32.dp)
                     )
+                } else {
+                    SmoothMarqueeText(
+                        text = playbackState.title,
+                        fontSize = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp,
+                        lineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WristTunesPalette.OnBackground,
+                        animate = animateMarquee,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 28.dp)
+                    )
+                    if (playbackState.artist.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(1.dp))
+                        SmoothMarqueeText(
+                            text = playbackState.artist,
+                            fontSize = if (isLargeWatch || isMediumWatch) 13.sp else 12.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = Color.White.copy(alpha = 0.78f),
+                            animate = animateMarquee,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 32.dp)
+                        )
+                    }
                 }
             }
 
@@ -453,44 +497,20 @@ private fun NowPlayingPage(
 
                     Spacer(modifier = Modifier.width(sideGap))
 
-                    Box(
-                        modifier = Modifier
-                            .size(playButtonSize)
-                            .clip(CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Button(
-                            onClick = onTogglePlayPause,
-                            colors = ButtonDefaults.primaryButtonColors(),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Icon(
-                                imageVector = if (playbackState.isPlaying) {
-                                    Icons.Rounded.Pause
-                                } else {
-                                    Icons.Rounded.PlayArrow
-                                },
-                                contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                                modifier = Modifier.size(playIconSize)
-                            )
-                        }
-
-                        if (playbackState.isBuffering && isUiActive) {
-                            CircularProgressIndicator(
-                                indicatorColor = WristTunesPalette.OnPrimary,
-                                trackColor = Color.Transparent,
-                                strokeWidth = arcStrokeWidth,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            // Clean YTM-style single progress arc flush on the inside button edge.
-                            PlayerInnerProgressArc(
-                                positionState = positionState,
-                                strokeWidthDp = arcStrokeWidth,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
+                    PlayerSpotifyPlayButton(
+                        hasActiveItem = playbackState.hasActiveItem,
+                        isPlaying = playbackState.isPlaying,
+                        isBuffering = playbackState.isBuffering && isUiActive,
+                        positionState = positionState,
+                        containerSize = playRingContainerSize,
+                        ringOuterDiameter = playRingDiameter,
+                        playIconSize = playIconSize,
+                        arcStrokeWidth = arcStrokeWidth,
+                        dotDiameter = seekDotDiameter,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSeekTo = onSeekTo,
+                        onSeekPreviewChanged = { seekPreviewState = it }
+                    )
 
                     Spacer(modifier = Modifier.width(sideGap))
 
@@ -515,7 +535,7 @@ private fun NowPlayingPage(
         }
 
         // Borderless, wider-spaced Spotify-curved 3-button bottom bar:
-        // [Audio Output] [⋮ Queue & Controls] [Star] overlaid so it never pushes Play upward.
+        // [Audio Output] [⋯ Queue & Controls] [Star] overlaid so it never pushes Play upward.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -555,7 +575,7 @@ private fun NowPlayingPage(
                 onClick = onOpenQueuePage
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.MoreVert,
+                    imageVector = Icons.Rounded.MoreHoriz,
                     contentDescription = "Queue and controls",
                     tint = Color.White.copy(alpha = 0.88f),
                     modifier = Modifier.size(actionIconSize)
@@ -635,39 +655,25 @@ internal fun UpNextQueuePage(
         onDownloadCurrent != null
     val headerItemsCount = if (showQuickControls) 2 else 1
     val quickScrollEnabled = queueItems.size >= QueueScrollHelper.QUICK_SCROLL_THRESHOLD
-    val scrollAccelerator = remember { QueueScrollAccelerator() }
+    val scrubFractionState = remember { mutableFloatStateOf(0f) }
     var isScrubbing by remember { mutableStateOf(false) }
-    var scrubFraction by remember { mutableFloatStateOf(0f) }
-    var fastScrollBadgeVisible by remember { mutableStateOf(false) }
-    var fastScrollBadgeBump by remember { mutableLongStateOf(0L) }
+    var isRecentlyScrolling by remember { mutableStateOf(false) }
     var lastHapticBucket by remember { mutableIntStateOf(-1) }
     var lastHapticTimeMs by remember { mutableLongStateOf(0L) }
 
-    val currentVisibleTrackNumber by remember(queueItems.size, headerItemsCount) {
+    val showScrollToTop by remember(queueItems.size, headerItemsCount) {
         derivedStateOf {
-            val layout = columnState.state.layoutInfo
-            val anchorIndex = columnState.state.centerItemIndex.takeIf { it >= 0 }
-                ?: (layout.visibleItemsInfo.firstOrNull()?.index ?: 0)
-            QueueScrollHelper.trackNumberForItemIndex(anchorIndex, queueItems.size, headerItemsCount)
-        }
-    }
-    val listFraction by remember(queueItems.size, headerItemsCount) {
-        derivedStateOf {
-            QueueScrollHelper.mapItemIndexToFraction(
-                firstVisibleIndex = columnState.state.centerItemIndex.coerceAtLeast(0),
+            QueueScrollHelper.shouldShowScrollToTop(
                 queueSize = queueItems.size,
-                headerItemsCount = headerItemsCount
+                centerItemIndex = columnState.state.centerItemIndex,
+                headerItemsCount = headerItemsCount,
+                isScrubbing = isScrubbing,
+                isRecentlyScrolling = isRecentlyScrolling
             )
-        }
-    }
-    val visibleCountForThumb by remember {
-        derivedStateOf {
-            columnState.state.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
         }
     }
 
     LaunchedEffect(isPageActive) {
-        scrollAccelerator.reset()
         if (isPageActive &&
             !columnState.state.isScrollInProgress &&
             !isScrubbing &&
@@ -687,15 +693,12 @@ internal fun UpNextQueuePage(
             runCatching { focusRequester.requestFocus() }
         }
     }
-    LaunchedEffect(fastScrollBadgeBump, isScrubbing) {
-        if (isScrubbing) {
-            fastScrollBadgeVisible = true
-        } else if (fastScrollBadgeBump > 0L) {
-            fastScrollBadgeVisible = true
-            delay(850L)
-            fastScrollBadgeVisible = false
-        } else {
-            fastScrollBadgeVisible = false
+    LaunchedEffect(columnState.state.isScrollInProgress) {
+        if (columnState.state.isScrollInProgress) {
+            isRecentlyScrolling = true
+        } else if (isRecentlyScrolling) {
+            delay(2_200L)
+            isRecentlyScrolling = false
         }
     }
 
@@ -710,19 +713,101 @@ internal fun UpNextQueuePage(
         }
     }
 
+    // Gesture listener lives on the ancestor Box with hit-region checks so taps on row X buttons
+    // and horizontal back-swipes pass straight through untouched.
+    // Rotary bezel uses native Horologist smooth scrolling (no high-delta hyperscroll lag).
+    // Right-edge scrubbing commits a single scrollToItem on release for locked 60fps dragging.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onPreRotaryScrollEvent { event ->
-                if (!quickScrollEnabled) return@onPreRotaryScrollEvent false
-                val boosted = scrollAccelerator.computeAcceleratedDelta(
-                    deltaPx = event.verticalScrollPixels,
-                    eventTimeMs = event.uptimeMillis,
-                    queueSize = queueItems.size
-                ) ?: return@onPreRotaryScrollEvent false
-                columnState.state.dispatchRawDelta(boosted)
-                fastScrollBadgeBump = event.uptimeMillis
-                true
+            .pointerInput(quickScrollEnabled, queueItems.size, headerItemsCount) {
+                if (!quickScrollEnabled) return@pointerInput
+                val touchSlop = viewConfiguration.touchSlop
+                val scrubZoneWidthPx = 30.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    if (!QueueScrollHelper.isInRightEdgeScrubZone(
+                            touchX = down.position.x,
+                            touchY = down.position.y,
+                            containerWidthPx = size.width.toFloat(),
+                            containerHeightPx = size.height.toFloat(),
+                            scrubZoneWidthPx = scrubZoneWidthPx
+                        )
+                    ) {
+                        return@awaitEachGesture
+                    }
+                    val pointerId = down.id
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var claimed = false
+                    val heightPx = size.height.toFloat().coerceAtLeast(1f)
+
+                    fun updateScrubPreview(yPx: Float, nowMs: Long) {
+                        val frac = QueueScrollHelper.scrubFractionFromY(
+                            touchY = yPx,
+                            containerHeightPx = heightPx
+                        )
+                        scrubFractionState.floatValue = frac
+                        val targetItem = QueueScrollHelper.mapScrubFractionToItemIndex(
+                            fraction = frac,
+                            queueSize = queueItems.size,
+                            headerItemsCount = headerItemsCount
+                        )
+                        val trackNum = QueueScrollHelper.trackNumberForItemIndex(
+                            itemIndex = targetItem,
+                            queueSize = queueItems.size,
+                            headerItemsCount = headerItemsCount
+                        )
+                        maybeFireScrubHaptic(trackNum, nowMs)
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                if (claimed) {
+                                    updateScrubPreview(change.position.y, change.uptimeMillis)
+                                    val targetItem = QueueScrollHelper.mapScrubFractionToItemIndex(
+                                        fraction = scrubFractionState.floatValue,
+                                        queueSize = queueItems.size,
+                                        headerItemsCount = headerItemsCount
+                                    )
+                                    change.consume()
+                                    isScrubbing = false
+                                    scope.launch { columnState.state.scrollToItem(targetItem) }
+                                }
+                                break
+                            }
+                            val delta = change.positionChange()
+                            if (!claimed) {
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                if (hypot(totalDx, totalDy) > touchSlop) {
+                                    if (QueueScrollHelper.shouldClaimVerticalScrub(totalDx, totalDy)) {
+                                        claimed = true
+                                        isScrubbing = true
+                                        lastHapticBucket = -1
+                                        updateScrubPreview(change.position.y, change.uptimeMillis)
+                                        change.consume()
+                                    } else {
+                                        return@awaitEachGesture
+                                    }
+                                }
+                            } else {
+                                updateScrubPreview(change.position.y, change.uptimeMillis)
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        if (claimed) {
+                            isScrubbing = false
+                        }
+                    }
+                }
             }
     ) {
         ScreenScaffold(
@@ -1007,159 +1092,164 @@ internal fun UpNextQueuePage(
         }
 
         if (quickScrollEnabled) {
-            val activeFraction = if (isScrubbing) scrubFraction else listFraction
-            val thumbSweepDeg = QueueScrollHelper.computeThumbSweepDeg(
-                visibleCount = visibleCountForThumb,
-                totalListItems = queueItems.size + headerItemsCount
+            QueueFastScrollbarOverlay(
+                listState = columnState.state,
+                queueItems = queueItems,
+                headerItemsCount = headerItemsCount,
+                isScrubbing = isScrubbing,
+                scrubFractionState = scrubFractionState
             )
-            val thumbColor = if (isScrubbing) WristTunesPalette.Primary else Color.White.copy(alpha = 0.88f)
-            val trackColor = if (isScrubbing) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.16f)
+        }
 
-            // Interactive curved right-edge scrollbar track & draggable thumb.
-            Canvas(
-                modifier = Modifier.fillMaxSize()
+        // Compact Scroll-to-Top button shown briefly while scrolling down in long queues.
+        // Positioned below TimeText so it never collides with the right-edge scrollbar or row X buttons.
+        AnimatedVisibility(
+            visible = showScrollToTop,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 26.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.88f))
+                    .border(1.dp, WristTunesPalette.Primary.copy(alpha = 0.78f), RoundedCornerShape(50))
+                    .clickable(role = Role.Button) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        isRecentlyScrolling = false
+                        scope.launch { columnState.state.scrollToItem(0) }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                val trackStroke = (if (isScrubbing) 5.dp else 3.25.dp).toPx()
-                val edgeInset = 7.dp.toPx()
-                val diameter = (minOf(size.width, size.height) - edgeInset * 2f).coerceAtLeast(1f)
-                val topLeft = androidx.compose.ui.geometry.Offset(
-                    x = (size.width - diameter) / 2f,
-                    y = (size.height - diameter) / 2f
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = "Scroll to top",
+                    tint = WristTunesPalette.Primary,
+                    modifier = Modifier.size(16.dp)
                 )
-                val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
-
-                drawArc(
-                    color = trackColor,
-                    startAngle = QueueScrollHelper.ARC_START_DEG,
-                    sweepAngle = QueueScrollHelper.MAX_ARC_SWEEP_DEG,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = trackStroke, cap = StrokeCap.Round)
-                )
-
-                val movableSweep = (QueueScrollHelper.MAX_ARC_SWEEP_DEG - thumbSweepDeg).coerceAtLeast(0f)
-                val thumbStart = QueueScrollHelper.ARC_START_DEG + activeFraction * movableSweep
-                drawArc(
-                    color = thumbColor,
-                    startAngle = thumbStart,
-                    sweepAngle = thumbSweepDeg,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = trackStroke + (if (isScrubbing) 1.dp.toPx() else 0.5.dp.toPx()), cap = StrokeCap.Round)
+                Text(
+                    text = "Top",
+                    style = MaterialTheme.typography.caption2,
+                    fontWeight = FontWeight.Bold,
+                    color = WristTunesPalette.Primary,
+                    maxLines = 1
                 )
             }
+        }
+    }
+}
 
-            // Narrow right-bezel vertical drag zone (claims only vertical drags so X remove taps
-            // and left-to-right back swipes keep working without conflict).
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(34.dp)
-                    .fillMaxHeight(0.68f)
-                    .pointerInput(queueItems.size, headerItemsCount) {
-                        val touchSlop = viewConfiguration.touchSlop
-                        awaitEachGesture {
-                            val down = awaitFirstDown(
-                                requireUnconsumed = false,
-                                pass = PointerEventPass.Initial
-                            )
-                            val pointerId = down.id
-                            var totalDx = 0f
-                            var totalDy = 0f
-                            var claimed = false
-                            val heightPx = size.height.toFloat().coerceAtLeast(1f)
-                            val verticalPad = (heightPx * 0.12f)
-                            val usableSpan = (heightPx - verticalPad * 2f).coerceAtLeast(1f)
+@Composable
+private fun QueueFastScrollbarOverlay(
+    listState: ScalingLazyListState,
+    queueItems: List<QueueItemUi>,
+    headerItemsCount: Int,
+    isScrubbing: Boolean,
+    scrubFractionState: FloatState
+) {
+    val primaryColor = WristTunesPalette.Primary
+    val thumbColor = if (isScrubbing) primaryColor else Color.White.copy(alpha = 0.78f)
+    val trackColor = if (isScrubbing) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f)
+    val trackStrokeDp = if (isScrubbing) 4.5.dp else 2.75.dp
+    val thumbExtraDp = if (isScrubbing) 1.dp else 0.5.dp
 
-                            fun applyScrubY(yPx: Float, nowMs: Long) {
-                                val frac = ((yPx - verticalPad) / usableSpan).coerceIn(0f, 1f)
-                                scrubFraction = frac
-                                val targetItem = QueueScrollHelper.mapScrubFractionToItemIndex(
-                                    fraction = frac,
-                                    queueSize = queueItems.size,
-                                    headerItemsCount = headerItemsCount
-                                )
-                                val trackNum = QueueScrollHelper.trackNumberForItemIndex(
-                                    itemIndex = targetItem,
-                                    queueSize = queueItems.size,
-                                    headerItemsCount = headerItemsCount
-                                )
-                                maybeFireScrubHaptic(trackNum, nowMs)
-                                fastScrollBadgeBump = nowMs
-                                scope.launch { columnState.state.scrollToItem(targetItem) }
-                            }
+    // Draw-phase-only state reads ensure scrolling or dragging never recomposes ScalingLazyColumn.
+    Box(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val queueSize = queueItems.size
+            val activeFraction = if (isScrubbing) {
+                scrubFractionState.floatValue
+            } else {
+                QueueScrollHelper.mapItemIndexToFraction(
+                    firstVisibleIndex = listState.centerItemIndex.coerceAtLeast(0),
+                    queueSize = queueSize,
+                    headerItemsCount = headerItemsCount
+                )
+            }
+            val visibleCount = listState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+            val thumbSweepDeg = QueueScrollHelper.computeThumbSweepDeg(
+                visibleCount = visibleCount,
+                totalListItems = queueSize + headerItemsCount
+            )
+            val trackStroke = trackStrokeDp.toPx()
+            val edgeInset = 7.dp.toPx()
+            val diameter = (minOf(size.width, size.height) - edgeInset * 2f).coerceAtLeast(1f)
+            val topLeft = Offset(
+                x = (size.width - diameter) / 2f,
+                y = (size.height - diameter) / 2f
+            )
+            val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
 
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                                if (!change.pressed) {
-                                    if (claimed) {
-                                        change.consume()
-                                    }
-                                    break
-                                }
-                                val delta = change.positionChange()
-                                if (!claimed) {
-                                    totalDx += delta.x
-                                    totalDy += delta.y
-                                    if (hypot(totalDx, totalDy) > touchSlop) {
-                                        if (abs(totalDy) >= abs(totalDx)) {
-                                            claimed = true
-                                            isScrubbing = true
-                                            lastHapticBucket = -1
-                                            scrollAccelerator.reset()
-                                            applyScrubY(change.position.y, change.uptimeMillis)
-                                            change.consume()
-                                        } else {
-                                            return@awaitEachGesture
-                                        }
-                                    }
-                                } else {
-                                    applyScrubY(change.position.y, change.uptimeMillis)
-                                    change.consume()
-                                }
-                            }
-                            if (claimed) {
-                                isScrubbing = false
-                            }
-                        }
-                    }
-            ) {}
+            drawArc(
+                color = trackColor,
+                startAngle = QueueScrollHelper.ARC_START_DEG,
+                sweepAngle = QueueScrollHelper.MAX_ARC_SWEEP_DEG,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = trackStroke, cap = StrokeCap.Round)
+            )
 
-            // Floating queue position pill while scrubbing or bezel-hyperscrolling.
-            AnimatedVisibility(
-                visible = fastScrollBadgeVisible,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 26.dp)
-            ) {
-                val displayNum = if (isScrubbing) {
+            val movableSweep = (QueueScrollHelper.MAX_ARC_SWEEP_DEG - thumbSweepDeg).coerceAtLeast(0f)
+            val thumbStart = QueueScrollHelper.ARC_START_DEG + activeFraction * movableSweep
+            drawArc(
+                color = thumbColor,
+                startAngle = thumbStart,
+                sweepAngle = thumbSweepDeg,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = trackStroke + thumbExtraDp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = isScrubbing,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 26.dp)
+        ) {
+            val previewTrackNumber by remember(queueItems.size, headerItemsCount) {
+                derivedStateOf {
                     val idx = QueueScrollHelper.mapScrubFractionToItemIndex(
-                        fraction = scrubFraction,
+                        fraction = scrubFractionState.floatValue,
                         queueSize = queueItems.size,
                         headerItemsCount = headerItemsCount
                     )
                     QueueScrollHelper.trackNumberForItemIndex(idx, queueItems.size, headerItemsCount)
-                } else {
-                    currentVisibleTrackNumber
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.88f))
-                        .border(1.dp, WristTunesPalette.Primary.copy(alpha = 0.8f), RoundedCornerShape(50))
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
+            }
+            val previewTitle = queueItems.getOrNull(previewTrackNumber - 1)?.title.orEmpty()
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.90f))
+                    .border(1.dp, primaryColor.copy(alpha = 0.80f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "${FormatUtils.formatCount(previewTrackNumber)} / ${FormatUtils.formatCount(queueItems.size)}",
+                    style = MaterialTheme.typography.caption1,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryColor,
+                    maxLines = 1
+                )
+                if (previewTitle.isNotBlank()) {
                     Text(
-                        text = "${FormatUtils.formatCount(displayNum)} / ${FormatUtils.formatCount(queueItems.size)}",
-                        style = MaterialTheme.typography.caption1,
-                        fontWeight = FontWeight.Bold,
-                        color = WristTunesPalette.Primary,
-                        maxLines = 1
+                        text = previewTitle,
+                        style = MaterialTheme.typography.caption3,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 2.dp)
                     )
                 }
             }
@@ -1449,34 +1539,236 @@ private fun SmoothMarqueeText(
 private const val MAX_MARQUEE_BITMAP_WIDTH_PX = 4096
 
 @Composable
-private fun PlayerInnerProgressArc(
+private fun PlayerSpotifyPlayButton(
+    hasActiveItem: Boolean,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
     positionState: StateFlow<PlaybackPositionState>,
-    modifier: Modifier = Modifier,
-    strokeWidthDp: Dp = 3.25.dp
+    containerSize: Dp,
+    ringOuterDiameter: Dp,
+    playIconSize: Dp,
+    arcStrokeWidth: Dp,
+    dotDiameter: Dp,
+    onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSeekPreviewChanged: (Pair<Long, Long>?) -> Unit
 ) {
+    val view = LocalView.current
+    val density = LocalDensity.current
     val position by positionState.collectAsStateWithLifecycle()
-    val progress = position.progress
-    val onPrimary = WristTunesPalette.OnPrimary
-    Canvas(modifier = modifier) {
-        if (progress <= 0f) return@Canvas
-        val strokeWidth = strokeWidthDp.toPx()
-        // Flush against the inner perimeter of the circular button (zero gap, no clipping).
-        val inset = strokeWidth / 2f
-        val diameter = (minOf(size.width, size.height) - inset * 2f).coerceAtLeast(1f)
-        val topLeft = androidx.compose.ui.geometry.Offset(
-            x = (size.width - diameter) / 2f,
-            y = (size.height - diameter) / 2f
-        )
-        val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
-        drawArc(
-            color = onPrimary,
-            startAngle = -90f,
-            sweepAngle = (360f * progress).coerceIn(0f, 360f),
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-        )
+    val primaryColor = WristTunesPalette.Primary
+    val trackColor = Color.White.copy(alpha = 0.24f)
+    val dotOutlineColor = Color.Black.copy(alpha = 0.28f)
+
+    var isSeeking by remember { mutableStateOf(false) }
+    val dragFractionState = remember { mutableFloatStateOf(0f) }
+
+    val latestProgress by rememberUpdatedState(position.progress)
+    val latestDurationMs by rememberUpdatedState(position.durationMs)
+    val latestOnSeekTo by rememberUpdatedState(onSeekTo)
+    val latestOnSeekPreviewChanged by rememberUpdatedState(onSeekPreviewChanged)
+
+    val containerSizePx = with(density) { containerSize.toPx() }
+    val ringOuterDiameterPx = with(density) { ringOuterDiameter.toPx() }
+    val arcStrokeWidthPx = with(density) { arcStrokeWidth.toPx() }
+    val dotHitRadiusPx = with(density) { 22.dp.toPx() }
+
+    Box(
+        modifier = Modifier
+            .size(containerSize)
+            .pointerInput(hasActiveItem, containerSizePx, ringOuterDiameterPx, arcStrokeWidthPx) {
+                if (!hasActiveItem) return@pointerInput
+                val touchSlop = viewConfiguration.touchSlop
+                val claimSlop = touchSlop * 0.45f
+                val cx = containerSizePx / 2f
+                val cy = containerSizePx / 2f
+                val ringRadiusPx = ((ringOuterDiameterPx - arcStrokeWidthPx) / 2f).coerceAtLeast(1f)
+                val deadCenterRadiusPx = ringRadiusPx * 0.30f
+
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    val durationMs = latestDurationMs
+                    if (durationMs <= 0L) return@awaitEachGesture
+
+                    val initialFraction = latestProgress
+                    val initialAngle = PlayerSeekDialHelper.dotAngleRad(initialFraction)
+                    val dotX = cx + (ringRadiusPx * cos(initialAngle)).toFloat()
+                    val dotY = cy + (ringRadiusPx * sin(initialAngle)).toFloat()
+                    if (!PlayerSeekDialHelper.isWithinHitRadius(
+                            touchX = down.position.x,
+                            touchY = down.position.y,
+                            dotX = dotX,
+                            dotY = dotY,
+                            hitRadiusPx = dotHitRadiusPx
+                        )
+                    ) {
+                        return@awaitEachGesture
+                    }
+
+                    val pointerId = down.id
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var claimed = false
+                    var lastHapticBucket = -1
+                    var lastHapticTimeMs = 0L
+
+                    fun updateSeekFromPointer(x: Float, y: Float, nowMs: Long) {
+                        val nextFrac = PlayerSeekDialHelper.fractionFromTouch(
+                            dx = x - cx,
+                            dy = y - cy,
+                            minRadiusPx = deadCenterRadiusPx,
+                            previousFraction = dragFractionState.floatValue
+                        ) ?: return
+                        dragFractionState.floatValue = nextFrac
+                        val previewMs = PlayerSeekDialHelper.positionMsFromFraction(nextFrac, latestDurationMs)
+                        latestOnSeekPreviewChanged(previewMs to latestDurationMs)
+                        val bucket = PlayerSeekDialHelper.hapticBucket(nextFrac)
+                        if (bucket != lastHapticBucket && (nowMs - lastHapticTimeMs) >= 60L) {
+                            lastHapticBucket = bucket
+                            lastHapticTimeMs = nowMs
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                if (claimed) {
+                                    updateSeekFromPointer(change.position.x, change.position.y, change.uptimeMillis)
+                                    val targetMs = PlayerSeekDialHelper.positionMsFromFraction(
+                                        fraction = dragFractionState.floatValue,
+                                        durationMs = latestDurationMs
+                                    )
+                                    change.consume()
+                                    isSeeking = false
+                                    latestOnSeekPreviewChanged(null)
+                                    latestOnSeekTo(targetMs)
+                                }
+                                break
+                            }
+                            val delta = change.positionChange()
+                            if (!claimed) {
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                if (hypot(totalDx, totalDy) > claimSlop) {
+                                    claimed = true
+                                    isSeeking = true
+                                    dragFractionState.floatValue = initialFraction
+                                    lastHapticBucket = PlayerSeekDialHelper.hapticBucket(initialFraction)
+                                    lastHapticTimeMs = change.uptimeMillis
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    updateSeekFromPointer(change.position.x, change.position.y, change.uptimeMillis)
+                                    change.consume()
+                                }
+                            } else {
+                                updateSeekFromPointer(change.position.x, change.position.y, change.uptimeMillis)
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        if (claimed) {
+                            isSeeking = false
+                            latestOnSeekPreviewChanged(null)
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        // Transparent circular play/pause target with crisp white icon (Spotify-style).
+        Box(
+            modifier = Modifier
+                .size(ringOuterDiameter)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onTogglePlayPause),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                tint = Color.White,
+                modifier = Modifier.size(playIconSize)
+            )
+        }
+
+        // Translucent track ring, accent progress arc, and draggable white dot.
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = arcStrokeWidth.toPx()
+            val ringDiameter = (ringOuterDiameter.toPx() - strokeWidth).coerceAtLeast(1f)
+            val ringRadius = ringDiameter / 2f
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val topLeft = Offset(x = cx - ringRadius, y = cy - ringRadius)
+            val arcSize = androidx.compose.ui.geometry.Size(ringDiameter, ringDiameter)
+
+            // Full translucent background track ring.
+            drawArc(
+                color = trackColor,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth)
+            )
+
+            if (isBuffering && !isSeeking) return@Canvas
+
+            val displayProgress = if (isSeeking) dragFractionState.floatValue else position.progress
+            if (displayProgress > 0f) {
+                val sweep = (360f * displayProgress).coerceIn(0f, 360f)
+                drawArc(
+                    color = primaryColor,
+                    startAngle = -90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                )
+            }
+
+            if (hasActiveItem) {
+                val angleRad = PlayerSeekDialHelper.dotAngleRad(displayProgress)
+                val dotCenter = Offset(
+                    x = cx + (ringRadius * cos(angleRad)).toFloat(),
+                    y = cy + (ringRadius * sin(angleRad)).toFloat()
+                )
+                val baseDotRadius = dotDiameter.toPx() / 2f
+                val activeDotRadius = if (isSeeking) baseDotRadius * 1.22f else baseDotRadius
+                if (isSeeking) {
+                    drawCircle(
+                        color = primaryColor.copy(alpha = 0.34f),
+                        radius = baseDotRadius * 1.85f,
+                        center = dotCenter
+                    )
+                }
+                drawCircle(
+                    color = dotOutlineColor,
+                    radius = activeDotRadius + 0.75.dp.toPx(),
+                    center = dotCenter
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = activeDotRadius,
+                    center = dotCenter
+                )
+            }
+        }
+
+        if (isBuffering && !isSeeking) {
+            CircularProgressIndicator(
+                indicatorColor = primaryColor,
+                trackColor = Color.Transparent,
+                strokeWidth = arcStrokeWidth,
+                modifier = Modifier.size(ringOuterDiameter)
+            )
+        }
     }
 }
 

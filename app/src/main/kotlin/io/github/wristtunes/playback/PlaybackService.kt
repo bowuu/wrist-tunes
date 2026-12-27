@@ -1352,6 +1352,7 @@ class PlaybackService : MediaLibraryService() {
                     .add(SessionCommand(ACTION_UPDATE_USER_RATING, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_RESTART_CURRENT_TRACK, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_PLAY_QUEUE_INDEX, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_SEEK_TO_POSITION, Bundle.EMPTY))
             }
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(builder.build())
@@ -1423,6 +1424,36 @@ class PlaybackService : MediaLibraryService() {
                         } else {
                             player.seekToDefaultPosition(targetIdx)
                             player.play()
+                        }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
+                ACTION_SEEK_TO_POSITION -> {
+                    val requestedPosMs = args.getLong(EXTRA_SEEK_POSITION_MS, 0L).coerceAtLeast(0L)
+                    if (::player.isInitialized && player.mediaItemCount > 0) {
+                        val idx = player.currentMediaItemIndex
+                        val current = player.getMediaItemAt(idx)
+                        val uri = current.localConfiguration?.uri?.toString().orEmpty()
+                        val isTranscode = MediaUrlBuilder.isUniversalTranscodeUrl(uri)
+                        val hasOffset = (current.mediaMetadata.extras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L) > 0L
+                        if (isTranscode || hasOffset) {
+                            val wasPlaying = player.playWhenReady
+                            val metaDurationMs = current.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
+                            val durationMs = PlaybackDurationResolver.resolveDurationMs(player.duration, metaDurationMs)
+                            val maxTranscodePos = if (durationMs > 2_000L) durationMs - 1_000L else requestedPosMs
+                            val safeTargetMs = requestedPosMs.coerceAtMost(maxTranscodePos).coerceAtLeast(0L)
+                            val (updatedItem, seekMs) = if (safeTargetMs < 1_000L) {
+                                clearTranscodeOffset(current) to 0L
+                            } else {
+                                withTranscodeOffset(current, safeTargetMs)
+                            }
+                            player.replaceMediaItem(idx, updatedItem)
+                            player.seekTo(idx, seekMs)
+                            player.prepare()
+                            if (wasPlaying) player.play() else player.pause()
+                        } else {
+                            player.seekTo(idx, requestedPosMs)
                         }
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -1690,9 +1721,11 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_UPDATE_USER_RATING = "io.github.wristtunes.action.UPDATE_USER_RATING"
         const val ACTION_RESTART_CURRENT_TRACK = "io.github.wristtunes.action.RESTART_CURRENT_TRACK"
         const val ACTION_PLAY_QUEUE_INDEX = "io.github.wristtunes.action.PLAY_QUEUE_INDEX"
+        const val ACTION_SEEK_TO_POSITION = "io.github.wristtunes.action.SEEK_TO_POSITION"
         const val EXTRA_RATING_KEY = "extra_rating_key"
         const val EXTRA_RATING_VALUE = "extra_rating_value"
         const val EXTRA_QUEUE_INDEX = "extra_queue_index"
+        const val EXTRA_SEEK_POSITION_MS = "extra_seek_position_ms"
         const val EXTRA_STREAM_OFFSET_MS = "extra_stream_offset_ms"
         const val EXTRA_CACHE_KEY = "extra_cache_key"
         const val EXTRA_TRANSCODE_FALLBACK_URL = "extra_transcode_fallback_url"

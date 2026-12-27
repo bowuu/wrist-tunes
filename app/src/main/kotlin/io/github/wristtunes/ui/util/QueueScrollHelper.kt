@@ -4,11 +4,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Pure math and velocity-acceleration helpers for navigating very long Up Next queues
- * (e.g., 1,000+ track shuffled playlists) on round Wear OS displays.
+ * Pure math helpers for navigating long Up Next queues (e.g., 1,000+ track shuffled playlists)
+ * on round Wear OS displays without bogging down the watch CPU/GPU.
  */
 object QueueScrollHelper {
     const val QUICK_SCROLL_THRESHOLD = 40
+    const val SCROLL_TO_TOP_THRESHOLD = 15
+    const val SCROLL_TO_TOP_MIN_INDEX_OFFSET = 3
     const val MIN_ARC_SWEEP_DEG = 10f
     const val MAX_ARC_SWEEP_DEG = 68f
     const val ARC_START_DEG = -34f
@@ -41,7 +43,7 @@ object QueueScrollHelper {
     }
 
     /**
-     * Computes a readable 1-based queue track number for the floating scrub/fast-scroll HUD.
+     * Computes a readable 1-based queue track number for the floating scrub HUD.
      */
     fun trackNumberForItemIndex(
         itemIndex: Int,
@@ -70,84 +72,64 @@ object QueueScrollHelper {
      */
     fun hapticBucketSize(queueSize: Int): Int =
         (queueSize / 40).coerceAtLeast(1)
-}
 
-/**
- * Velocity-aware rotary bezel/crown accelerator for long queues.
- *
- * - Slow single-detent turns return `null` so Horologist keeps its native detent feel and snap.
- * - Rapid continuous spins ramp smoothly up to a queue-size-scaled multiplier so 2-3 quick
- *   circular bezel sweeps cross a 1,000-track queue effortlessly.
- */
-class QueueScrollAccelerator {
-    private var lastEventTimeMs: Long = -1L
-    private var lastDirection: Int = 0
-    private var smoothedSpeedPxPerSec: Float = 0f
+    /**
+     * Shows the floating scroll-to-top button only on long queues, away from the header,
+     * during/right after scrolling, and never while the right-edge scrub pill is visible.
+     */
+    fun shouldShowScrollToTop(
+        queueSize: Int,
+        centerItemIndex: Int,
+        headerItemsCount: Int,
+        isScrubbing: Boolean,
+        isRecentlyScrolling: Boolean
+    ): Boolean =
+        queueSize >= SCROLL_TO_TOP_THRESHOLD &&
+            !isScrubbing &&
+            isRecentlyScrolling &&
+            centerItemIndex >= headerItemsCount + SCROLL_TO_TOP_MIN_INDEX_OFFSET
 
-    fun reset() {
-        lastEventTimeMs = -1L
-        lastDirection = 0
-        smoothedSpeedPxPerSec = 0f
+    /**
+     * Returns true when a touch-down coordinate lands inside the right-edge scrollbar strip.
+     */
+    fun isInRightEdgeScrubZone(
+        touchX: Float,
+        touchY: Float,
+        containerWidthPx: Float,
+        containerHeightPx: Float,
+        scrubZoneWidthPx: Float,
+        activeHeightFraction: Float = 0.64f
+    ): Boolean {
+        if (containerWidthPx <= 0f || containerHeightPx <= 0f) return false
+        val clampedFraction = activeHeightFraction.coerceIn(0.1f, 1f)
+        val zoneTop = containerHeightPx * ((1f - clampedFraction) / 2f)
+        val zoneBottom = containerHeightPx - zoneTop
+        return touchX >= (containerWidthPx - scrubZoneWidthPx) &&
+            touchX <= containerWidthPx &&
+            touchY in zoneTop..zoneBottom
     }
 
     /**
-     * Returns a boosted scroll delta in pixels when turning quickly on a long queue, or `null`
-     * when the caller should delegate back to default Horologist rotary scrolling.
+     * Normalizes a pointer Y coordinate inside the right-edge scrub zone to `[0f, 1f]`.
      */
-    fun computeAcceleratedDelta(
-        deltaPx: Float,
-        eventTimeMs: Long,
-        queueSize: Int
-    ): Float? {
-        if (queueSize < QueueScrollHelper.QUICK_SCROLL_THRESHOLD || !deltaPx.isFinite() || deltaPx == 0f) {
-            return null
-        }
-
-        val direction = if (deltaPx > 0f) 1 else -1
-        val prevTime = lastEventTimeMs
-        val dtMs = if (prevTime >= 0L) eventTimeMs - prevTime else -1L
-        lastEventTimeMs = eventTimeMs
-
-        if (prevTime < 0L || dtMs > RESET_WINDOW_MS || dtMs < 0L || direction != lastDirection) {
-            lastDirection = direction
-            smoothedSpeedPxPerSec = 0f
-            return null
-        }
-
-        val clampedDtMs = dtMs.coerceIn(MIN_DT_MS, RESET_WINDOW_MS)
-        val instantSpeed = (abs(deltaPx) / (clampedDtMs.toFloat() / 1_000f)).coerceAtMost(MAX_INPUT_SPEED_PX_PER_SEC)
-        smoothedSpeedPxPerSec = if (smoothedSpeedPxPerSec == 0f) {
-            instantSpeed
-        } else {
-            smoothedSpeedPxPerSec * (1f - SPEED_SMOOTHING) + instantSpeed * SPEED_SMOOTHING
-        }
-
-        if (smoothedSpeedPxPerSec < SLOW_SPEED_PX_PER_SEC) {
-            return null
-        }
-
-        val maxMultiplier = when {
-            queueSize >= 500 -> 28f
-            queueSize >= 200 -> 16f
-            else -> 8f
-        }
-        val normalized = ((smoothedSpeedPxPerSec - SLOW_SPEED_PX_PER_SEC) /
-            (FAST_SPEED_PX_PER_SEC - SLOW_SPEED_PX_PER_SEC)).coerceIn(0f, 1f)
-        // Quadratic curve keeps medium turns controllable while fast spins fly across 1K+ tracks.
-        val multiplier = 1f + (maxMultiplier - 1f) * normalized * normalized
-        if (multiplier <= 1.15f) {
-            return null
-        }
-        return (deltaPx * multiplier).coerceIn(-MAX_SINGLE_DELTA_PX, MAX_SINGLE_DELTA_PX)
+    fun scrubFractionFromY(
+        touchY: Float,
+        containerHeightPx: Float,
+        activeHeightFraction: Float = 0.64f,
+        innerPaddingFraction: Float = 0.10f
+    ): Float {
+        if (containerHeightPx <= 0f || !touchY.isFinite()) return 0f
+        val clampedFraction = activeHeightFraction.coerceIn(0.1f, 1f)
+        val zoneTop = containerHeightPx * ((1f - clampedFraction) / 2f)
+        val zoneHeight = (containerHeightPx * clampedFraction).coerceAtLeast(1f)
+        val pad = zoneHeight * innerPaddingFraction.coerceIn(0f, 0.3f)
+        val usable = (zoneHeight - pad * 2f).coerceAtLeast(1f)
+        return ((touchY - zoneTop - pad) / usable).coerceIn(0f, 1f)
     }
 
-    companion object {
-        private const val RESET_WINDOW_MS = 220L
-        private const val MIN_DT_MS = 8L
-        private const val SPEED_SMOOTHING = 0.45f
-        private const val SLOW_SPEED_PX_PER_SEC = 280f
-        private const val FAST_SPEED_PX_PER_SEC = 1_400f
-        private const val MAX_INPUT_SPEED_PX_PER_SEC = 4_000f
-        private const val MAX_SINGLE_DELTA_PX = 6_000f
-    }
+    /**
+     * True when a drag vector has moved past touch slop and is primarily vertical.
+     */
+    fun shouldClaimVerticalScrub(dx: Float, dy: Float): Boolean =
+        abs(dy) >= abs(dx)
 }

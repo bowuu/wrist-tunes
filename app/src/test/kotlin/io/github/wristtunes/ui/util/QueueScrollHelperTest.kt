@@ -1,8 +1,7 @@
 package io.github.wristtunes.ui.util
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,42 +42,93 @@ class QueueScrollHelperTest {
     }
 
     @Test
-    fun `rotary accelerator preserves slow detents and accelerates fast spins on long queues`() {
-        val accelerator = QueueScrollAccelerator()
-
-        // Short queue never accelerates.
-        assertNull(accelerator.computeAcceleratedDelta(deltaPx = 40f, eventTimeMs = 100L, queueSize = 20))
-        assertNull(accelerator.computeAcceleratedDelta(deltaPx = 40f, eventTimeMs = 116L, queueSize = 20))
-
-        // First event seeds baseline without jumping.
-        accelerator.reset()
-        assertNull(accelerator.computeAcceleratedDelta(deltaPx = 20f, eventTimeMs = 100L, queueSize = 1_000))
-
-        // Slow turns (10 px / 120 ms = 83 px/s) delegate to Horologist.
-        assertNull(accelerator.computeAcceleratedDelta(deltaPx = 10f, eventTimeMs = 220L, queueSize = 1_000))
-        assertNull(accelerator.computeAcceleratedDelta(deltaPx = 10f, eventTimeMs = 340L, queueSize = 1_000))
-
-        // Fast continuous bezel spin accelerates strongly.
-        accelerator.reset()
-        var lastBoosted: Float? = null
-        for (i in 0..8) {
-            lastBoosted = accelerator.computeAcceleratedDelta(
-                deltaPx = 30f,
-                eventTimeMs = 1_000L + i * 16L,
-                queueSize = 1_000
+    fun `scroll to top visibility respects queue length scroll state and scrubbing`() {
+        // Short list never shows scroll-to-top button.
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToTop(
+                queueSize = 10,
+                centerItemIndex = 8,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = true
             )
-        }
-        assertNotNull(lastBoosted)
-        assertTrue("Expected boosted delta >> 30px, got $lastBoosted", lastBoosted!! > 300f)
+        )
+        // Near top stays hidden.
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToTop(
+                queueSize = 100,
+                centerItemIndex = 4,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = true
+            )
+        )
+        // Idle after scroll timeout hides button so row X buttons stay clear.
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToTop(
+                queueSize = 100,
+                centerItemIndex = 30,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = false
+            )
+        )
+        // Hidden while right-edge scrub pill owns the top slot.
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToTop(
+                queueSize = 100,
+                centerItemIndex = 30,
+                headerItemsCount = 2,
+                isScrubbing = true,
+                isRecentlyScrolling = true
+            )
+        )
+        // Visible when scrolling down a long queue.
+        assertTrue(
+            QueueScrollHelper.shouldShowScrollToTop(
+                queueSize = 100,
+                centerItemIndex = 5,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = true
+            )
+        )
+    }
 
-        // Direction reversal resets velocity cleanly.
-        assertNull(accelerator.computeAcceleratedDelta(deltaPx = -30f, eventTimeMs = 1_144L, queueSize = 1_000))
-
-        // Idle pause (>220ms) resets velocity cleanly.
-        accelerator.computeAcceleratedDelta(deltaPx = 30f, eventTimeMs = 1_160L, queueSize = 1_000)
-        assertNull(accelerator.computeAcceleratedDelta(deltaPx = 30f, eventTimeMs = 2_000L, queueSize = 1_000))
-
-        // Non-finite input never propagates.
-        assertNull(accelerator.computeAcceleratedDelta(deltaPx = Float.NaN, eventTimeMs = 2_016L, queueSize = 1_000))
+    @Test
+    fun `right edge scrub zone and vertical fraction math handle bounds cleanly`() {
+        assertTrue(
+            QueueScrollHelper.isInRightEdgeScrubZone(
+                touchX = 215f,
+                touchY = 110f,
+                containerWidthPx = 220f,
+                containerHeightPx = 220f,
+                scrubZoneWidthPx = 30f
+            )
+        )
+        assertFalse(
+            QueueScrollHelper.isInRightEdgeScrubZone(
+                touchX = 120f,
+                touchY = 110f,
+                containerWidthPx = 220f,
+                containerHeightPx = 220f,
+                scrubZoneWidthPx = 30f
+            )
+        )
+        assertFalse(
+            QueueScrollHelper.isInRightEdgeScrubZone(
+                touchX = 215f,
+                touchY = 10f,
+                containerWidthPx = 220f,
+                containerHeightPx = 220f,
+                scrubZoneWidthPx = 30f
+            )
+        )
+        assertEquals(0f, QueueScrollHelper.scrubFractionFromY(0f, 200f), 0.0001f)
+        assertEquals(1f, QueueScrollHelper.scrubFractionFromY(200f, 200f), 0.0001f)
+        assertEquals(0.5f, QueueScrollHelper.scrubFractionFromY(100f, 200f), 0.0001f)
+        assertEquals(0f, QueueScrollHelper.scrubFractionFromY(Float.NaN, 200f), 0.0001f)
+        assertTrue(QueueScrollHelper.shouldClaimVerticalScrub(dx = 4f, dy = 12f))
+        assertFalse(QueueScrollHelper.shouldClaimVerticalScrub(dx = 16f, dy = 4f))
     }
 }

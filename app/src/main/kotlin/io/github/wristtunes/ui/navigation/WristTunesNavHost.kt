@@ -1014,6 +1014,7 @@ fun WristTunesNavHost(
                         viewModel.playbackController.setPlayerVisible(visible)
                     },
                     onTogglePlayPause = { viewModel.togglePlayPauseGuarded() },
+                    onSeekTo = { positionMs -> viewModel.playbackController.seekTo(positionMs) },
                     onSkipPrevious = { viewModel.playbackController.seekToPrevious() },
                     onSkipNext = { viewModel.playbackController.seekToNext() },
                     onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
