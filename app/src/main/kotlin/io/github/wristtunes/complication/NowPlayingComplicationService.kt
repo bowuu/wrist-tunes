@@ -88,7 +88,7 @@ class ComplicationUpdateDeduplicator {
 
 /**
  * Lightweight push-updated Watchface Complication showing the active or last-played track
- * (`🟢 Track | Artist` / `🟥 Track | Artist`) using high-contrast color emojis on text slots,
+ * (`🟢 Track | Artist` / `⏸️ Track | Artist`) using high-contrast color emojis on text slots,
  * deep-linking straight into the watch Player screen.
  */
 class NowPlayingComplicationService : SuspendingComplicationDataSourceService() {
@@ -200,7 +200,7 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
                 contentDescription = contentDesc
             )
                 .apply {
-                    // Text slots carry 🟢 / 🟥 inline; omit image fields so curved One UI Watch
+                    // Text slots carry 🟢 / ⏸️ inline; omit image fields so curved One UI Watch
                     // slots drop the monochrome waveform and image-capable slots don't duplicate it.
                     if (monoImage != null) setMonochromaticImage(monoImage)
                     if (smallImage != null) setSmallImage(smallImage)
@@ -316,7 +316,7 @@ internal data class ComplicationVisualSpec(
  * Tap action opens the Player screen (status display, not a play/pause toggle), so state cues
  * reflect current playback state: Play when playing, Pause when paused.
  * Text slots omit both `SmallImage` and `MonochromaticImage` and embed color emoji glyphs
- * (`\uD83D\uDFE2` / `\uD83D\uDFE5`) directly in text so One UI Watch curved slots render distinct
+ * (`\uD83D\uDFE2` / `\u23F8\uFE0F`) directly in text so One UI Watch curved slots render distinct
  * high-contrast colors/shapes without wasting horizontal space on a monochrome waveform icon or
  * duplicating the icon on watchfaces that bind `SmallImage`.
  */
@@ -364,9 +364,10 @@ internal object ComplicationMapper {
 }
 
 internal object ComplicationTextFormatter {
-    // High-contrast color/shape emojis (🟢 playing, 🟥 paused) since Samsung renders ▶️/⏸️ the same orange square.
+    // Distinct color/shape emojis (🟢 playing, ⏸️ paused) since Samsung renders ▶️/⏸️ as matching orange squares
+    // and 🟥 shows a harsh glossy top edge.
     const val PLAYING_EMOJI = "\uD83D\uDFE2"
-    const val PAUSED_EMOJI = "\uD83D\uDFE5"
+    const val PAUSED_EMOJI = "\u23F8\uFE0F"
     const val SEPARATOR = " | "
 
     fun format(

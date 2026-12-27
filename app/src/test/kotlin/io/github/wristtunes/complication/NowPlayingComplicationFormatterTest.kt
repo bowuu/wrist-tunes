@@ -12,22 +12,22 @@ import org.junit.Test
 class NowPlayingComplicationFormatterTest {
 
     @Test
-    fun `paused complication uses red square emoji pipe separator and omits image slots on text types`() {
+    fun `paused complication uses orange pause emoji pipe separator and omits image slots on text types`() {
         val payload = ComplicationTextFormatter.format(
             title = "Latin Track",
             artist = "Keina Suda",
             isPlaying = false
         )
 
-        assertEquals("\uD83D\uDFE5 Latin Track | Keina Suda", payload.shortText)
+        assertEquals("\u23F8\uFE0F Latin Track | Keina Suda", payload.shortText)
         assertNull(payload.shortTitle)
-        assertEquals("\uD83D\uDFE5 Latin Track | Keina Suda", payload.longText)
+        assertEquals("\u23F8\uFE0F Latin Track | Keina Suda", payload.longText)
         assertFalse(payload.shortText.contains("•"))
         assertFalse(payload.shortText.contains('\uFE0E'))
-        assertFalse(payload.shortText.contains('\u23F8'))
+        assertFalse(payload.shortText.contains("\uD83D\uDFE5"))
         assertFalse(payload.longText.contains("•"))
         assertFalse(payload.longText.contains('\uFE0E'))
-        assertFalse(payload.longText.contains('\u23F8'))
+        assertFalse(payload.longText.contains("\uD83D\uDFE5"))
         assertEquals("Paused Latin Track by Keina Suda", payload.contentDescription)
         assertEquals(0xFF4ADE80.toInt(), NowPlayingComplicationService.PLAY_ICON_COLOR_HEX)
         assertEquals(0xFFFF6B57.toInt(), NowPlayingComplicationService.PAUSE_ICON_COLOR_HEX)
@@ -56,7 +56,7 @@ class NowPlayingComplicationFormatterTest {
         assertFalse(shortSpec.includeMonochromaticImage)
         assertEquals(R.drawable.ic_complication_pause_color, shortSpec.colorIconRes)
         assertEquals(R.drawable.ic_complication_pause_mono, shortSpec.monochromaticIconRes)
-        assertEquals("\uD83D\uDFE5 Latin Track | Keina Suda", shortSpec.shortText)
+        assertEquals("\u23F8\uFE0F Latin Track | Keina Suda", shortSpec.shortText)
     }
 
     @Test
@@ -135,9 +135,9 @@ class NowPlayingComplicationFormatterTest {
             isPlaying = false
         )
 
-        assertEquals("\uD83D\uDFE5 WristTunes", payload.shortText)
+        assertEquals("\u23F8\uFE0F WristTunes", payload.shortText)
         assertNull(payload.shortTitle)
-        assertEquals("\uD83D\uDFE5 WristTunes", payload.longText)
+        assertEquals("\u23F8\uFE0F WristTunes", payload.longText)
         assertFalse(payload.longText.contains("•"))
         assertFalse(payload.longText.contains("|"))
         assertEquals("Paused WristTunes", payload.contentDescription)
