@@ -116,6 +116,47 @@ object MediaUrlBuilder {
     fun isUniversalTranscodeUrl(url: String): Boolean =
         url.contains("/music/:/transcode/universal/", ignoreCase = true)
 
+    /**
+     * Rewrites a Plex universal transcode URL to resume at [positionMs] (whole seconds via
+     * `offset=`) with a fresh [sessionId] so reconnecting or switching codec never restarts
+     * playback silently at 0:00. Returns null for non-transcode URLs.
+     */
+    fun withTranscodeOffsetAndFreshSession(
+        url: String,
+        positionMs: Long,
+        sessionId: String
+    ): Pair<String, Long>? {
+        if (!isUniversalTranscodeUrl(url)) return null
+        val current = url.toHttpUrlOrNull() ?: return null
+        if (current.scheme != "http" && current.scheme != "https") return null
+        val offsetSeconds = (positionMs.coerceAtLeast(0L) / 1_000L)
+        val builder = current.newBuilder().setQueryParameter("session", sessionId)
+        if (offsetSeconds > 0L) {
+            builder.setQueryParameter("offset", offsetSeconds.toString())
+        } else {
+            builder.removeAllQueryParameters("offset")
+        }
+        return builder.build().toString() to (offsetSeconds * 1_000L)
+    }
+
+    /**
+     * Strips any `offset=` query parameter from a Plex universal transcode URL and assigns a
+     * fresh [sessionId] when restarting a track from 0:00.
+     */
+    fun clearTranscodeOffset(
+        url: String,
+        sessionId: String = UUID.randomUUID().toString()
+    ): String? {
+        if (!isUniversalTranscodeUrl(url)) return null
+        val current = url.toHttpUrlOrNull() ?: return null
+        if (current.scheme != "http" && current.scheme != "https") return null
+        return current.newBuilder()
+            .removeAllQueryParameters("offset")
+            .setQueryParameter("session", sessionId)
+            .build()
+            .toString()
+    }
+
     fun normalizeCodec(track: MediaTrack): String? {
         val explicit = track.audioCodec?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (explicit != null) {

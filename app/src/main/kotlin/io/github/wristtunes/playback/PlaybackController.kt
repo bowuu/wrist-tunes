@@ -11,6 +11,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.MediaTrack
@@ -41,6 +42,66 @@ object PlaybackDurationResolver {
     fun resolveDurationMs(playerDurationMs: Long, metadataDurationMs: Long): Long {
         val validPlayer = playerDurationMs.takeIf { it > 0L && it != C.TIME_UNSET }
         return validPlayer ?: metadataDurationMs.coerceAtLeast(0L)
+    }
+}
+
+object PlaybackPositionResolver {
+    fun effectivePositionMs(playerPositionMs: Long, streamOffsetMs: Long): Long =
+        streamOffsetMs.coerceAtLeast(0L) + playerPositionMs.coerceAtLeast(0L)
+}
+
+data class QueueBatchSetPlan<T>(
+    val initialChunk: List<T>,
+    val initialStartIndex: Int,
+    val prefixChunksToPrepend: List<List<T>>,
+    val suffixChunksToAppend: List<List<T>>
+)
+
+/**
+ * Splits large queues (e.g. 1,000+ track playlists) into Binder-safe batches so
+ * `MediaController.setMediaItems` / `addMediaItems` never trigger `TransactionTooLargeException`.
+ */
+object QueueBatchPlanner {
+    const val MEDIA_SESSION_BATCH_SIZE = 80
+
+    fun <T> splitForAppend(
+        items: List<T>,
+        batchSize: Int = MEDIA_SESSION_BATCH_SIZE
+    ): List<List<T>> {
+        if (items.isEmpty()) return emptyList()
+        val safeBatch = batchSize.coerceAtLeast(1)
+        return items.chunked(safeBatch)
+    }
+
+    fun <T> splitForSet(
+        items: List<T>,
+        startIndex: Int,
+        batchSize: Int = MEDIA_SESSION_BATCH_SIZE
+    ): QueueBatchSetPlan<T> {
+        require(items.isNotEmpty()) { "items must not be empty" }
+        val safeBatch = batchSize.coerceAtLeast(1)
+        val safeStart = startIndex.coerceIn(0, items.lastIndex)
+        if (items.size <= safeBatch) {
+            return QueueBatchSetPlan(
+                initialChunk = items,
+                initialStartIndex = safeStart,
+                prefixChunksToPrepend = emptyList(),
+                suffixChunksToAppend = emptyList()
+            )
+        }
+        val initialEnd = (safeStart + safeBatch).coerceAtMost(items.size)
+        val initialChunk = items.subList(safeStart, initialEnd)
+        val before = if (safeStart > 0) items.subList(0, safeStart) else emptyList()
+        val after = if (initialEnd < items.size) items.subList(initialEnd, items.size) else emptyList()
+        // Prepend chunks in reverse order at index 0 so final queue order matches `items`.
+        val prefixChunks = if (before.isEmpty()) emptyList() else before.chunked(safeBatch).asReversed()
+        val suffixChunks = if (after.isEmpty()) emptyList() else after.chunked(safeBatch)
+        return QueueBatchSetPlan(
+            initialChunk = initialChunk,
+            initialStartIndex = 0,
+            prefixChunksToPrepend = prefixChunks,
+            suffixChunksToAppend = suffixChunks
+        )
     }
 }
 
@@ -238,16 +299,50 @@ class PlaybackController(
 
         val safeStart = mappedStartIndex.coerceIn(0, resolvedItems.lastIndex)
         val safePositionMs = startPositionMs.coerceAtLeast(0L)
+        val preparedItems = if (safePositionMs >= 2_000L) {
+            val startItem = resolvedItems[safeStart]
+            val startUri = startItem.localConfiguration?.uri?.toString().orEmpty()
+            val offsetRewrite = MediaUrlBuilder.withTranscodeOffsetAndFreshSession(
+                url = startUri,
+                positionMs = safePositionMs,
+                sessionId = java.util.UUID.randomUUID().toString()
+            )
+            if (offsetRewrite != null) {
+                val nextExtras = (startItem.mediaMetadata.extras?.let { android.os.Bundle(it) } ?: android.os.Bundle()).apply {
+                    putLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, offsetRewrite.second)
+                }
+                resolvedItems.toMutableList().apply {
+                    this[safeStart] = startItem.buildUpon()
+                        .setUri(offsetRewrite.first.toUri())
+                        .setMediaMetadata(startItem.mediaMetadata.buildUpon().setExtras(nextExtras).build())
+                        .build()
+                }
+            } else {
+                resolvedItems
+            }
+        } else {
+            resolvedItems
+        }
+        val initialPlayerSeekMs = if (preparedItems !== resolvedItems) 0L else safePositionMs
+        val batchPlan = QueueBatchPlanner.splitForSet(preparedItems, safeStart)
         withContext(Dispatchers.Main.immediate) {
             val player = requireController()
             val newGeneration = ++queueGeneration
-            player.setMediaItems(resolvedItems, safeStart, safePositionMs)
+            player.setMediaItems(batchPlan.initialChunk, batchPlan.initialStartIndex, initialPlayerSeekMs)
             player.shuffleModeEnabled = enableShuffle
             if (repeatMode != null) {
                 player.repeatMode = repeatMode
             }
             player.prepare()
             player.play()
+            for (prefixChunk in batchPlan.prefixChunksToPrepend) {
+                if (queueGeneration != newGeneration) break
+                player.addMediaItems(0, prefixChunk)
+            }
+            for (suffixChunk in batchPlan.suffixChunksToAppend) {
+                if (queueGeneration != newGeneration) break
+                player.addMediaItems(suffixChunk)
+            }
             val startMetaDuration = resolvedItems[safeStart]
                 .mediaMetadata.extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
             lastSyncedMediaId = resolvedItems[safeStart].mediaId
@@ -264,7 +359,7 @@ class PlaybackController(
 
     /**
      * Appends remaining paginated tracks to the active ExoPlayer queue only if the queue
-     * started with [expectedGeneration] is still active.
+     * started with [expectedGeneration] is still active, chunked into Binder-safe batches.
      */
     suspend fun appendTracksIfQueueMatches(
         expectedGeneration: Long,
@@ -283,10 +378,14 @@ class PlaybackController(
             clientIdentifier = settings.clientIdentifier
         )
         if (resolvedItems.isEmpty()) return
+        val batches = QueueBatchPlanner.splitForAppend(resolvedItems)
         withContext(Dispatchers.Main.immediate) {
             if (queueGeneration != expectedGeneration) return@withContext
             val player = controller ?: return@withContext
-            player.addMediaItems(resolvedItems)
+            for (batch in batches) {
+                if (queueGeneration != expectedGeneration) break
+                player.addMediaItems(batch)
+            }
             syncStateFromPlayer(player)
             syncQueueFromPlayer(player)
         }
@@ -364,6 +463,21 @@ class PlaybackController(
 
     fun seekToPrevious() {
         val player = controller ?: return
+        val currentExtras = player.currentMediaItem?.mediaMetadata?.extras
+        val streamOffsetMs = currentExtras?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+        if (streamOffsetMs > 0L) {
+            val effectivePos = PlaybackPositionResolver.effectivePositionMs(
+                playerPositionMs = player.currentPosition,
+                streamOffsetMs = streamOffsetMs
+            )
+            if (effectivePos > PREVIOUS_RESTART_THRESHOLD_MS || !player.hasPreviousMediaItem()) {
+                player.sendCustomCommand(
+                    SessionCommand(PlaybackService.ACTION_RESTART_CURRENT_TRACK, android.os.Bundle.EMPTY),
+                    android.os.Bundle.EMPTY
+                )
+                return
+            }
+        }
         player.seekToPrevious()
     }
 
@@ -376,6 +490,16 @@ class PlaybackController(
     fun skipToQueueIndex(index: Int) {
         val player = controller ?: return
         if (index !in 0 until player.mediaItemCount) return
+        val targetOffsetMs = player.getMediaItemAt(index).mediaMetadata.extras
+            ?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+        if (targetOffsetMs > 0L) {
+            player.sendCustomCommand(
+                SessionCommand(PlaybackService.ACTION_PLAY_QUEUE_INDEX, android.os.Bundle.EMPTY),
+                bundleOf(PlaybackService.EXTRA_QUEUE_INDEX to index)
+            )
+            _currentQueueIndex.value = index
+            return
+        }
         player.seekToDefaultPosition(index)
         player.play()
         syncStateFromPlayer(player)
@@ -425,24 +549,16 @@ class PlaybackController(
                 isFavorited = nextState == TrackRatingState.LIKED
             )
         }
+        // Update rating metadata inside PlaybackService via custom command so MediaController
+        // never calls replaceMediaItem() on the currently playing item across Binder.
         val player = controller ?: return
-        val count = player.mediaItemCount
-        for (i in 0 until count) {
-            val item = player.getMediaItemAt(i)
-            if (item.mediaId == ratingKey) {
-                val nextExtras = (item.mediaMetadata.extras?.let { android.os.Bundle(it) } ?: android.os.Bundle()).apply {
-                    if (rating > 0f) {
-                        putFloat(PlaybackService.EXTRA_USER_RATING, rating)
-                    } else {
-                        remove(PlaybackService.EXTRA_USER_RATING)
-                    }
-                }
-                val updated = item.buildUpon()
-                    .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(nextExtras).build())
-                    .build()
-                player.replaceMediaItem(i, updated)
-            }
-        }
+        player.sendCustomCommand(
+            SessionCommand(PlaybackService.ACTION_UPDATE_USER_RATING, android.os.Bundle.EMPTY),
+            bundleOf(
+                PlaybackService.EXTRA_RATING_KEY to ratingKey,
+                PlaybackService.EXTRA_RATING_VALUE to rating
+            )
+        )
     }
 
     private val playerListener = object : Player.Listener {
@@ -521,7 +637,11 @@ class PlaybackController(
             lastSyncedMediaId = null
         }
 
-        val rawPos = player.currentPosition.coerceAtLeast(0L)
+        val streamOffsetMs = extras?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+        val rawPos = PlaybackPositionResolver.effectivePositionMs(
+            playerPositionMs = player.currentPosition,
+            streamOffsetMs = streamOffsetMs
+        )
         val pos = if (transitionReset) 0L else rawPos
         val dur = PlaybackDurationResolver.resolveDurationMs(player.duration, metadataDurationMs)
         _positionState.value = PlaybackPositionState(positionMs = pos, durationMs = dur)
@@ -606,9 +726,13 @@ class PlaybackController(
     }
 
     private fun syncPositionOnly(player: Player): Long {
-        val metaDur = player.currentMediaItem?.mediaMetadata?.extras
-            ?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
-        val pos = player.currentPosition.coerceAtLeast(0L)
+        val extras = player.currentMediaItem?.mediaMetadata?.extras
+        val metaDur = extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
+        val streamOffsetMs = extras?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+        val pos = PlaybackPositionResolver.effectivePositionMs(
+            playerPositionMs = player.currentPosition,
+            streamOffsetMs = streamOffsetMs
+        )
         val dur = PlaybackDurationResolver.resolveDurationMs(player.duration, metaDur)
         _positionState.value = PlaybackPositionState(positionMs = pos, durationMs = dur)
         val hasPreviousNow = player.hasPreviousMediaItem() || pos > PREVIOUS_RESTART_THRESHOLD_MS

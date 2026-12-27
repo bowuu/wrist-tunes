@@ -1080,6 +1080,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startLibraryRadio(onStarted: () -> Unit = {}) {
         runWithSpeakerGuard {
+            playlistExpandJob?.cancel()
             radioStartJob?.cancel()
             radioStartJob = viewModelScope.launch {
                 container.ensureInitialized()
@@ -1142,6 +1143,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         runWithSpeakerGuard {
+            playlistExpandJob?.cancel()
             radioStartJob?.cancel()
             radioStartJob = viewModelScope.launch {
                 _toastMessage.value = "Starting ${station.title}…"
@@ -1186,6 +1188,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         runWithSpeakerGuard {
+            playlistExpandJob?.cancel()
             radioStartJob?.cancel()
             radioStartJob = viewModelScope.launch {
                 _toastMessage.value = "Starting Track Radio…"
@@ -1550,6 +1553,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         runWithSpeakerGuard {
+            playlistExpandJob?.cancel()
             collectionActionJob?.cancel()
             collectionActionJob = viewModelScope.launch {
                 val remoteTracks = runCatching {
@@ -1590,6 +1594,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         runWithSpeakerGuard {
+            playlistExpandJob?.cancel()
             collectionActionJob?.cancel()
             collectionActionJob = viewModelScope.launch {
                 val tracks = runCatching {
@@ -1637,6 +1642,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         runWithSpeakerGuard {
+            playlistExpandJob?.cancel()
             collectionActionJob?.cancel()
             collectionActionJob = viewModelScope.launch {
                 val tracks = runCatching {
@@ -1685,6 +1691,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             val snapshot = offlineRepository.loadPlaybackSnapshot()
             if (snapshot != null && snapshot.items.isNotEmpty()) {
                 runWithSpeakerGuard {
+                    playlistExpandJob?.cancel()
                     viewModelScope.launch {
                         playbackController.playTracks(
                             tracks = snapshot.items,

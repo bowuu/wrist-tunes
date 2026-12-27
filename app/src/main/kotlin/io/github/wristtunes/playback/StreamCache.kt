@@ -21,6 +21,7 @@ import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.StreamQuality
 import kotlinx.coroutines.CancellationException
@@ -131,12 +132,15 @@ object CachePromotionHelper {
 
 /**
  * Routes local URIs (`file://`, `content://`, `asset://`, `android.resource://`) straight
- * through [DefaultDataSource] so offline tracks NEVER touch [SimpleCache], while remote HTTP(S)
- * streams flow through [CacheDataSource].
+ * through [DefaultDataSource] so offline tracks NEVER touch [SimpleCache], routes live Plex
+ * universal transcode streams directly through [upstreamRemoteDataSource] (preventing corrupt
+ * partial-prefix `Range` stitching on non-seekable chunked FFmpeg outputs), and sends direct
+ * HTTP(S) files through [cachedRemoteDataSource].
  */
 @OptIn(UnstableApi::class)
 private class SchemeAwareCacheDataSource(
     private val localDataSource: DataSource,
+    private val upstreamRemoteDataSource: DataSource,
     private val cachedRemoteDataSource: DataSource
 ) : DataSource {
 
@@ -146,14 +150,16 @@ private class SchemeAwareCacheDataSource(
     override fun addTransferListener(transferListener: TransferListener) {
         listeners.add(transferListener)
         localDataSource.addTransferListener(transferListener)
+        upstreamRemoteDataSource.addTransferListener(transferListener)
         cachedRemoteDataSource.addTransferListener(transferListener)
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        val chosen = if (StreamCacheKeys.isRemoteScheme(dataSpec.uri.scheme)) {
-            cachedRemoteDataSource
-        } else {
-            localDataSource
+        val uri = dataSpec.uri
+        val chosen = when {
+            !StreamCacheKeys.isRemoteScheme(uri.scheme) -> localDataSource
+            MediaUrlBuilder.isUniversalTranscodeUrl(uri.toString()) -> upstreamRemoteDataSource
+            else -> cachedRemoteDataSource
         }
         activeSource = chosen
         return chosen.open(dataSpec)
@@ -241,6 +247,7 @@ class StreamCacheManager(
     val playbackDataSourceFactory: DataSource.Factory = DataSource.Factory {
         SchemeAwareCacheDataSource(
             localDataSource = localDataSourceFactory.createDataSource(),
+            upstreamRemoteDataSource = upstreamHttpFactory.createDataSource(),
             cachedRemoteDataSource = cacheDataSourceFactory.createDataSource()
         )
     }
@@ -329,7 +336,12 @@ class StreamCacheManager(
         cacheKey: String,
         maxBytes: Long = DEFAULT_PRECACHE_MAX_BYTES
     ) = withContext(Dispatchers.IO) {
-        if (!StreamCacheKeys.isRemoteScheme(uri.scheme) || cacheKey.isBlank()) return@withContext
+        if (!StreamCacheKeys.isRemoteScheme(uri.scheme) ||
+            cacheKey.isBlank() ||
+            MediaUrlBuilder.isUniversalTranscodeUrl(uri.toString())
+        ) {
+            return@withContext
+        }
 
         val knownLength = runCatching {
             ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))

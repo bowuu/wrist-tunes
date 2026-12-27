@@ -3,6 +3,8 @@ package io.github.wristtunes.playback
 import android.media.AudioDeviceInfo
 import android.os.Build
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import androidx.media3.common.ParserException
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
@@ -214,6 +216,68 @@ class PlaybackReliabilityAndFeaturesTest {
         assertFalse(NetworkRetryBackoff.isRetryableLoadError(localErr))
         assertTrue(NetworkRetryBackoff.isRetryableLoadError(IOException("socket reset")))
         assertTrue(NetworkRetryBackoff.isRetryableLoadError(null))
+
+        val parseErr = ParserException.createForMalformedContainer("corrupt ogg", null)
+        assertFalse(NetworkRetryBackoff.isRetryableLoadError(parseErr))
+        assertFalse(
+            PlaybackServiceHelpers.isFailoverEligibleError(
+                errorCode = PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+                causes = listOf(parseErr),
+                failoverHttpCodes = setOf(502, 503, 504)
+            )
+        )
+        assertTrue(
+            PlaybackServiceHelpers.isFailoverEligibleError(
+                errorCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                causes = listOf(IOException("reset")),
+                failoverHttpCodes = setOf(502, 503, 504)
+            )
+        )
+    }
+
+    @Test
+    fun `transcode offset rewrite and clear preserve clean urls and compute effective position`() {
+        val original = "https://host.example.test:32400/music/:/transcode/universal/start.ogg?path=%2Flibrary%2Fmetadata%2F1&session=wt-1-192&maxAudioBitrate=192"
+        val rewritten = MediaUrlBuilder.withTranscodeOffsetAndFreshSession(original, positionMs = 48_900L, sessionId = "s-new")
+        assertTrue(rewritten != null)
+        assertTrue(rewritten!!.first.contains("offset=48"))
+        assertTrue(rewritten.first.contains("session=s-new"))
+        assertFalse(rewritten.first.contains("X-Plex-Token"))
+        assertEquals(48_000L, rewritten.second)
+
+        val cleared = MediaUrlBuilder.clearTranscodeOffset(rewritten.first, sessionId = "s-clean")
+        assertTrue(cleared != null)
+        assertFalse(cleared!!.contains("offset="))
+        assertTrue(cleared.contains("session=s-clean"))
+
+        assertNull(MediaUrlBuilder.withTranscodeOffsetAndFreshSession("https://host.example.test:32400/library/parts/1/file.mp3", 30_000L, "s2"))
+        assertEquals(52_500L, PlaybackPositionResolver.effectivePositionMs(playerPositionMs = 4_500L, streamOffsetMs = 48_000L))
+        assertEquals(0L, PlaybackPositionResolver.effectivePositionMs(playerPositionMs = -100L, streamOffsetMs = -50L))
+    }
+
+    @Test
+    fun `queue batch planner chunks 1000 items safely and reconstructs exact order`() {
+        val items = (0 until 1_000).toList()
+        val appendChunks = QueueBatchPlanner.splitForAppend(items, batchSize = 80)
+        assertTrue(appendChunks.all { it.size <= 80 })
+        assertEquals(items, appendChunks.flatten())
+
+        for (startIdx in listOf(0, 482, 999)) {
+            val plan = QueueBatchPlanner.splitForSet(items, startIndex = startIdx, batchSize = 80)
+            assertTrue(plan.initialChunk.size <= 80)
+            assertTrue(plan.prefixChunksToPrepend.all { it.size <= 80 })
+            assertTrue(plan.suffixChunksToAppend.all { it.size <= 80 })
+
+            val reconstructed = plan.initialChunk.toMutableList()
+            for (prefix in plan.prefixChunksToPrepend) {
+                reconstructed.addAll(0, prefix)
+            }
+            for (suffix in plan.suffixChunksToAppend) {
+                reconstructed.addAll(suffix)
+            }
+            assertEquals("Order mismatch for startIdx=$startIdx", items, reconstructed)
+            assertEquals(startIdx, reconstructed[startIdx])
+        }
     }
 
     @Test

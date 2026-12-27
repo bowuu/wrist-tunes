@@ -76,6 +76,12 @@ class StreamCacheTest {
         assertFalse(StreamCacheKeys.isRemoteScheme("file"))
         assertTrue(StreamCacheKeys.isRemoteScheme("https"))
         assertTrue(StreamCacheKeys.isRemoteScheme("http"))
+
+        // Live Plex universal transcode URLs are detected so StreamCache skips partial stitching.
+        assertTrue(MediaUrlBuilder.isUniversalTranscodeUrl(hostA.url))
+        assertFalse(
+            MediaUrlBuilder.isUniversalTranscodeUrl("https://1-2-3-4.aaa.plex.direct:32400/library/parts/1/file.mp3")
+        )
     }
 
     @Test

@@ -13,6 +13,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -28,7 +29,9 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -87,7 +90,7 @@ internal object NetworkRetryBackoff {
         if (httpError != null && !isRetryableHttpCode(httpError.responseCode)) {
             return false
         }
-        return causes.none { it is FileDataSource.FileDataSourceException }
+        return causes.none { it is FileDataSource.FileDataSourceException || it is ParserException }
     }
 }
 
@@ -122,6 +125,25 @@ internal object PlaybackServiceHelpers {
         val safePos = positionMs.coerceAtLeast(0L)
         return safePos >= (effectiveDuration - NEAR_EOF_TOLERANCE_MS) ||
             safePos.toFloat() >= effectiveDuration.toFloat() * NEAR_EOF_RATIO
+    }
+
+    @OptIn(UnstableApi::class)
+    fun isFailoverEligibleError(
+        errorCode: Int,
+        causes: List<Throwable>,
+        failoverHttpCodes: Set<Int>
+    ): Boolean {
+        // ParserException extends IOException; treat container/codec parse errors as fallback
+        // candidates (Opus -> MP3 -> Direct) rather than failing over across server origins.
+        if (causes.any { it is ParserException }) return false
+        val httpError = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        if (httpError != null) {
+            return httpError.responseCode in failoverHttpCodes
+        }
+        return causes.any { it is IOException } ||
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
     }
 }
 
@@ -184,6 +206,7 @@ class PlaybackService : MediaLibraryService() {
     private var networkRetryJob: Job? = null
     private var retriedOnNetwork: Network? = null
     private var lastQueueMediaIds: List<String> = emptyList()
+    private val updatedUserRatings = HashMap<String, Float?>()
     private var queueItemsDirty: Boolean = true
     private var savedQueuePersisted: Boolean = false
     private lateinit var connectivityManager: ConnectivityManager
@@ -412,6 +435,7 @@ class PlaybackService : MediaLibraryService() {
                     persistActiveQueueSnapshot(immediate = false)
                 } else if (player.mediaItemCount == 0) {
                     lastQueueMediaIds = emptyList()
+                    updatedUserRatings.clear()
                     queueItemsDirty = true
                     savedQueuePersisted = false
                 }
@@ -526,7 +550,7 @@ class PlaybackService : MediaLibraryService() {
 
                 // If a Plex live-transcode stream errors near EOF, advance cleanly instead of
                 // triggering a wasteful transcode/direct fallback on the last few seconds.
-                val currentPosMs = player.currentPosition.coerceAtLeast(0L)
+                val currentPosMs = currentEffectivePositionMs(player)
                 val metaDurationMs = extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
                 if (PlaybackServiceHelpers.isNearEndOfTrack(currentPosMs, player.duration, metaDurationMs)) {
                     maybeRecordScrobbleForCurrent(ended = true)
@@ -571,7 +595,7 @@ class PlaybackService : MediaLibraryService() {
                                     if (updatedItem != null) {
                                         rebaseUpcomingRemoteItems(failedIndex + 1, alternateBaseUrl)
                                         clearPendingNetworkRetry()
-                                        replaceAndResume(failedIndex, failedPositionMs, updatedItem)
+                                        replaceAndResumeWithOffsetAwareness(failedIndex, failedPositionMs, updatedItem)
                                         return@withContext
                                     }
                                 }
@@ -650,23 +674,24 @@ class PlaybackService : MediaLibraryService() {
             .firstOrNull() ?: return false
         if (httpError.responseCode !in NetworkRetryBackoff.TRANSCODE_EXPIRED_STATUS_CODES) return false
 
-        val freshUri = MediaUrlBuilder.replaceQueryParameter(
+        val refreshed = MediaUrlBuilder.withTranscodeOffsetAndFreshSession(
             url = uri,
-            name = "session",
-            value = UUID.randomUUID().toString()
+            positionMs = positionMs,
+            sessionId = UUID.randomUUID().toString()
         ) ?: return false
         val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
             putBoolean(EXTRA_REFRESHED_TRANSCODE_SESSION, true)
+            putLong(EXTRA_STREAM_OFFSET_MS, refreshed.second)
         }
         val updatedItem = current.buildUpon()
-            .setUri(freshUri.toUri())
+            .setUri(refreshed.first.toUri())
             .setMediaMetadata(
                 current.mediaMetadata.buildUpon()
                     .setExtras(nextExtras)
                     .build()
             )
             .build()
-        replaceAndResume(index, positionMs, updatedItem)
+        replaceAndResume(index, 0L, updatedItem)
         return true
     }
 
@@ -684,16 +709,25 @@ class PlaybackService : MediaLibraryService() {
         if (!alreadyUsedTranscodeFallback && !transcodeFallbackUrl.isNullOrBlank()) {
             val fallbackBadge = extras.getString(EXTRA_TRANSCODE_FALLBACK_BADGE) ?: "MP3"
             val fallbackCacheKey = extras.getString(EXTRA_TRANSCODE_FALLBACK_CACHE_KEY)
+            val offsetResult = MediaUrlBuilder.withTranscodeOffsetAndFreshSession(
+                url = transcodeFallbackUrl,
+                positionMs = positionMs,
+                sessionId = UUID.randomUUID().toString()
+            )
+            val targetUrl = offsetResult?.first ?: transcodeFallbackUrl
+            val appliedOffsetMs = offsetResult?.second ?: 0L
+            val resumeSeekMs = if (offsetResult != null) 0L else positionMs
             val nextExtras = Bundle(extras).apply {
                 remove(EXTRA_TRANSCODE_FALLBACK_URL)
                 putBoolean(EXTRA_USED_TRANSCODE_FALLBACK, true)
                 putString(EXTRA_PLAYBACK_FORMAT_LABEL, fallbackBadge)
+                putLong(EXTRA_STREAM_OFFSET_MS, appliedOffsetMs)
                 if (!fallbackCacheKey.isNullOrBlank()) {
                     putString(EXTRA_CACHE_KEY, fallbackCacheKey)
                 }
             }
             val updatedItem = current.buildUpon()
-                .setUri(transcodeFallbackUrl.toUri())
+                .setUri(targetUrl.toUri())
                 .setCustomCacheKey(fallbackCacheKey)
                 .setMediaMetadata(
                     current.mediaMetadata.buildUpon()
@@ -701,7 +735,7 @@ class PlaybackService : MediaLibraryService() {
                         .build()
                 )
                 .build()
-            replaceAndResume(index, positionMs, updatedItem)
+            replaceAndResume(index, resumeSeekMs, updatedItem)
             return true
         }
 
@@ -715,6 +749,7 @@ class PlaybackService : MediaLibraryService() {
             remove(EXTRA_DIRECT_FALLBACK_URL)
             putBoolean(EXTRA_USED_DIRECT_FALLBACK, true)
             putString(EXTRA_PLAYBACK_FORMAT_LABEL, directBadge)
+            putLong(EXTRA_STREAM_OFFSET_MS, 0L)
             if (!directCacheKey.isNullOrBlank()) {
                 putString(EXTRA_CACHE_KEY, directCacheKey)
             }
@@ -819,10 +854,8 @@ class PlaybackService : MediaLibraryService() {
                 ) {
                     return@withContext
                 }
-                val resumeMs = pendingNetworkRetryPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
-                player.seekTo(player.currentMediaItemIndex, resumeMs)
-                player.prepare()
-                player.play()
+                val resumeMs = pendingNetworkRetryPositionMs.coerceAtLeast(currentEffectivePositionMs(player))
+                replaceAndResumeWithOffsetAwareness(player.currentMediaItemIndex, resumeMs, current)
             }
         }
     }
@@ -853,10 +886,8 @@ class PlaybackService : MediaLibraryService() {
         }
         cancelNetworkRetryJob()
         retriedOnNetwork = newNetwork
-        val resumeMs = pendingNetworkRetryPositionMs.coerceAtLeast(player.currentPosition.coerceAtLeast(0L))
-        player.seekTo(player.currentMediaItemIndex, resumeMs)
-        player.prepare()
-        player.play()
+        val resumeMs = pendingNetworkRetryPositionMs.coerceAtLeast(currentEffectivePositionMs(player))
+        replaceAndResumeWithOffsetAwareness(player.currentMediaItemIndex, resumeMs, current)
     }
 
     private fun pushComplicationSnapshot(force: Boolean = false) {
@@ -889,6 +920,52 @@ class PlaybackService : MediaLibraryService() {
             ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
     }.getOrDefault(false)
 
+    private fun currentEffectivePositionMs(exoPlayer: ExoPlayer): Long {
+        val streamOffsetMs = exoPlayer.currentMediaItem?.mediaMetadata?.extras
+            ?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+        return PlaybackPositionResolver.effectivePositionMs(
+            playerPositionMs = exoPlayer.currentPosition,
+            streamOffsetMs = streamOffsetMs
+        )
+    }
+
+    private fun withTranscodeOffset(item: MediaItem, positionMs: Long): Pair<MediaItem, Long> {
+        val uri = item.localConfiguration?.uri?.toString().orEmpty()
+        val refreshed = MediaUrlBuilder.withTranscodeOffsetAndFreshSession(
+            url = uri,
+            positionMs = positionMs,
+            sessionId = UUID.randomUUID().toString()
+        ) ?: return item to positionMs.coerceAtLeast(0L)
+        val nextExtras = (item.mediaMetadata.extras?.let { Bundle(it) } ?: Bundle()).apply {
+            putLong(EXTRA_STREAM_OFFSET_MS, refreshed.second)
+        }
+        val updatedItem = item.buildUpon()
+            .setUri(refreshed.first.toUri())
+            .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(nextExtras).build())
+            .build()
+        return updatedItem to 0L
+    }
+
+    private fun clearTranscodeOffset(item: MediaItem): MediaItem {
+        val uri = item.localConfiguration?.uri?.toString().orEmpty()
+        val extras = item.mediaMetadata.extras
+        val hasOffset = (extras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L) > 0L
+        val cleanUri = MediaUrlBuilder.clearTranscodeOffset(uri)
+        if (!hasOffset && cleanUri == null) return item
+        val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
+            putLong(EXTRA_STREAM_OFFSET_MS, 0L)
+        }
+        return item.buildUpon()
+            .apply { if (cleanUri != null) setUri(cleanUri.toUri()) }
+            .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(nextExtras).build())
+            .build()
+    }
+
+    private fun replaceAndResumeWithOffsetAwareness(index: Int, effectivePositionMs: Long, item: MediaItem) {
+        val (targetItem, seekMs) = withTranscodeOffset(item, effectivePositionMs)
+        replaceAndResume(index, seekMs, targetItem)
+    }
+
     private fun replaceAndResume(index: Int, positionMs: Long, updatedItem: MediaItem) {
         player.replaceMediaItem(index, updatedItem)
         player.seekTo(index, positionMs)
@@ -898,14 +975,11 @@ class PlaybackService : MediaLibraryService() {
 
     private fun isPlaybackFailoverEligible(error: PlaybackException): Boolean {
         val causes = generateSequence<Throwable>(error.cause) { it.cause }.toList()
-        val httpError = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-        if (httpError != null) {
-            return httpError.responseCode in FAILOVER_HTTP_STATUS_CODES
-        }
-        return causes.any { it is IOException } ||
-            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
-            error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+        return PlaybackServiceHelpers.isFailoverEligibleError(
+            errorCode = error.errorCode,
+            causes = causes,
+            failoverHttpCodes = FAILOVER_HTTP_STATUS_CODES
+        )
     }
 
     private fun extractOriginUrl(rawUrl: String): String? {
@@ -968,7 +1042,7 @@ class PlaybackService : MediaLibraryService() {
         }
         val metaDurationMs = current.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
         val delayToFullMs = LookaheadPreCachePolicy.delayBeforeFullLookaheadMs(
-            positionMs = player.currentPosition,
+            positionMs = currentEffectivePositionMs(player),
             playerDurationMs = player.duration,
             metadataDurationMs = metaDurationMs
         )
@@ -1006,6 +1080,7 @@ class PlaybackService : MediaLibraryService() {
         val item = player.getMediaItemAt(nextIdx)
         val uri = item.localConfiguration?.uri ?: return null
         if (!StreamCacheKeys.isRemoteScheme(uri.scheme)) return null
+        if (MediaUrlBuilder.isUniversalTranscodeUrl(uri.toString())) return null
         val isOffline = item.mediaMetadata.extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false
         if (isOffline) return null
         val cacheKey = item.mediaMetadata.extras?.getString(EXTRA_CACHE_KEY)
@@ -1026,12 +1101,20 @@ class PlaybackService : MediaLibraryService() {
             if (i == 0) {
                 offlineOnly = item.mediaMetadata.extras?.getBoolean(EXTRA_OFFLINE_ONLY_QUEUE, false) ?: false
             }
-            items.add(MediaItemFactory.toMediaTrack(item))
+            val baseTrack = MediaItemFactory.toMediaTrack(item)
+            val overrideRating = updatedUserRatings[baseTrack.ratingKey]
+            items.add(
+                if (updatedUserRatings.containsKey(baseTrack.ratingKey)) {
+                    baseTrack.copy(userRating = overrideRating)
+                } else {
+                    baseTrack
+                }
+            )
         }
         return SavedPlaybackSnapshot(
             items = items,
             currentIndex = player.currentMediaItemIndex.coerceIn(0, (count - 1).coerceAtLeast(0)),
-            positionMs = player.currentPosition.coerceAtLeast(0L),
+            positionMs = currentEffectivePositionMs(player),
             shuffleMode = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
             offlineOnly = offlineOnly
@@ -1052,7 +1135,7 @@ class PlaybackService : MediaLibraryService() {
             ?.getBoolean(EXTRA_OFFLINE_ONLY_QUEUE, false) ?: false
         return PlaybackStateWrite(
             currentIndex = player.currentMediaItemIndex.coerceIn(0, (player.mediaItemCount - 1).coerceAtLeast(0)),
-            positionMs = player.currentPosition.coerceAtLeast(0L),
+            positionMs = currentEffectivePositionMs(player),
             shuffleMode = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
             offlineOnly = offlineOnly
@@ -1142,7 +1225,7 @@ class PlaybackService : MediaLibraryService() {
         if (!isCurrentItemRemote() || !hasValidatedInternet()) return
         val item = player.currentMediaItem ?: return
         val ratingKey = item.mediaId.takeIf { it.isNotBlank() } ?: return
-        val timeMs = player.currentPosition.coerceAtLeast(0L)
+        val timeMs = currentEffectivePositionMs(player)
         val durationMs = (player.duration.takeIf { it > 0L }
             ?: item.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L)
             ?: 0L).coerceAtLeast(0L)
@@ -1193,7 +1276,7 @@ class PlaybackService : MediaLibraryService() {
             ?: item.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L)
             ?: 0L
         val waitMs = ScrobbleCompletionTracker.remainingMsUntilThreshold(
-            positionMs = player.currentPosition.coerceAtLeast(0L),
+            positionMs = currentEffectivePositionMs(player),
             durationMs = durationMs
         ) ?: return
         scrobbleCheckJob?.cancel()
@@ -1220,7 +1303,7 @@ class PlaybackService : MediaLibraryService() {
         val durationMs = player.duration.takeIf { it > 0L }
             ?: item.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L)
             ?: 0L
-        val positionMs = player.currentPosition.coerceAtLeast(0L)
+        val positionMs = currentEffectivePositionMs(player)
         if (!ScrobbleCompletionTracker.shouldScrobble(positionMs, durationMs, ended)) return
         scrobbledMediaKey = ratingKey
         val online = isCurrentItemRemote() && hasValidatedInternet()
@@ -1258,6 +1341,96 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private val libraryCallback = object : MediaLibrarySession.Callback {
+        @OptIn(UnstableApi::class)
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            val builder = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+            if (controller.packageName == packageName) {
+                builder
+                    .add(SessionCommand(ACTION_UPDATE_USER_RATING, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_RESTART_CURRENT_TRACK, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_PLAY_QUEUE_INDEX, Bundle.EMPTY))
+            }
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(builder.build())
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            if (controller.packageName != packageName) {
+                return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+            }
+            when (customCommand.customAction) {
+                ACTION_UPDATE_USER_RATING -> {
+                    val ratingKey = args.getString(EXTRA_RATING_KEY).orEmpty()
+                    val rating = args.getFloat(EXTRA_RATING_VALUE, 0f)
+                    if (ratingKey.isNotBlank() && ::player.isInitialized) {
+                        updatedUserRatings[ratingKey] = rating.takeIf { it > 0f }
+                        val currentIndex = player.currentMediaItemIndex
+                        val count = player.mediaItemCount
+                        // Never call replaceMediaItem() on the active playing item; updatedUserRatings
+                        // is persisted by capturePlaybackSnapshot() and UI uses optimistic state.
+                        for (i in 0 until count) {
+                            if (i == currentIndex) continue
+                            val item = player.getMediaItemAt(i)
+                            if (item.mediaId == ratingKey) {
+                                val nextExtras = (item.mediaMetadata.extras?.let { Bundle(it) } ?: Bundle()).apply {
+                                    if (rating > 0f) {
+                                        putFloat(EXTRA_USER_RATING, rating)
+                                    } else {
+                                        remove(EXTRA_USER_RATING)
+                                    }
+                                }
+                                val updated = item.buildUpon()
+                                    .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(nextExtras).build())
+                                    .build()
+                                player.replaceMediaItem(i, updated)
+                            }
+                        }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
+                ACTION_RESTART_CURRENT_TRACK -> {
+                    if (::player.isInitialized && player.mediaItemCount > 0) {
+                        val idx = player.currentMediaItemIndex
+                        val current = player.getMediaItemAt(idx)
+                        val cleared = clearTranscodeOffset(current)
+                        if (cleared !== current) {
+                            replaceAndResume(idx, 0L, cleared)
+                        } else {
+                            player.seekTo(idx, 0L)
+                            player.play()
+                        }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+
+                ACTION_PLAY_QUEUE_INDEX -> {
+                    val targetIdx = args.getInt(EXTRA_QUEUE_INDEX, -1)
+                    if (::player.isInitialized && targetIdx in 0 until player.mediaItemCount) {
+                        val target = player.getMediaItemAt(targetIdx)
+                        val cleared = clearTranscodeOffset(target)
+                        if (cleared !== target) {
+                            replaceAndResume(targetIdx, 0L, cleared)
+                        } else {
+                            player.seekToDefaultPosition(targetIdx)
+                            player.play()
+                        }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+            }
+            return super.onCustomCommand(session, controller, customCommand, args)
+        }
+
         @OptIn(UnstableApi::class)
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
@@ -1309,6 +1482,16 @@ class PlaybackService : MediaLibraryService() {
                         future.setException(IllegalStateException("No playable items found for resumption."))
                         return@launch
                     }
+                    val safeStartIdx = plan.startIndex.coerceIn(0, mediaItems.lastIndex)
+                    val safeResumePosMs = plan.positionMs.coerceAtLeast(0L)
+                    val finalItems = mediaItems.toMutableList()
+                    val startItem = finalItems[safeStartIdx]
+                    val (resumeStartItem, startSeekMs) = if (safeResumePosMs >= 2_000L) {
+                        withTranscodeOffset(startItem, safeResumePosMs)
+                    } else {
+                        startItem to safeResumePosMs
+                    }
+                    finalItems[safeStartIdx] = resumeStartItem
                     withContext(Dispatchers.Main.immediate) {
                         if (::player.isInitialized) {
                             player.shuffleModeEnabled = plan.shuffleMode
@@ -1317,9 +1500,9 @@ class PlaybackService : MediaLibraryService() {
                     }
                     future.set(
                         MediaSession.MediaItemsWithStartPosition(
-                            mediaItems,
-                            plan.startIndex.coerceIn(0, mediaItems.lastIndex),
-                            plan.positionMs.coerceAtLeast(0L)
+                            finalItems,
+                            safeStartIdx,
+                            startSeekMs
                         )
                     )
                 } catch (cancelled: CancellationException) {
@@ -1504,6 +1687,13 @@ class PlaybackService : MediaLibraryService() {
         const val ROOT_ID = "root"
         const val DOWNLOADED_NODE_ID = "downloaded"
         const val ACTION_OPEN_PLAYER = "io.github.wristtunes.action.OPEN_PLAYER"
+        const val ACTION_UPDATE_USER_RATING = "io.github.wristtunes.action.UPDATE_USER_RATING"
+        const val ACTION_RESTART_CURRENT_TRACK = "io.github.wristtunes.action.RESTART_CURRENT_TRACK"
+        const val ACTION_PLAY_QUEUE_INDEX = "io.github.wristtunes.action.PLAY_QUEUE_INDEX"
+        const val EXTRA_RATING_KEY = "extra_rating_key"
+        const val EXTRA_RATING_VALUE = "extra_rating_value"
+        const val EXTRA_QUEUE_INDEX = "extra_queue_index"
+        const val EXTRA_STREAM_OFFSET_MS = "extra_stream_offset_ms"
         const val EXTRA_CACHE_KEY = "extra_cache_key"
         const val EXTRA_TRANSCODE_FALLBACK_URL = "extra_transcode_fallback_url"
         const val EXTRA_TRANSCODE_FALLBACK_BADGE = "extra_transcode_fallback_badge"
