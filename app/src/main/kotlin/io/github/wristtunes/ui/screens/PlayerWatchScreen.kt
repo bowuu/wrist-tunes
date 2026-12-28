@@ -567,7 +567,7 @@ private fun NowPlayingPage(
 
                     Spacer(modifier = Modifier.width(sideGap))
 
-                    PlayerSpotifyPlayButton(
+                    PlayerCircularPlayButton(
                         hasActiveItem = playbackState.hasActiveItem,
                         isPlaying = playbackState.isPlaying,
                         isBuffering = playbackState.isBuffering && isUiActive && !isAmbient,
@@ -611,7 +611,7 @@ private fun NowPlayingPage(
             }
         }
 
-        // Borderless, wider-spaced Spotify-curved 3-button bottom bar:
+        // Borderless, wider-spaced curved 3-button bottom bar:
         // [Audio Output] [⋯ Queue & Controls] [Star] overlaid so it never pushes Play upward.
         Box(
             modifier = Modifier
@@ -1512,8 +1512,8 @@ internal fun PlayerBackdrop(
                 )
             }
         }
-        // Zero-allocation cached gradient scrims tuned to YTM Wear OS (Ambient Glow) and
-        // Spotify Wear OS (Album Art) so artwork colors & details stand out while text stays crisp.
+        // Zero-allocation cached gradient scrims tuned for Ambient Glow and
+        // Album Art backdrops so artwork colors & details stand out while text stays crisp.
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
@@ -1577,7 +1577,7 @@ internal fun PlayerBackdrop(
 }
 
 /**
- * Pure, JVM-testable low-cost pixel processor for the YouTube Music-inspired **Ambient Glow**
+ * Pure, JVM-testable low-cost pixel processor for the **Ambient Glow**
  * Wear OS backdrop: boosts color saturation and soft-caps overly bright covers so white
  * controls stay legible, then runs a fast separable sliding-window box blur on a tiny
  * 64x64 buffer (~16 KB RAM, <2 ms once per track change, zero per-frame GPU blur shaders).
@@ -1891,7 +1891,7 @@ private fun SmoothMarqueeText(
 private const val MAX_MARQUEE_BITMAP_WIDTH_PX = 4096
 
 @Composable
-private fun PlayerSpotifyPlayButton(
+private fun PlayerCircularPlayButton(
     hasActiveItem: Boolean,
     isPlaying: Boolean,
     isBuffering: Boolean,
@@ -2046,7 +2046,7 @@ private fun PlayerSpotifyPlayButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Transparent circular play/pause target with crisp icon (Spotify-style).
+        // Transparent circular play/pause target with crisp icon.
         // Optional subtle dark disc inside the ring ensures crisp white icon contrast over bright covers.
         Box(
             modifier = Modifier

@@ -6,7 +6,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToLong
 
 /**
- * Pure circular geometry helpers for the Spotify-style draggable progress dot on the
+ * Pure circular geometry helpers for the draggable circular progress dot on the
  * main Wear OS Now Playing screen.
  */
 object PlayerSeekDialHelper {

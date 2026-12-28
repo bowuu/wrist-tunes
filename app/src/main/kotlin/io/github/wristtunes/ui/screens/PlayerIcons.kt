@@ -180,7 +180,7 @@ object PlayerIcons {
 }
 
 /**
- * Plexamp-style solid star with a crisp transparent diagonal cutout and slash bar.
+ * Solid star with a crisp transparent diagonal cutout and slash bar.
  * Uses [PathOperation.Difference] so it renders cleanly on both pure black and blurred backdrops.
  */
 @Composable
@@ -241,7 +241,7 @@ fun SlashedStarIcon(
         starCutPath.op(starPath, gapPath, PathOperation.Difference)
         drawPath(path = starCutPath, color = tint)
 
-        // Centered diagonal slash bar matching Plexamp's crossed-out 1-star glyph.
+        // Centered diagonal slash bar forming a crossed-out dislike star glyph.
         drawLine(
             color = tint,
             start = Offset(ox + 4.4f * s, oy + 19.6f * s),
