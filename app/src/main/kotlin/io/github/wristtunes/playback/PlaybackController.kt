@@ -176,6 +176,7 @@ class PlaybackController(
     private val controllerMutex = Mutex()
     private var controller: MediaController? = null
     private var tickerJob: Job? = null
+    private var queueSyncJob: Job? = null
 
     @Volatile
     private var isUiActive: Boolean = false
@@ -183,6 +184,7 @@ class PlaybackController(
     private var isPlayerVisible: Boolean = false
     @Volatile
     private var queueGeneration: Long = 0L
+    private var isBatchMutatingQueue: Boolean = false
     private var lastSyncedMediaId: String? = null
 
     private var cachedArtworkKey: Triple<String, String?, String?>? = null
@@ -236,6 +238,8 @@ class PlaybackController(
             }
             tickerJob?.cancel()
             tickerJob = null
+            queueSyncJob?.cancel()
+            queueSyncJob = null
             _uiState.value = _uiState.value.copy(isPlaying = false, isBuffering = false)
         }
     }
@@ -328,20 +332,25 @@ class PlaybackController(
         withContext(Dispatchers.Main.immediate) {
             val player = requireController()
             val newGeneration = ++queueGeneration
-            player.setMediaItems(batchPlan.initialChunk, batchPlan.initialStartIndex, initialPlayerSeekMs)
-            player.shuffleModeEnabled = enableShuffle
-            if (repeatMode != null) {
-                player.repeatMode = repeatMode
-            }
-            player.prepare()
-            player.play()
-            for (prefixChunk in batchPlan.prefixChunksToPrepend) {
-                if (queueGeneration != newGeneration) break
-                player.addMediaItems(0, prefixChunk)
-            }
-            for (suffixChunk in batchPlan.suffixChunksToAppend) {
-                if (queueGeneration != newGeneration) break
-                player.addMediaItems(suffixChunk)
+            isBatchMutatingQueue = true
+            try {
+                player.setMediaItems(batchPlan.initialChunk, batchPlan.initialStartIndex, initialPlayerSeekMs)
+                player.shuffleModeEnabled = enableShuffle
+                if (repeatMode != null) {
+                    player.repeatMode = repeatMode
+                }
+                player.prepare()
+                player.play()
+                for (prefixChunk in batchPlan.prefixChunksToPrepend) {
+                    if (queueGeneration != newGeneration) break
+                    player.addMediaItems(0, prefixChunk)
+                }
+                for (suffixChunk in batchPlan.suffixChunksToAppend) {
+                    if (queueGeneration != newGeneration) break
+                    player.addMediaItems(suffixChunk)
+                }
+            } finally {
+                isBatchMutatingQueue = false
             }
             val startMetaDuration = resolvedItems[safeStart]
                 .mediaMetadata.extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
@@ -382,9 +391,14 @@ class PlaybackController(
         withContext(Dispatchers.Main.immediate) {
             if (queueGeneration != expectedGeneration) return@withContext
             val player = controller ?: return@withContext
-            for (batch in batches) {
-                if (queueGeneration != expectedGeneration) break
-                player.addMediaItems(batch)
+            isBatchMutatingQueue = true
+            try {
+                for (batch in batches) {
+                    if (queueGeneration != expectedGeneration) break
+                    player.addMediaItems(batch)
+                }
+            } finally {
+                isBatchMutatingQueue = false
             }
             syncStateFromPlayer(player)
             syncQueueFromPlayer(player)
@@ -586,19 +600,21 @@ class PlaybackController(
             }
             controller?.let {
                 syncStateFromPlayer(it)
-                syncQueueFromPlayer(it)
+                if (!isBatchMutatingQueue) {
+                    scheduleQueueSync(it)
+                }
                 ensureTickerIfNeeded(it)
             }
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
             syncStateFromPlayer(player)
-            if (events.containsAny(
+            if (!isBatchMutatingQueue && events.containsAny(
                     Player.EVENT_TIMELINE_CHANGED,
                     Player.EVENT_MEDIA_ITEM_TRANSITION
                 )
             ) {
-                syncQueueFromPlayer(player)
+                scheduleQueueSync(player)
             }
             ensureTickerIfNeeded(player)
         }
@@ -700,7 +716,20 @@ class PlaybackController(
         _currentQueueIndex.value = player.currentMediaItemIndex.coerceAtLeast(0)
     }
 
+    private fun scheduleQueueSync(player: Player) {
+        queueSyncJob?.cancel()
+        queueSyncJob = scope.launch {
+            delay(QUEUE_SYNC_DEBOUNCE_MS)
+            val active = controller ?: player
+            if (!isBatchMutatingQueue) {
+                syncQueueFromPlayer(active)
+            }
+        }
+    }
+
     private fun syncQueueFromPlayer(player: Player) {
+        queueSyncJob?.cancel()
+        queueSyncJob = null
         val count = player.mediaItemCount
         if (count == 0) {
             _queueState.value = emptyList()
@@ -789,5 +818,6 @@ class PlaybackController(
     companion object {
         private const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
         private const val POSITION_TICK_MS = 1_000L
+        private const val QUEUE_SYNC_DEBOUNCE_MS = 120L
     }
 }

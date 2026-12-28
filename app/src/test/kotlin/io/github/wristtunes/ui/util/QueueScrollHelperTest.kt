@@ -131,4 +131,38 @@ class QueueScrollHelperTest {
         assertTrue(QueueScrollHelper.shouldClaimVerticalScrub(dx = 4f, dy = 12f))
         assertFalse(QueueScrollHelper.shouldClaimVerticalScrub(dx = 16f, dy = 4f))
     }
+
+    @Test
+    fun `rotary booster preserves single detents and adds capped extra delta on sustained spins`() {
+        val booster = QueueRotaryBooster()
+
+        // Too-short queue stays purely native.
+        assertEquals(0f, booster.computeExtraDelta(48f, eventTimeMs = 100L, queueSize = 10), 0.0001f)
+        assertEquals(0f, booster.computeExtraDelta(48f, eventTimeMs = 140L, queueSize = 10), 0.0001f)
+
+        // First detent on a long queue returns 0f (native precision).
+        assertEquals(0f, booster.computeExtraDelta(48f, eventTimeMs = 200L, queueSize = 600), 0.0001f)
+        // Sustained rapid spin accelerates smoothly without ever exceeding the single-event cap.
+        var lastExtra = 0f
+        var t = 200L
+        repeat(6) {
+            t += 28L
+            lastExtra = booster.computeExtraDelta(48f, eventTimeMs = t, queueSize = 600)
+        }
+        assertTrue("Expected boosted extra delta > 0, got $lastExtra", lastExtra > 0f)
+        assertTrue(lastExtra <= QueueScrollHelper.MAX_EVENT_EXTRA_DELTA_PX)
+
+        // Huge raw delta is strictly clamped so it never jumps dozens of rows per event.
+        val clamped = booster.computeExtraDelta(500f, eventTimeMs = t + 20L, queueSize = 1_000)
+        assertEquals(QueueScrollHelper.MAX_EVENT_EXTRA_DELTA_PX, clamped, 0.0001f)
+
+        // Negative direction flip resets cleanly to 0f.
+        assertEquals(0f, booster.computeExtraDelta(-48f, eventTimeMs = t + 40L, queueSize = 600), 0.0001f)
+
+        // Pause longer than reset window resets cleanly.
+        assertEquals(0f, booster.computeExtraDelta(-48f, eventTimeMs = t + 500L, queueSize = 600), 0.0001f)
+
+        // Non-finite inputs are ignored.
+        assertEquals(0f, booster.computeExtraDelta(Float.NaN, eventTimeMs = t + 520L, queueSize = 600), 0.0001f)
+    }
 }

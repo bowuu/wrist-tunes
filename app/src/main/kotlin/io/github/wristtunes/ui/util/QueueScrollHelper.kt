@@ -9,8 +9,11 @@ import kotlin.math.roundToInt
  */
 object QueueScrollHelper {
     const val QUICK_SCROLL_THRESHOLD = 40
+    const val ROTARY_BOOST_THRESHOLD = 15
     const val SCROLL_TO_TOP_THRESHOLD = 15
     const val SCROLL_TO_TOP_MIN_INDEX_OFFSET = 3
+    const val MAX_EVENT_EXTRA_DELTA_PX = 240f
+    const val MAX_FRAME_EXTRA_DELTA_PX = 360f
     const val MIN_ARC_SWEEP_DEG = 10f
     const val MAX_ARC_SWEEP_DEG = 68f
     const val ARC_START_DEG = -34f
@@ -132,4 +135,63 @@ object QueueScrollHelper {
      */
     fun shouldClaimVerticalScrub(dx: Float, dy: Float): Boolean =
         abs(dy) >= abs(dx)
+}
+
+/**
+ * Lightweight, bounded rotary accelerator for Up Next queues.
+ *
+ * Returns only the **extra** scroll pixels to apply on top of Wear Compose's native
+ * `RotaryInputNode` scrolling (draining at most once per vsync frame via `withFrameNanos`)
+ * so single detents stay exact, spring/fling momentum stays intact, and high-rate bezel
+ * spins feel noticeably quicker without jumping dozens of rows per event.
+ */
+class QueueRotaryBooster {
+    private var lastEventTimeMs: Long = -1L
+    private var lastDirection: Int = 0
+    private var consecutiveEvents: Int = 0
+
+    fun reset() {
+        lastEventTimeMs = -1L
+        lastDirection = 0
+        consecutiveEvents = 0
+    }
+
+    fun computeExtraDelta(
+        deltaPx: Float,
+        eventTimeMs: Long,
+        queueSize: Int
+    ): Float {
+        if (queueSize < QueueScrollHelper.ROTARY_BOOST_THRESHOLD || !deltaPx.isFinite() || deltaPx == 0f) {
+            return 0f
+        }
+        val direction = if (deltaPx > 0f) 1 else -1
+        val prevTime = lastEventTimeMs
+        val dtMs = if (prevTime >= 0L) eventTimeMs - prevTime else -1L
+        lastEventTimeMs = eventTimeMs
+
+        if (prevTime < 0L || dtMs < 0L || dtMs > RESET_WINDOW_MS || direction != lastDirection) {
+            lastDirection = direction
+            consecutiveEvents = 1
+            return 0f
+        }
+
+        consecutiveEvents = (consecutiveEvents + 1).coerceAtMost(RAMP_EVENTS)
+        val ramp = ((consecutiveEvents - 1).toFloat() / (RAMP_EVENTS - 1).toFloat()).coerceIn(0f, 1f)
+        val maxTotalMultiplier = when {
+            queueSize >= 500 -> 4.0f
+            queueSize >= 100 -> 3.0f
+            else -> 2.0f
+        }
+        val extraMultiplier = (maxTotalMultiplier - 1f) * ramp
+        if (extraMultiplier <= 0.05f) return 0f
+        return (deltaPx * extraMultiplier).coerceIn(
+            -QueueScrollHelper.MAX_EVENT_EXTRA_DELTA_PX,
+            QueueScrollHelper.MAX_EVENT_EXTRA_DELTA_PX
+        )
+    }
+
+    companion object {
+        private const val RESET_WINDOW_MS = 240L
+        private const val RAMP_EVENTS = 6
+    }
 }
