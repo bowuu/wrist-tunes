@@ -21,7 +21,7 @@ object SonicRadioHelper {
                 title = dto.title.ifBlank { "Radio Station" },
                 subtitle = dto.summary?.takeIf { it.isNotBlank() }
                     ?: dto.subtype?.takeIf { it.isNotBlank() }
-                    ?: "Plex Radio",
+                    ?: "Server Radio",
                 thumbPath = dto.thumb ?: dto.art ?: dto.parentThumb,
                 uri = dto.uri?.takeIf { it.isNotBlank() },
                 stationType = dto.subtype?.takeIf { it.isNotBlank() } ?: dto.type.ifBlank { "station" }
