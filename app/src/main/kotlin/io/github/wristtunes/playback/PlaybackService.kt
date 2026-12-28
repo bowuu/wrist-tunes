@@ -13,45 +13,28 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.DefaultMediaNotificationProvider
-import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionError
-import androidx.media3.session.SessionResult
-import com.google.common.collect.ImmutableList
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
 import io.github.wristtunes.MainActivity
 import io.github.wristtunes.R
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.complication.NowPlayingSnapshot
 import io.github.wristtunes.complication.NowPlayingSnapshotHolder
 import io.github.wristtunes.data.api.MediaUrlBuilder
-import io.github.wristtunes.data.offline.LocalTrackRecord
 import io.github.wristtunes.data.offline.OfflineRepository
-import io.github.wristtunes.data.offline.OfflineTrackLookup
-import io.github.wristtunes.data.offline.OfflineTrackResolver
 import io.github.wristtunes.data.offline.ScrobbleCompletionTracker
-import io.github.wristtunes.playback.StreamCacheKeys
-import io.github.wristtunes.playback.StreamCacheManager
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,103 +42,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import java.io.File
-import java.io.IOException
 import java.util.UUID
-import kotlin.random.Random
-
-internal object NetworkRetryBackoff {
-    const val MAX_ATTEMPTS = 4
-    private const val BASE_DELAY_MS = 1_000L
-    private const val MAX_DELAY_MS = 8_000L
-    private val NON_RETRYABLE_HTTP_STATUS_CODES = setOf(400, 401, 403, 404, 405, 410)
-    val TRANSCODE_EXPIRED_STATUS_CODES = setOf(404, 410)
-
-    fun delayForAttemptMs(attempt: Int): Long? {
-        if (attempt < 0 || attempt >= MAX_ATTEMPTS) return null
-        val shifted = BASE_DELAY_MS shl attempt.coerceAtMost(4)
-        return shifted.coerceAtMost(MAX_DELAY_MS)
-    }
-
-    fun isRetryableHttpCode(statusCode: Int): Boolean =
-        statusCode !in NON_RETRYABLE_HTTP_STATUS_CODES
-
-    @OptIn(UnstableApi::class)
-    fun isRetryableLoadError(cause: Throwable?): Boolean {
-        val causes = if (cause == null) emptyList() else generateSequence(cause) { it.cause }.toList()
-        val httpError = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-        if (httpError != null && !isRetryableHttpCode(httpError.responseCode)) {
-            return false
-        }
-        return causes.none { it is FileDataSource.FileDataSourceException || it is ParserException }
-    }
-}
-
-internal object PlaybackServiceHelpers {
-    const val NEAR_EOF_TOLERANCE_MS = 5_000L
-    const val NEAR_EOF_RATIO = 0.96f
-
-    @OptIn(UnstableApi::class)
-    fun createShuffleOrderWithFirst(
-        size: Int,
-        firstIndex: Int,
-        seed: Long = Random.nextLong()
-    ): ShuffleOrder.DefaultShuffleOrder {
-        if (size <= 0) return ShuffleOrder.DefaultShuffleOrder(IntArray(0), seed)
-        val safeFirst = firstIndex.coerceIn(0, size - 1)
-        val rest = (0 until size).filter { it != safeFirst }.shuffled(Random(seed))
-        val order = IntArray(size)
-        order[0] = safeFirst
-        for (i in rest.indices) {
-            order[i + 1] = rest[i]
-        }
-        return ShuffleOrder.DefaultShuffleOrder(order, seed)
-    }
-
-    fun isNearEndOfTrack(
-        positionMs: Long,
-        playerDurationMs: Long,
-        metadataDurationMs: Long
-    ): Boolean {
-        val effectiveDuration = PlaybackDurationResolver.resolveDurationMs(playerDurationMs, metadataDurationMs)
-        if (effectiveDuration <= 0L) return false
-        val safePos = positionMs.coerceAtLeast(0L)
-        return safePos >= (effectiveDuration - NEAR_EOF_TOLERANCE_MS) ||
-            safePos.toFloat() >= effectiveDuration.toFloat() * NEAR_EOF_RATIO
-    }
-
-    fun isAuthFailureHttpCode(statusCode: Int): Boolean =
-        statusCode == 401 || statusCode == 403
-
-    @OptIn(UnstableApi::class)
-    fun isAuthFailureError(causes: List<Throwable>): Boolean {
-        val httpError = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-        return httpError != null && isAuthFailureHttpCode(httpError.responseCode)
-    }
-
-    @OptIn(UnstableApi::class)
-    fun isFailoverEligibleError(
-        errorCode: Int,
-        causes: List<Throwable>,
-        failoverHttpCodes: Set<Int>
-    ): Boolean {
-        // ParserException extends IOException; treat container/codec parse errors as fallback
-        // candidates (Opus -> MP3 -> Direct) rather than failing over across server origins.
-        if (causes.any { it is ParserException }) return false
-        val httpError = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-        if (httpError != null) {
-            return httpError.responseCode in failoverHttpCodes
-        }
-        return causes.any { it is IOException } ||
-            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
-            errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
-    }
-}
 
 /**
  * Standalone foreground [MediaLibraryService] backed by Media3 [ExoPlayer].
@@ -227,6 +119,24 @@ class PlaybackService : MediaLibraryService() {
     private val streamCacheManager by lazy { app.container.streamCacheManager }
     private val syncQueueManager by lazy { app.container.syncQueueManager }
     private val mediaServerApi by lazy { app.container.mediaServerApi }
+
+    private val libraryCallback by lazy {
+        PlaybackLibraryCallback(
+            ownPackageName = packageName,
+            serviceScope = serviceScope,
+            playerOrNull = { if (::player.isInitialized) player else null },
+            ensureInitialized = { app.container.ensureInitialized() },
+            settingsRepository = settingsRepository,
+            offlineRepository = offlineRepository,
+            onUpdateUserRating = { ratingKey, rating ->
+                updatedUserRatings[ratingKey] = rating.takeIf { it > 0f }
+                queueItemsDirty = true
+            },
+            withTranscodeOffset = ::withTranscodeOffset,
+            clearTranscodeOffset = ::clearTranscodeOffset,
+            replaceAndResume = ::replaceAndResume
+        )
+    }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -1362,326 +1272,6 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
-    }
-
-    private val libraryCallback = object : MediaLibrarySession.Callback {
-        @OptIn(UnstableApi::class)
-        override fun onConnect(
-            session: MediaSession,
-            controller: MediaSession.ControllerInfo
-        ): MediaSession.ConnectionResult {
-            val builder = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
-            if (controller.packageName == packageName) {
-                builder
-                    .add(SessionCommand(ACTION_UPDATE_USER_RATING, Bundle.EMPTY))
-                    .add(SessionCommand(ACTION_RESTART_CURRENT_TRACK, Bundle.EMPTY))
-                    .add(SessionCommand(ACTION_PLAY_QUEUE_INDEX, Bundle.EMPTY))
-                    .add(SessionCommand(ACTION_SEEK_TO_POSITION, Bundle.EMPTY))
-            }
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailableSessionCommands(builder.build())
-                .build()
-        }
-
-        override fun onCustomCommand(
-            session: MediaSession,
-            controller: MediaSession.ControllerInfo,
-            customCommand: SessionCommand,
-            args: Bundle
-        ): ListenableFuture<SessionResult> {
-            if (controller.packageName != packageName) {
-                return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
-            }
-            when (customCommand.customAction) {
-                ACTION_UPDATE_USER_RATING -> {
-                    val ratingKey = args.getString(EXTRA_RATING_KEY).orEmpty()
-                    val rating = args.getFloat(EXTRA_RATING_VALUE, 0f)
-                    if (ratingKey.isNotBlank() && ::player.isInitialized) {
-                        updatedUserRatings[ratingKey] = rating.takeIf { it > 0f }
-                        queueItemsDirty = true
-                        val currentIndex = player.currentMediaItemIndex
-                        val count = player.mediaItemCount
-                        // Never call replaceMediaItem() on the active playing item; updatedUserRatings
-                        // is persisted by capturePlaybackSnapshot() and UI uses optimistic state.
-                        for (i in 0 until count) {
-                            if (i == currentIndex) continue
-                            val item = player.getMediaItemAt(i)
-                            if (item.mediaId == ratingKey) {
-                                val nextExtras = (item.mediaMetadata.extras?.let { Bundle(it) } ?: Bundle()).apply {
-                                    if (rating > 0f) {
-                                        putFloat(EXTRA_USER_RATING, rating)
-                                    } else {
-                                        remove(EXTRA_USER_RATING)
-                                    }
-                                }
-                                val updated = item.buildUpon()
-                                    .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(nextExtras).build())
-                                    .build()
-                                player.replaceMediaItem(i, updated)
-                            }
-                        }
-                    }
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                }
-
-                ACTION_RESTART_CURRENT_TRACK -> {
-                    if (::player.isInitialized && player.mediaItemCount > 0) {
-                        val idx = player.currentMediaItemIndex
-                        val current = player.getMediaItemAt(idx)
-                        val cleared = clearTranscodeOffset(current)
-                        if (cleared !== current) {
-                            replaceAndResume(idx, 0L, cleared)
-                        } else {
-                            player.seekTo(idx, 0L)
-                            player.play()
-                        }
-                    }
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                }
-
-                ACTION_PLAY_QUEUE_INDEX -> {
-                    val targetIdx = args.getInt(EXTRA_QUEUE_INDEX, -1)
-                    if (::player.isInitialized && targetIdx in 0 until player.mediaItemCount) {
-                        val target = player.getMediaItemAt(targetIdx)
-                        val cleared = clearTranscodeOffset(target)
-                        if (cleared !== target) {
-                            replaceAndResume(targetIdx, 0L, cleared)
-                        } else {
-                            player.seekToDefaultPosition(targetIdx)
-                            player.play()
-                        }
-                    }
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                }
-
-                ACTION_SEEK_TO_POSITION -> {
-                    val requestedPosMs = args.getLong(EXTRA_SEEK_POSITION_MS, 0L).coerceAtLeast(0L)
-                    if (::player.isInitialized && player.mediaItemCount > 0) {
-                        val idx = player.currentMediaItemIndex
-                        val current = player.getMediaItemAt(idx)
-                        val uri = current.localConfiguration?.uri?.toString().orEmpty()
-                        val isTranscode = MediaUrlBuilder.isUniversalTranscodeUrl(uri)
-                        val hasOffset = (current.mediaMetadata.extras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L) > 0L
-                        if (isTranscode || hasOffset) {
-                            val wasPlaying = player.playWhenReady
-                            val metaDurationMs = current.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
-                            val durationMs = PlaybackDurationResolver.resolveDurationMs(player.duration, metaDurationMs)
-                            val maxTranscodePos = if (durationMs > 2_000L) durationMs - 1_000L else requestedPosMs
-                            val safeTargetMs = requestedPosMs.coerceAtMost(maxTranscodePos).coerceAtLeast(0L)
-                            val (updatedItem, seekMs) = if (safeTargetMs < 1_000L) {
-                                clearTranscodeOffset(current) to 0L
-                            } else {
-                                withTranscodeOffset(current, safeTargetMs)
-                            }
-                            player.replaceMediaItem(idx, updatedItem)
-                            player.seekTo(idx, seekMs)
-                            player.prepare()
-                            if (wasPlaying) player.play() else player.pause()
-                        } else {
-                            player.seekTo(idx, requestedPosMs)
-                        }
-                    }
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                }
-            }
-            return super.onCustomCommand(session, controller, customCommand, args)
-        }
-
-        @OptIn(UnstableApi::class)
-        override fun onPlaybackResumption(
-            mediaSession: MediaSession,
-            controller: MediaSession.ControllerInfo,
-            isForPlayback: Boolean
-        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            val future = com.google.common.util.concurrent.SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
-            serviceScope.launch {
-                try {
-                    app.container.ensureInitialized()
-                    val settings = settingsRepository.settingsFlow.first()
-                    val snapshot = offlineRepository.loadPlaybackSnapshot()
-                    val fallbackOffline = if (snapshot == null || snapshot.items.isEmpty()) {
-                        offlineRepository.getAllOfflineTracks()
-                    } else {
-                        emptyList()
-                    }
-                    val allKeys = buildList {
-                        snapshot?.items?.forEach { if (it.localFilePath.isNullOrBlank()) add(it.ratingKey) }
-                        fallbackOffline.forEach { if (it.localFilePath.isNullOrBlank()) add(it.ratingKey) }
-                    }
-                    val batchResolver = if (allKeys.isEmpty()) {
-                        offlineRepository.resolver
-                    } else {
-                        val localMap: Map<String, LocalTrackRecord> = offlineRepository.getLocalTrackRecords(allKeys)
-                        OfflineTrackResolver(lookup = OfflineTrackLookup { key -> localMap[key] })
-                    }
-                    val plan = PlaybackResumptionPlanner.buildPlan(
-                        snapshot = snapshot,
-                        fallbackOfflineTracks = fallbackOffline,
-                        resolver = batchResolver,
-                        baseUrl = settings.activeBaseUrl,
-                        streamQuality = settings.streamQuality,
-                        clientIdentifier = settings.clientIdentifier
-                    )
-                    if (plan == null || plan.resolvedItems.isEmpty()) {
-                        future.setException(IllegalStateException("No saved queue available to resume."))
-                        return@launch
-                    }
-                    val mediaItems = plan.resolvedItems.mapNotNull { (track, resolved) ->
-                        MediaItemFactory.buildMediaItem(
-                            track = track,
-                            resolved = resolved,
-                            baseUrl = settings.activeBaseUrl,
-                            offlineOnlyQueue = plan.offlineOnly
-                        )
-                    }
-                    if (mediaItems.isEmpty()) {
-                        future.setException(IllegalStateException("No playable items found for resumption."))
-                        return@launch
-                    }
-                    val safeStartIdx = plan.startIndex.coerceIn(0, mediaItems.lastIndex)
-                    val safeResumePosMs = plan.positionMs.coerceAtLeast(0L)
-                    val finalItems = mediaItems.toMutableList()
-                    val startItem = finalItems[safeStartIdx]
-                    val (resumeStartItem, startSeekMs) = if (safeResumePosMs >= 2_000L) {
-                        withTranscodeOffset(startItem, safeResumePosMs)
-                    } else {
-                        startItem to safeResumePosMs
-                    }
-                    finalItems[safeStartIdx] = resumeStartItem
-                    withContext(Dispatchers.Main.immediate) {
-                        if (::player.isInitialized) {
-                            player.shuffleModeEnabled = plan.shuffleMode
-                            player.repeatMode = plan.repeatMode
-                        }
-                    }
-                    future.set(
-                        MediaSession.MediaItemsWithStartPosition(
-                            finalItems,
-                            safeStartIdx,
-                            startSeekMs
-                        )
-                    )
-                } catch (cancelled: CancellationException) {
-                    future.cancel(false)
-                    throw cancelled
-                } catch (err: Exception) {
-                    future.setException(err)
-                }
-            }
-            return future
-        }
-
-        override fun onGetLibraryRoot(
-            session: MediaLibrarySession,
-            browser: MediaSession.ControllerInfo,
-            params: LibraryParams?
-        ): ListenableFuture<LibraryResult<MediaItem>> {
-            val root = MediaItem.Builder()
-                .setMediaId(ROOT_ID)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle("WristTunes")
-                        .setIsBrowsable(true)
-                        .setIsPlayable(false)
-                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
-                        .build()
-                )
-                .build()
-            return Futures.immediateFuture(LibraryResult.ofItem(root, params))
-        }
-
-        override fun onGetChildren(
-            session: MediaLibrarySession,
-            browser: MediaSession.ControllerInfo,
-            parentId: String,
-            page: Int,
-            pageSize: Int,
-            params: LibraryParams?
-        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-            if (parentId == ROOT_ID) {
-                val downloadedFolder = MediaItem.Builder()
-                    .setMediaId(DOWNLOADED_NODE_ID)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle("Downloaded")
-                            .setIsBrowsable(true)
-                            .setIsPlayable(false)
-                            .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
-                            .build()
-                    )
-                    .build()
-                return Futures.immediateFuture(
-                    LibraryResult.ofItemList(ImmutableList.of(downloadedFolder), params)
-                )
-            }
-            if (parentId == DOWNLOADED_NODE_ID) {
-                val future = com.google.common.util.concurrent.SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
-                serviceScope.launch {
-                    try {
-                        val allItems = offlineRepository.getAllOfflineTracks()
-                            .filter { path ->
-                                val raw = path.localFilePath
-                                !raw.isNullOrBlank() && File(raw).let { it.exists() && it.length() > 0L }
-                            }
-                        val paged = paginate(allItems, page, pageSize)
-                        val mediaItems = paged.map { track ->
-                            val localFile = File(requireNotNull(track.localFilePath))
-                            val artUri = track.localThumbPath
-                                ?.takeIf { File(it).let { f -> f.exists() && f.length() > 0L } }
-                                ?.let { android.net.Uri.fromFile(File(it)) }
-                            MediaItem.Builder()
-                                .setMediaId(track.ratingKey)
-                                .setUri(android.net.Uri.fromFile(localFile))
-                                .setMediaMetadata(
-                                    MediaMetadata.Builder()
-                                        .setTitle(track.title)
-                                        .setArtist(track.artist)
-                                        .setAlbumTitle(track.album)
-                                        .setTrackNumber(track.trackNumber)
-                                        .setArtworkUri(artUri)
-                                        .setIsBrowsable(false)
-                                        .setIsPlayable(true)
-                                        .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                                        .setExtras(
-                                            Bundle().apply {
-                                                putBoolean(EXTRA_IS_OFFLINE, true)
-                                                putString(EXTRA_LOCAL_THUMB_PATH, track.localThumbPath)
-                                                putString(EXTRA_PLAYBACK_FORMAT_LABEL, "OFFLINE")
-                                                putLong(EXTRA_DURATION_MS, track.durationMs)
-                                                track.gainDb?.let { putFloat(EXTRA_GAIN_DB, it) }
-                                            }
-                                        )
-                                        .build()
-                                )
-                                .build()
-                        }
-                        future.set(LibraryResult.ofItemList(ImmutableList.copyOf(mediaItems), params))
-                    } catch (cancelled: CancellationException) {
-                        future.set(LibraryResult.ofError(SessionError.ERROR_SESSION_DISCONNECTED))
-                        throw cancelled
-                    } catch (_: Exception) {
-                        future.set(LibraryResult.ofItemList(ImmutableList.of(), params))
-                    } finally {
-                        if (!future.isDone) {
-                            future.set(LibraryResult.ofError(SessionError.ERROR_SESSION_DISCONNECTED))
-                        }
-                    }
-                }
-                return future
-            }
-            return Futures.immediateFuture(
-                LibraryResult.ofItemList(ImmutableList.of(), params)
-            )
-        }
-    }
-
-    private fun <T> paginate(items: List<T>, page: Int, pageSize: Int): List<T> {
-        if (page < 0 || pageSize <= 0) return emptyList()
-        if (pageSize == Int.MAX_VALUE) return if (page == 0) items else emptyList()
-        val from = page.toLong() * pageSize.toLong()
-        if (from >= items.size.toLong()) return emptyList()
-        val to = (from + pageSize.toLong()).coerceAtMost(items.size.toLong())
-        return items.subList(from.toInt(), to.toInt())
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =

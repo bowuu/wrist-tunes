@@ -1,0 +1,843 @@
+package io.github.wristtunes.ui.navigation
+
+import android.net.Uri
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavController
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
+import androidx.wear.compose.navigation.composable
+import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.PlayerBackgroundMode
+import io.github.wristtunes.data.model.TrackRatingState
+import io.github.wristtunes.data.offline.OfflineCollectionEntity
+import io.github.wristtunes.playback.SleepTimerState
+import io.github.wristtunes.ui.screens.AboutScreen
+import io.github.wristtunes.ui.screens.AccentColorScreen
+import io.github.wristtunes.ui.screens.AlbumsScreen
+import io.github.wristtunes.ui.screens.ArtistsScreen
+import io.github.wristtunes.ui.screens.DownloadQualityScreen
+import io.github.wristtunes.ui.screens.DownloadedScreen
+import io.github.wristtunes.ui.screens.HomeScreen
+import io.github.wristtunes.ui.screens.ManualServerScreen
+import io.github.wristtunes.ui.screens.MusicLibraryPickerScreen
+import io.github.wristtunes.ui.screens.PinAuthScreen
+import io.github.wristtunes.ui.screens.PlayerBackgroundScreen
+import io.github.wristtunes.ui.screens.PlayerWatchScreen
+import io.github.wristtunes.ui.screens.PlaylistsScreen
+import io.github.wristtunes.ui.screens.RadiosScreen
+import io.github.wristtunes.ui.screens.SearchScreen
+import io.github.wristtunes.ui.screens.ServerPickerScreen
+import io.github.wristtunes.ui.screens.SettingsScreen
+import io.github.wristtunes.ui.screens.StreamQualityScreen
+import io.github.wristtunes.ui.screens.TrackListScreen
+import io.github.wristtunes.ui.screens.UpNextQueuePage
+import io.github.wristtunes.ui.state.WristTunesViewModel
+import java.io.File
+
+internal data class DialogSettingsSlice(
+    val hasServerCredentials: Boolean = false,
+    val playerBackgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
+    val pinnedPlaylistKeys: Set<String> = emptySet()
+)
+
+internal data class TrackActionSelection(
+    val track: MediaTrack,
+    val formatBadge: String = "",
+    val artworkModel: Any? = null,
+    val offlineMode: Boolean = false,
+    val fromPlayer: Boolean = false
+)
+
+internal fun NavGraphBuilder.wristTunesAuthAndServerRoutes(
+    navController: NavController,
+    viewModel: WristTunesViewModel,
+    onClearForwardHistory: () -> Unit
+) {
+    composable(Routes.HOME) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+        val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+        val offlineTrackCount by viewModel.offlineTrackCount.collectAsStateWithLifecycle()
+        val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+        HomeScreen(
+            settings = settings,
+            playbackState = playbackState,
+            downloadState = downloadState,
+            offlineTrackCount = offlineTrackCount,
+            availableUpdate = availableUpdate,
+            onOpenPlayer = {
+                navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+            },
+            onOpenDownloaded = { navController.navigate(Routes.DOWNLOADED) },
+            onOpenRadios = { navController.navigate(Routes.RADIOS) },
+            onOpenPlaylists = { navController.navigate(Routes.PLAYLISTS) },
+            onOpenRecentlyPlayed = { navController.navigate(Routes.RECENTLY_PLAYED) },
+            onOpenRecentlyAdded = { navController.navigate(Routes.RECENTLY_ADDED) },
+            onOpenArtists = { navController.navigate(Routes.ARTISTS) },
+            onOpenSearch = { navController.navigate(Routes.SEARCH) },
+            onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+            onOpenAuth = {
+                viewModel.resetAuthState()
+                navController.navigate(Routes.AUTH)
+            },
+            onCancelDownloads = { viewModel.downloadController.cancelAll() }
+        )
+    }
+
+    composable(Routes.AUTH) {
+        val authState by viewModel.authState.collectAsStateWithLifecycle()
+        PinAuthScreen(
+            authState = authState,
+            onRequestPin = { viewModel.startPinAuth() },
+            onCancelPin = { viewModel.cancelPinAuth() },
+            onPausePin = { viewModel.pausePinAuth() },
+            onResumePin = { viewModel.resumePinAuthIfNeeded() },
+            onOpenManual = {
+                viewModel.clearManualAuthMessage()
+                navController.navigate(Routes.MANUAL_AUTH)
+            },
+            onOpenDownloaded = { navController.navigate(Routes.DOWNLOADED) },
+            onLinked = {
+                viewModel.resetAuthState()
+                onClearForwardHistory()
+                navController.navigate(Routes.HOME) {
+                    popUpTo(Routes.HOME) { inclusive = true }
+                }
+            },
+            onNeedsServerPick = {
+                viewModel.resetAuthState()
+                onClearForwardHistory()
+                navController.navigate(Routes.SERVERS) {
+                    popUpTo(Routes.AUTH) { inclusive = true }
+                }
+            }
+        )
+    }
+
+    composable(Routes.MANUAL_AUTH) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val manualBusy by viewModel.manualAuthBusy.collectAsStateWithLifecycle()
+        val manualError by viewModel.manualAuthMessage.collectAsStateWithLifecycle()
+        ManualServerScreen(
+            initialUrl = settings.activeBaseUrl,
+            isBusy = manualBusy,
+            errorMessage = manualError,
+            onSave = { url, token ->
+                viewModel.submitManualServer(url, token) {
+                    onClearForwardHistory()
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(Routes.HOME) { inclusive = true }
+                    }
+                }
+            }
+        )
+    }
+
+    composable(Routes.SERVERS) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val serverScanBusy by viewModel.serverScanBusy.collectAsStateWithLifecycle()
+        ServerPickerScreen(
+            settings = settings,
+            isScanning = serverScanBusy,
+            onSelectConnection = { server, conn ->
+                viewModel.selectConnection(server, conn) {
+                    onClearForwardHistory()
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(Routes.HOME) { inclusive = true }
+                    }
+                }
+            },
+            onRescan = { viewModel.rescanServers() },
+            onOpenManual = {
+                viewModel.clearManualAuthMessage()
+                navController.navigate(Routes.MANUAL_AUTH)
+            }
+        )
+    }
+}
+
+internal fun NavGraphBuilder.wristTunesLibraryRoutes(
+    navController: NavController,
+    viewModel: WristTunesViewModel,
+    settingsForDialogs: DialogSettingsSlice,
+    offlineCollectionsForDialogs: List<OfflineCollectionEntity>,
+    ratingOverrides: Map<String, Float>,
+    sleepTimerState: SleepTimerState,
+    hasActiveOverlay: Boolean,
+    onOpenSleepTimer: () -> Unit,
+    onSelectActionTrack: (TrackActionSelection) -> Unit
+) {
+    composable(Routes.DOWNLOADED) {
+        val offlineCollections by viewModel.offlineCollections.collectAsStateWithLifecycle()
+        val offlineStorage by viewModel.offlineStorage.collectAsStateWithLifecycle()
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        DownloadedScreen(
+            collections = offlineCollections,
+            storage = offlineStorage,
+            canSync = settings.hasServerCredentials,
+            onPlayAllOffline = {
+                viewModel.requestPlayAllOffline {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onOpenCollection = { collection ->
+                if (collection.type == "track") {
+                    viewModel.requestPlayOfflineCollection(collection.collectionKey) {
+                        navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                    }
+                } else {
+                    navController.navigate(
+                        Routes.offlineCollection(collection.collectionKey, collection.title)
+                    )
+                }
+            },
+            onSyncCollection = { collection -> viewModel.syncOfflineCollection(collection) },
+            onDeleteCollection = { key -> viewModel.deleteOfflineCollection(key) },
+            onDeleteAll = { viewModel.deleteAllOffline() }
+        )
+    }
+
+    composable(Routes.RADIOS) {
+        val stationsState by viewModel.stationsState.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { viewModel.loadStations() }
+        RadiosScreen(
+            state = stationsState,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onRetry = { viewModel.loadStations(forceRefresh = true) },
+            onStationClick = { station ->
+                viewModel.playStation(station) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onStartLibraryShuffle = {
+                viewModel.startLibraryRadio {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            }
+        )
+    }
+
+    composable(
+        route = Routes.SONIC_TRACKS,
+        arguments = listOf(
+            navArgument("trackKey") { type = NavType.StringType },
+            navArgument("title") { type = NavType.StringType }
+        )
+    ) { entry ->
+        val trackKey = Uri.decode(entry.arguments?.getString("trackKey").orEmpty())
+        val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+        val similarState by viewModel.similarTracksState.collectAsStateWithLifecycle()
+        val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+        LaunchedEffect(trackKey) { viewModel.loadSonicallySimilarTracks(trackKey) }
+        TrackListScreen(
+            title = "Similar: $title",
+            state = similarState,
+            downloadedKeys = downloadedKeys,
+            downloadState = downloadState,
+            isOfflineMode = false,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onRetry = { viewModel.loadSonicallySimilarTracks(trackKey) },
+            onPlayTrack = { tracks, index ->
+                viewModel.requestPlayTracks(tracks, index, offlineOnly = false) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onShufflePlay = { tracks ->
+                viewModel.requestShuffleTracks(tracks, offlineOnly = false) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onTrackLongClick = { track ->
+                onSelectActionTrack(
+                    TrackActionSelection(
+                        track = track,
+                        artworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath
+                    )
+                )
+            },
+            ratingOverrides = ratingOverrides
+        )
+    }
+
+    composable(
+        route = Routes.SONIC_ALBUMS,
+        arguments = listOf(
+            navArgument("albumKey") { type = NavType.StringType },
+            navArgument("title") { type = NavType.StringType }
+        )
+    ) { entry ->
+        val albumKey = Uri.decode(entry.arguments?.getString("albumKey").orEmpty())
+        val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+        val similarAlbumsState by viewModel.similarAlbumsState.collectAsStateWithLifecycle()
+        LaunchedEffect(albumKey) { viewModel.loadSonicallySimilarAlbums(albumKey) }
+        AlbumsScreen(
+            headerTitle = "Similar: $title",
+            state = similarAlbumsState,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onRetry = { viewModel.loadSonicallySimilarAlbums(albumKey) },
+            onAlbumClick = { album ->
+                navController.navigate(Routes.albumTracks(album.ratingKey, album.title))
+            }
+        )
+    }
+
+    composable(Routes.PLAYLISTS) {
+        val playlistsState by viewModel.playlistsState.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { viewModel.loadPlaylists() }
+        PlaylistsScreen(
+            state = playlistsState,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onRetry = { viewModel.loadPlaylists(forceRefresh = true) },
+            onPlaylistClick = { playlist ->
+                navController.navigate(Routes.playlistTracks(playlist.ratingKey, playlist.title))
+            },
+            pinnedKeys = settingsForDialogs.pinnedPlaylistKeys,
+            onTogglePin = { playlist -> viewModel.togglePinnedPlaylist(playlist.ratingKey, playlist.title) }
+        )
+    }
+
+    composable(Routes.RECENTLY_PLAYED) {
+        val recentPlayedState by viewModel.recentlyPlayedState.collectAsStateWithLifecycle()
+        val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { viewModel.loadRecentlyPlayed() }
+        TrackListScreen(
+            title = "Recently Played",
+            state = recentPlayedState,
+            downloadedKeys = downloadedKeys,
+            isOfflineMode = !settingsForDialogs.hasServerCredentials,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onRetry = { viewModel.loadRecentlyPlayed(forceRefresh = true) },
+            onPlayTrack = { tracks, index ->
+                val offlineOnly = !settingsForDialogs.hasServerCredentials
+                viewModel.requestPlayTracks(tracks, index, offlineOnly = offlineOnly) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onShufflePlay = { tracks ->
+                val offlineOnly = !settingsForDialogs.hasServerCredentials
+                viewModel.requestShuffleTracks(tracks, offlineOnly = offlineOnly) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onTrackLongClick = { track ->
+                onSelectActionTrack(
+                    TrackActionSelection(
+                        track = track,
+                        artworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath,
+                        offlineMode = !settingsForDialogs.hasServerCredentials
+                    )
+                )
+            },
+            ratingOverrides = ratingOverrides
+        )
+    }
+
+    composable(Routes.SEARCH) {
+        val query by viewModel.searchQuery.collectAsStateWithLifecycle()
+        val searchState by viewModel.searchState.collectAsStateWithLifecycle()
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        SearchScreen(
+            query = query,
+            isOfflineMode = !settings.hasServerCredentials,
+            state = searchState,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onQueryChange = { viewModel.updateSearchQuery(it) },
+            onSubmitSearch = { viewModel.runSearch(it) },
+            onClear = { viewModel.clearSearch() },
+            onPlayTrack = { tracks, index ->
+                val offlineOnly = !settings.hasServerCredentials
+                viewModel.requestPlayTracks(tracks, index, offlineOnly = offlineOnly) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onArtistClick = { artist ->
+                navController.navigate(Routes.artistAlbums(artist.ratingKey, artist.title))
+            },
+            onAlbumClick = { album ->
+                navController.navigate(Routes.albumTracks(album.ratingKey, album.title))
+            }
+        )
+    }
+
+    composable(Routes.QUEUE) {
+        val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+        val queueItems by viewModel.queueState.collectAsStateWithLifecycle()
+        val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
+        val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        UpNextQueuePage(
+            queueItems = queueItems,
+            currentQueueIndex = currentQueueIndex,
+            downloadedKeys = downloadedKeys,
+            isPageActive = true,
+            hasActiveOverlay = hasActiveOverlay,
+            onJumpToIndex = { index ->
+                viewModel.jumpToQueueIndex(index)
+                navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+            },
+            onRemoveIndex = { index -> viewModel.removeQueueItem(index) },
+            hasActiveItem = playbackState.hasActiveItem,
+            shuffleEnabled = playbackState.shuffleEnabled,
+            repeatMode = playbackState.repeatMode,
+            isCurrentDownloaded = playbackState.ratingKey in downloadedKeys || playbackState.isOfflineTrack,
+            sleepTimerState = sleepTimerState,
+            onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
+            onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
+            onOpenSleepTimer = onOpenSleepTimer,
+            onDownloadCurrent = { viewModel.downloadCurrentTrack() }
+        )
+    }
+
+    composable(Routes.RECENTLY_ADDED) {
+        val recentAlbumsState by viewModel.recentAlbumsState.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { viewModel.loadRecentlyAddedAlbums() }
+        AlbumsScreen(
+            headerTitle = "Recently Added",
+            state = recentAlbumsState,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onRetry = { viewModel.loadRecentlyAddedAlbums(forceRefresh = true) },
+            onAlbumClick = { album ->
+                navController.navigate(Routes.albumTracks(album.ratingKey, album.title))
+            },
+            onShuffleCollection = { albums ->
+                viewModel.playRecentlyAddedTracks(albums, shuffle = true) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onPlayCollection = { albums ->
+                viewModel.playRecentlyAddedTracks(albums, shuffle = false) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            }
+        )
+    }
+
+    composable(Routes.ARTISTS) {
+        val artistsState by viewModel.artistsState.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { viewModel.loadArtists() }
+        ArtistsScreen(
+            state = artistsState,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onRetry = { viewModel.loadArtists(forceRefresh = true) },
+            onArtistClick = { artist ->
+                navController.navigate(Routes.artistAlbums(artist.ratingKey, artist.title))
+            },
+            onShuffleAllLibrary = {
+                viewModel.shuffleAllLibrary {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            }
+        )
+    }
+
+    composable(
+        route = Routes.ARTIST_ALBUMS,
+        arguments = listOf(
+            navArgument("artistKey") { type = NavType.StringType },
+            navArgument("artistTitle") { type = NavType.StringType }
+        )
+    ) { entry ->
+        val artistKey = Uri.decode(entry.arguments?.getString("artistKey").orEmpty())
+        val artistTitle = Uri.decode(entry.arguments?.getString("artistTitle").orEmpty())
+        val artistAlbumsState by viewModel.artistAlbumsState.collectAsStateWithLifecycle()
+        LaunchedEffect(artistKey) { viewModel.loadArtistAlbums(artistKey) }
+        AlbumsScreen(
+            headerTitle = artistTitle.ifBlank { "Albums" },
+            state = artistAlbumsState,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onRetry = { viewModel.loadArtistAlbums(artistKey, forceRefresh = true) },
+            onAlbumClick = { album ->
+                navController.navigate(Routes.albumTracks(album.ratingKey, album.title))
+            },
+            onShuffleCollection = { _ ->
+                viewModel.playArtistTracks(artistKey, shuffle = true) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onPlayCollection = { _ ->
+                viewModel.playArtistTracks(artistKey, shuffle = false) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            }
+        )
+    }
+
+    composable(
+        route = Routes.ALBUM_TRACKS,
+        arguments = listOf(
+            navArgument("albumKey") { type = NavType.StringType },
+            navArgument("albumTitle") { type = NavType.StringType }
+        )
+    ) { entry ->
+        val albumKey = Uri.decode(entry.arguments?.getString("albumKey").orEmpty())
+        val albumTitle = Uri.decode(entry.arguments?.getString("albumTitle").orEmpty())
+        val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
+        val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+        val albumCollectionKey = OfflineCollectionEntity.albumKey(albumKey)
+        val isAlbumSynced = offlineCollectionsForDialogs.any { it.collectionKey == albumCollectionKey }
+        LaunchedEffect(albumKey) { viewModel.loadAlbumTracks(albumKey) }
+        TrackListScreen(
+            title = albumTitle.ifBlank { "Album" },
+            state = tracksState,
+            downloadedKeys = downloadedKeys,
+            downloadState = downloadState,
+            isOfflineMode = false,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onRetry = { viewModel.loadAlbumTracks(albumKey) },
+            onPlayTrack = { tracks, index ->
+                viewModel.requestPlayTracks(tracks, index, offlineOnly = false) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onShufflePlay = { tracks ->
+                viewModel.requestShuffleTracks(tracks, offlineOnly = false) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onDownloadAll = { tracks ->
+                val artist = tracks.firstOrNull()?.artist ?: "Album"
+                viewModel.downloadAlbum(albumKey, albumTitle, artist, tracks)
+            },
+            isCollectionSynced = isAlbumSynced,
+            onSyncChanges = if (settingsForDialogs.hasServerCredentials) {
+                { tracks ->
+                    val artist = tracks.firstOrNull()?.artist ?: "Album"
+                    viewModel.syncAlbumChanges(albumKey, albumTitle, artist)
+                }
+            } else null,
+            onTrackLongClick = { track ->
+                onSelectActionTrack(
+                    TrackActionSelection(
+                        track = track,
+                        artworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath
+                    )
+                )
+            },
+            ratingOverrides = ratingOverrides
+        )
+    }
+
+    composable(
+        route = Routes.PLAYLIST_TRACKS,
+        arguments = listOf(
+            navArgument("playlistKey") { type = NavType.StringType },
+            navArgument("playlistTitle") { type = NavType.StringType }
+        )
+    ) { entry ->
+        val playlistKey = Uri.decode(entry.arguments?.getString("playlistKey").orEmpty())
+        val playlistTitle = Uri.decode(entry.arguments?.getString("playlistTitle").orEmpty())
+        val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
+        val trackPagination by viewModel.trackPagination.collectAsStateWithLifecycle()
+        val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+        val playlistCollectionKey = OfflineCollectionEntity.playlistKey(playlistKey)
+        val isPlaylistSynced = offlineCollectionsForDialogs.any { it.collectionKey == playlistCollectionKey }
+        LaunchedEffect(playlistKey) {
+            viewModel.loadPlaylistTracks(playlistKey)
+            viewModel.maybeAutoSyncPlaylistInBackground(playlistKey, playlistTitle)
+        }
+        TrackListScreen(
+            title = playlistTitle.ifBlank { "Playlist" },
+            state = tracksState,
+            downloadedKeys = downloadedKeys,
+            downloadState = downloadState,
+            isOfflineMode = false,
+            artworkUrlProvider = { viewModel.artworkUrl(it) },
+            onRetry = { viewModel.loadPlaylistTracks(playlistKey, forceRefresh = true) },
+            onPlayTrack = { tracks, index ->
+                viewModel.requestPlayTracks(
+                    tracks = tracks,
+                    startIndex = index,
+                    offlineOnly = false,
+                    playlistPaginationKey = playlistKey
+                ) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onShufflePlay = { tracks ->
+                viewModel.requestShuffleTracks(
+                    loadedTracks = tracks,
+                    offlineOnly = false,
+                    playlistPaginationKey = playlistKey
+                ) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            pagination = trackPagination,
+            onLoadMore = { viewModel.loadMorePlaylistTracks() },
+            onDownloadAll = { tracks ->
+                viewModel.downloadPlaylist(playlistKey, playlistTitle, tracks)
+            },
+            isCollectionSynced = isPlaylistSynced,
+            onSyncChanges = if (settingsForDialogs.hasServerCredentials) {
+                { _ -> viewModel.syncPlaylistChanges(playlistKey, playlistTitle) }
+            } else null,
+            onTrackLongClick = { track ->
+                onSelectActionTrack(
+                    TrackActionSelection(
+                        track = track,
+                        artworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath
+                    )
+                )
+            },
+            ratingOverrides = ratingOverrides,
+            isPinned = playlistKey in settingsForDialogs.pinnedPlaylistKeys,
+            onTogglePin = { viewModel.togglePinnedPlaylist(playlistKey, playlistTitle) }
+        )
+    }
+
+    composable(
+        route = Routes.OFFLINE_COLLECTION,
+        arguments = listOf(
+            navArgument("collectionKey") { type = NavType.StringType },
+            navArgument("title") { type = NavType.StringType }
+        )
+    ) { entry ->
+        val collectionKey = Uri.decode(entry.arguments?.getString("collectionKey").orEmpty())
+        val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+        val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
+        val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        LaunchedEffect(collectionKey) { viewModel.loadOfflineCollectionTracks(collectionKey) }
+        TrackListScreen(
+            title = title.ifBlank { "Offline" },
+            state = tracksState,
+            downloadedKeys = downloadedKeys,
+            isOfflineMode = true,
+            artworkUrlProvider = { null },
+            onRetry = { viewModel.loadOfflineCollectionTracks(collectionKey) },
+            onPlayTrack = { tracks, index ->
+                viewModel.requestPlayTracks(tracks, index, offlineOnly = true) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onShufflePlay = { tracks ->
+                viewModel.requestShuffleTracks(tracks, offlineOnly = true) {
+                    navController.navigate(Routes.PLAYER) { launchSingleTop = true }
+                }
+            },
+            onTrackLongClick = { track ->
+                onSelectActionTrack(
+                    TrackActionSelection(
+                        track = track,
+                        artworkModel = track.localThumbPath?.let { File(it) },
+                        offlineMode = true
+                    )
+                )
+            },
+            ratingOverrides = ratingOverrides
+        )
+    }
+
+    composable(Routes.PLAYER) {
+        val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+        val queueItems by viewModel.queueState.collectAsStateWithLifecycle()
+        val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
+        val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        val isAuthInitialized by viewModel.isAuthInitialized.collectAsStateWithLifecycle()
+        val effectiveRating = if (playbackState.ratingKey.isNotBlank()) {
+            ratingOverrides[playbackState.ratingKey] ?: playbackState.userRating
+        } else {
+            playbackState.userRating
+        }
+        DisposableEffect(Unit) {
+            viewModel.playbackController.setPlayerVisible(true)
+            onDispose {
+                viewModel.playbackController.setPlayerVisible(false)
+            }
+        }
+        PlayerWatchScreen(
+            playbackState = playbackState,
+            positionState = viewModel.playbackController.positionState,
+            queueItems = queueItems,
+            currentQueueIndex = currentQueueIndex,
+            downloadedKeys = downloadedKeys,
+            isCurrentDownloaded = playbackState.ratingKey in downloadedKeys,
+            currentRatingState = TrackRatingState.fromUserRating(effectiveRating),
+            sleepTimerState = sleepTimerState,
+            audioRoutingGuard = viewModel.audioRoutingGuard,
+            backgroundMode = settingsForDialogs.playerBackgroundMode,
+            isAuthReady = isAuthInitialized || playbackState.isOfflineTrack,
+            hasActiveOverlay = hasActiveOverlay,
+            onNowPlayingVisibleChanged = { visible ->
+                viewModel.playbackController.setPlayerVisible(visible)
+            },
+            onTogglePlayPause = { viewModel.togglePlayPauseGuarded() },
+            onSeekTo = { positionMs -> viewModel.playbackController.seekTo(positionMs) },
+            onSkipPrevious = { viewModel.playbackController.seekToPrevious() },
+            onSkipNext = { viewModel.playbackController.seekToNext() },
+            onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
+            onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
+            onDownloadCurrent = { viewModel.downloadCurrentTrack() },
+            onOpenOutputPicker = { viewModel.openBluetoothOutputPicker() },
+            onOpenSleepTimer = onOpenSleepTimer,
+            onJumpToQueueIndex = { index -> viewModel.jumpToQueueIndex(index) },
+            onRemoveQueueIndex = { index -> viewModel.removeQueueItem(index) },
+            onCycleRating = {
+                if (playbackState.hasActiveItem && playbackState.ratingKey.isNotBlank()) {
+                    viewModel.cycleTrackRating(playbackState.ratingKey, effectiveRating)
+                }
+            },
+            onOpenTrackActions = {
+                if (playbackState.hasActiveItem && playbackState.ratingKey.isNotBlank()) {
+                    onSelectActionTrack(
+                        TrackActionSelection(
+                            track = MediaTrack(
+                                ratingKey = playbackState.ratingKey,
+                                title = playbackState.title,
+                                artist = playbackState.artist,
+                                album = playbackState.album,
+                                albumRatingKey = playbackState.albumRatingKey,
+                                artistRatingKey = playbackState.artistRatingKey,
+                                userRating = playbackState.userRating
+                            ),
+                            formatBadge = playbackState.formatBadge,
+                            artworkModel = playbackState.artworkModel,
+                            offlineMode = playbackState.isOfflineTrack,
+                            fromPlayer = true
+                        )
+                    )
+                }
+            }
+        )
+    }
+}
+
+internal fun NavGraphBuilder.wristTunesSettingsRoutes(
+    navController: NavController,
+    viewModel: WristTunesViewModel,
+    sleepTimerState: SleepTimerState,
+    onOpenSleepTimer: () -> Unit,
+    onClearForwardHistory: () -> Unit,
+    onSuppressNextPop: () -> Unit
+) {
+    composable(Routes.SETTINGS) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val storage by viewModel.offlineStorage.collectAsStateWithLifecycle()
+        val streamCacheBytes by viewModel.streamCacheUsedBytes.collectAsStateWithLifecycle()
+        val endpointHealth by viewModel.endpointHealth.collectAsStateWithLifecycle()
+        val isRetestingDirect by viewModel.retestingDirect.collectAsStateWithLifecycle()
+        val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+        val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+        SettingsScreen(
+            settings = settings,
+            storage = storage,
+            streamCacheBytes = streamCacheBytes,
+            endpointHealth = endpointHealth,
+            isRetestingDirect = isRetestingDirect,
+            updateState = updateState,
+            availableUpdate = availableUpdate,
+            isSelfUpdateEnabled = viewModel.isSelfUpdateEnabled,
+            onOpenStreamQuality = { navController.navigate(Routes.STREAM_QUALITY) },
+            onOpenDownloadQuality = { navController.navigate(Routes.DOWNLOAD_QUALITY) },
+            onOpenAccentColor = { navController.navigate(Routes.ACCENT_COLOR) },
+            onOpenPlayerBackground = { navController.navigate(Routes.PLAYER_BACKGROUND) },
+            onSelectStorageLimit = { viewModel.setOfflineStorageLimit(it) },
+            onToggleDownloadOnWifiOnly = { viewModel.toggleDownloadOnWifiOnly() },
+            onToggleWarnLargeLteDownloads = { viewModel.toggleWarnLargeLteDownloads() },
+            onOpenManageDownloads = { navController.navigate(Routes.DOWNLOADED) },
+            onClearStreamCache = { viewModel.clearStreamCache() },
+            sleepTimerState = sleepTimerState,
+            onOpenSleepTimer = onOpenSleepTimer,
+            onRetestDirectConnections = { viewModel.retestDirectConnections() },
+            onToggleLoudnessLeveling = { viewModel.toggleLoudnessLeveling() },
+            onToggleRequireBluetooth = { viewModel.toggleRequireBluetooth() },
+            onCheckForUpdates = { viewModel.checkForUpdates() },
+            onInstallUpdate = { release -> viewModel.installUpdate(release) },
+            onToggleAutoCheckUpdates = { viewModel.toggleAutoCheckUpdates() },
+            onOpenServers = { navController.navigate(Routes.SERVERS) },
+            onOpenAuth = {
+                viewModel.resetAuthState()
+                navController.navigate(Routes.AUTH)
+            },
+            onOpenManual = {
+                viewModel.clearManualAuthMessage()
+                navController.navigate(Routes.MANUAL_AUTH)
+            },
+            onOpenMusicLibrary = { navController.navigate(Routes.MUSIC_LIBRARY) },
+            onRefreshLibrary = { viewModel.refreshMusicSection() },
+            onOpenAbout = { navController.navigate(Routes.ABOUT) },
+            onLogout = {
+                viewModel.logout {
+                    onClearForwardHistory()
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(Routes.HOME) { inclusive = true }
+                    }
+                }
+            }
+        )
+    }
+
+    composable(Routes.STREAM_QUALITY) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        StreamQualityScreen(
+            selected = settings.streamQuality,
+            onSelect = { quality ->
+                viewModel.setStreamQuality(quality)
+                onSuppressNextPop()
+                navController.popBackStack()
+            }
+        )
+    }
+
+    composable(Routes.DOWNLOAD_QUALITY) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        DownloadQualityScreen(
+            selected = settings.downloadQuality,
+            onSelect = { quality ->
+                viewModel.setDownloadQuality(quality)
+                onSuppressNextPop()
+                navController.popBackStack()
+            }
+        )
+    }
+
+    composable(Routes.ACCENT_COLOR) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        AccentColorScreen(
+            selected = settings.accentColor,
+            onSelect = { accent ->
+                viewModel.setAccentColor(accent)
+                onSuppressNextPop()
+                navController.popBackStack()
+            }
+        )
+    }
+
+    composable(Routes.PLAYER_BACKGROUND) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        PlayerBackgroundScreen(
+            selected = settings.playerBackgroundMode,
+            onSelect = { mode ->
+                viewModel.setPlayerBackgroundMode(mode)
+                onSuppressNextPop()
+                navController.popBackStack()
+            }
+        )
+    }
+
+    composable(Routes.MUSIC_LIBRARY) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val sectionsState by viewModel.musicSectionsState.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { viewModel.loadMusicSections(forceRefresh = true) }
+        MusicLibraryPickerScreen(
+            state = sectionsState,
+            activeSectionId = settings.activeSectionId,
+            onRetry = { viewModel.loadMusicSections(forceRefresh = true) },
+            onSelect = { section ->
+                viewModel.selectMusicSection(section) {
+                    onSuppressNextPop()
+                    navController.popBackStack()
+                }
+            }
+        )
+    }
+
+    composable(Routes.ABOUT) {
+        AboutScreen()
+    }
+}

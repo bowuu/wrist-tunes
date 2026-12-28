@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -61,6 +62,7 @@ import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
+import java.io.File
 
 @Composable
 fun SearchScreen(
@@ -251,6 +253,14 @@ fun SearchScreen(
                                 ResponsiveListHeader { Text("Tracks") }
                             }
                             itemsIndexed(results.tracks, key = { _, it -> "tr_${it.ratingKey}" }) { idx, track ->
+                                val localThumbFile = remember(track.localThumbPath) {
+                                    track.localThumbPath?.takeIf { it.isNotBlank() }?.let(::File)
+                                }
+                                val thumbModel: Any? = when {
+                                    localThumbFile != null -> localThumbFile
+                                    isOfflineMode -> null
+                                    else -> artworkUrlProvider(track.thumbPath)
+                                }
                                 Chip(
                                     onClick = { onPlayTrack(results.tracks, idx) },
                                     modifier = Modifier
@@ -268,7 +278,7 @@ fun SearchScreen(
                                     },
                                     icon = {
                                         ArtworkThumb(
-                                            model = if (track.isOfflineAvailable) null else artworkUrlProvider(track.thumbPath),
+                                            model = thumbModel,
                                             contentDescription = null,
                                             size = 32.dp,
                                             fallbackIcon = Icons.Rounded.MusicNote

@@ -1,0 +1,839 @@
+package io.github.wristtunes.ui.screens
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.FloatState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
+import androidx.wear.compose.foundation.lazy.ScalingLazyListState
+import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.material.Icon
+import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.Text
+import com.google.android.horologist.compose.layout.ScalingLazyColumn
+import com.google.android.horologist.compose.layout.ScreenScaffold
+import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
+import com.google.android.horologist.compose.material.ListHeaderDefaults
+import com.google.android.horologist.compose.material.ResponsiveListHeader
+import io.github.wristtunes.playback.QueueItemUi
+import io.github.wristtunes.playback.SleepTimerState
+import io.github.wristtunes.ui.theme.WristTunesPalette
+import io.github.wristtunes.ui.util.FormatUtils
+import io.github.wristtunes.ui.util.QueueRotaryBooster
+import io.github.wristtunes.ui.util.QueueScrollHelper
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
+
+@Composable
+internal fun UpNextQueuePage(
+    queueItems: List<QueueItemUi>,
+    currentQueueIndex: Int,
+    downloadedKeys: Set<String>,
+    isPageActive: Boolean = true,
+    hasActiveOverlay: Boolean = false,
+    onJumpToIndex: (Int) -> Unit,
+    onRemoveIndex: ((Int) -> Unit)? = null,
+    hasActiveItem: Boolean = false,
+    shuffleEnabled: Boolean = false,
+    repeatMode: Int = Player.REPEAT_MODE_OFF,
+    isCurrentDownloaded: Boolean = false,
+    sleepTimerState: SleepTimerState = SleepTimerState(),
+    onToggleShuffle: (() -> Unit)? = null,
+    onCycleRepeat: (() -> Unit)? = null,
+    onOpenSleepTimer: (() -> Unit)? = null,
+    onDownloadCurrent: (() -> Unit)? = null
+) {
+    // Disable per-event Wear Compose / ScrollFeedbackProvider rotary haptics on the queue list
+    // so rapid touch-bezel spins never stall the main thread or vibrator IPC on Galaxy Watch.
+    // Focus is managed natively by HorizontalPager's hierarchicalFocusGroup + ScalingLazyColumn's
+    // requestFocusOnHierarchyActive() (no duplicate FocusRequester fighting the pager).
+    val columnState = rememberResponsiveColumnState(hapticsEnabled = false)
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val showQuickControls = onToggleShuffle != null &&
+        onCycleRepeat != null &&
+        onOpenSleepTimer != null &&
+        onDownloadCurrent != null
+    val headerItemsCount = if (showQuickControls) 2 else 1
+    val quickScrollEnabled = queueItems.size >= QueueScrollHelper.QUICK_SCROLL_THRESHOLD
+    val latestQueueSize by rememberUpdatedState(queueItems.size)
+    val latestHeaderItemsCount by rememberUpdatedState(headerItemsCount)
+    val scrubFractionState = remember { mutableFloatStateOf(0f) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var isRecentlyScrolling by remember { mutableStateOf(false) }
+    var lastHapticBucket by remember { mutableIntStateOf(-1) }
+    var lastHapticTimeMs by remember { mutableLongStateOf(0L) }
+    val rotaryBooster = remember { QueueRotaryBooster() }
+    val rotaryState = remember { QueueRotaryExtraState() }
+
+    val showScrollToTop by remember(queueItems.size, headerItemsCount) {
+        derivedStateOf {
+            QueueScrollHelper.shouldShowScrollToTop(
+                queueSize = queueItems.size,
+                centerItemIndex = columnState.state.centerItemIndex,
+                headerItemsCount = headerItemsCount,
+                isScrubbing = isScrubbing,
+                isRecentlyScrolling = isRecentlyScrolling
+            )
+        }
+    }
+
+    LaunchedEffect(isPageActive) {
+        if (!isPageActive) {
+            rotaryBooster.reset()
+            rotaryState.cancelAndReset()
+            isScrubbing = false
+            return@LaunchedEffect
+        }
+        if (!columnState.state.isScrollInProgress &&
+            !isScrubbing &&
+            queueItems.isNotEmpty() &&
+            currentQueueIndex in queueItems.indices
+        ) {
+            val targetItem = if (showQuickControls && currentQueueIndex == 0) {
+                0
+            } else {
+                (currentQueueIndex + headerItemsCount).coerceAtLeast(0)
+            }
+            columnState.state.scrollToItem(targetItem)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            rotaryBooster.reset()
+            rotaryState.cancelAndReset()
+        }
+    }
+
+    LaunchedEffect(columnState.state.isScrollInProgress) {
+        if (columnState.state.isScrollInProgress) {
+            isRecentlyScrolling = true
+        } else if (isRecentlyScrolling) {
+            delay(2_200L)
+            isRecentlyScrolling = false
+        }
+    }
+
+    val maybeFireScrubHaptic: (trackNumber: Int, nowMs: Long) -> Unit = remember(view) {
+        { trackNumber, nowMs ->
+            val qSize = latestQueueSize
+            val bucket = (trackNumber - 1) / QueueScrollHelper.hapticBucketSize(qSize)
+            if (bucket != lastHapticBucket && (nowMs - lastHapticTimeMs) >= 60L) {
+                lastHapticBucket = bucket
+                lastHapticTimeMs = nowMs
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
+    }
+
+    // Gesture listener lives on the ancestor Box with hit-region checks so taps on row X buttons
+    // and horizontal back-swipes pass straight through untouched.
+    // Touch-bezel rotary events pass through (return false) to Wear Compose's native spring/fling
+    // handler while a single frame-paced vsync coroutine adds a capped speed boost on sustained spins.
+    // Right-edge scrubbing yields immediately to active rotary scroll and only commits on clean release.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreRotaryScrollEvent { event ->
+                if (isPageActive && !hasActiveOverlay) {
+                    if (isScrubbing) {
+                        rotaryState.scrubCanceledByRotary = true
+                        isScrubbing = false
+                    }
+                    val deltaPx = event.verticalScrollPixels
+                    val extraDelta = rotaryBooster.computeExtraDelta(
+                        deltaPx = deltaPx,
+                        eventTimeMs = event.uptimeMillis,
+                        queueSize = latestQueueSize
+                    )
+                    if (extraDelta != 0f) {
+                        val canScroll = if (extraDelta > 0f) {
+                            columnState.state.canScrollForward
+                        } else {
+                            columnState.state.canScrollBackward
+                        }
+                        if (canScroll) {
+                            if (rotaryState.pendingExtraDeltaPx != 0f &&
+                                (rotaryState.pendingExtraDeltaPx > 0f) != (extraDelta > 0f)
+                            ) {
+                                rotaryState.pendingExtraDeltaPx = 0f
+                            }
+                            rotaryState.pendingExtraDeltaPx = (rotaryState.pendingExtraDeltaPx + extraDelta)
+                                .coerceIn(
+                                    -QueueScrollHelper.MAX_FRAME_EXTRA_DELTA_PX,
+                                    QueueScrollHelper.MAX_FRAME_EXTRA_DELTA_PX
+                                )
+                            if (rotaryState.drainJob?.isActive != true) {
+                                rotaryState.drainJob = scope.launch {
+                                    while (abs(rotaryState.pendingExtraDeltaPx) >= 0.5f) {
+                                        withFrameNanos { }
+                                        val raw = rotaryState.pendingExtraDeltaPx
+                                        rotaryState.pendingExtraDeltaPx = 0f
+                                        val allowScroll = if (raw > 0f) {
+                                            columnState.state.canScrollForward
+                                        } else {
+                                            columnState.state.canScrollBackward
+                                        }
+                                        if (!allowScroll) break
+                                        val step = raw.coerceIn(
+                                            -QueueScrollHelper.MAX_FRAME_EXTRA_DELTA_PX,
+                                            QueueScrollHelper.MAX_FRAME_EXTRA_DELTA_PX
+                                        )
+                                        if (abs(step) >= 0.5f) {
+                                            columnState.state.dispatchRawDelta(step)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            rotaryState.pendingExtraDeltaPx = 0f
+                        }
+                    }
+                }
+                false
+            }
+            .pointerInput(quickScrollEnabled) {
+                if (!quickScrollEnabled) return@pointerInput
+                val touchSlop = viewConfiguration.touchSlop
+                val scrubZoneWidthPx = 24.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    if (columnState.state.isScrollInProgress) {
+                        return@awaitEachGesture
+                    }
+                    if (!QueueScrollHelper.isInRightEdgeScrubZone(
+                            touchX = down.position.x,
+                            touchY = down.position.y,
+                            containerWidthPx = size.width.toFloat(),
+                            containerHeightPx = size.height.toFloat(),
+                            scrubZoneWidthPx = scrubZoneWidthPx
+                        )
+                    ) {
+                        return@awaitEachGesture
+                    }
+                    val pointerId = down.id
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var claimed = false
+                    rotaryState.scrubCanceledByRotary = false
+                    val heightPx = size.height.toFloat().coerceAtLeast(1f)
+
+                    fun updateScrubPreview(yPx: Float, nowMs: Long) {
+                        val qSize = latestQueueSize
+                        val hdrCount = latestHeaderItemsCount
+                        val frac = QueueScrollHelper.scrubFractionFromY(
+                            touchY = yPx,
+                            containerHeightPx = heightPx
+                        )
+                        scrubFractionState.floatValue = frac
+                        val targetItem = QueueScrollHelper.mapScrubFractionToItemIndex(
+                            fraction = frac,
+                            queueSize = qSize,
+                            headerItemsCount = hdrCount
+                        )
+                        val trackNum = QueueScrollHelper.trackNumberForItemIndex(
+                            itemIndex = targetItem,
+                            queueSize = qSize,
+                            headerItemsCount = hdrCount
+                        )
+                        maybeFireScrubHaptic(trackNum, nowMs)
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (rotaryState.scrubCanceledByRotary) {
+                                break
+                            }
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                if (claimed &&
+                                    !rotaryState.scrubCanceledByRotary &&
+                                    !columnState.state.isScrollInProgress
+                                ) {
+                                    updateScrubPreview(change.position.y, change.uptimeMillis)
+                                    val targetItem = QueueScrollHelper.mapScrubFractionToItemIndex(
+                                        fraction = scrubFractionState.floatValue,
+                                        queueSize = latestQueueSize,
+                                        headerItemsCount = latestHeaderItemsCount
+                                    )
+                                    change.consume()
+                                    isScrubbing = false
+                                    scope.launch { columnState.state.scrollToItem(targetItem) }
+                                }
+                                break
+                            }
+                            val delta = change.positionChange()
+                            if (!claimed) {
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                if (hypot(totalDx, totalDy) > touchSlop) {
+                                    if (QueueScrollHelper.shouldClaimVerticalScrub(totalDx, totalDy) &&
+                                        !columnState.state.isScrollInProgress
+                                    ) {
+                                        claimed = true
+                                        isScrubbing = true
+                                        lastHapticBucket = -1
+                                        updateScrubPreview(change.position.y, change.uptimeMillis)
+                                        change.consume()
+                                    } else {
+                                        return@awaitEachGesture
+                                    }
+                                }
+                            } else {
+                                updateScrubPreview(change.position.y, change.uptimeMillis)
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        if (claimed) {
+                            isScrubbing = false
+                        }
+                    }
+                }
+            }
+    ) {
+        ScreenScaffold(
+            scrollState = columnState,
+            positionIndicator = if (quickScrollEnabled) {
+                {}
+            } else {
+                {
+                    androidx.wear.compose.material.PositionIndicator(scalingLazyListState = columnState.state)
+                }
+            }
+        ) {
+            ScalingLazyColumn(columnState = columnState) {
+                item(key = "queue_header") {
+                    ResponsiveListHeader(
+                        contentPadding = ListHeaderDefaults.firstItemPadding(),
+                        modifier = Modifier.clickable(
+                            enabled = queueItems.isNotEmpty(),
+                            role = Role.Button,
+                            onClick = {
+                                val target = if (showQuickControls && currentQueueIndex == 0) {
+                                    0
+                                } else {
+                                    (currentQueueIndex + headerItemsCount).coerceIn(
+                                        0,
+                                        (queueItems.size + headerItemsCount - 1).coerceAtLeast(0)
+                                    )
+                                }
+                                scope.launch { columnState.state.scrollToItem(target) }
+                            }
+                        )
+                    ) {
+                        val subtitle = if (queueItems.isNotEmpty()) {
+                            "Up Next · ${FormatUtils.formatCount((currentQueueIndex + 1).coerceAtMost(queueItems.size))}/${FormatUtils.formatCount(queueItems.size)}"
+                        } else {
+                            "Up Next"
+                        }
+                        Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                if (showQuickControls) {
+                    item(key = "queue_quick_controls") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
+                                PlayerBottomIconButton(
+                                    circleSize = 36.dp,
+                                    minTouchSize = 40.dp,
+                                    isActive = repeatActive,
+                                    onClick = onCycleRepeat
+                                ) {
+                                    val (icon, tint, desc) = when (repeatMode) {
+                                        Player.REPEAT_MODE_ONE ->
+                                            Triple(PlayerIcons.RepeatOne, WristTunesPalette.Primary, "Repeat one")
+                                        Player.REPEAT_MODE_ALL ->
+                                            Triple(PlayerIcons.Repeat, WristTunesPalette.Primary, "Repeat all")
+                                        else ->
+                                            Triple(PlayerIcons.Repeat, WristTunesPalette.OnSurfaceMuted, "Repeat off")
+                                    }
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = desc,
+                                        tint = tint,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                PlayerBottomIconButton(
+                                    circleSize = 36.dp,
+                                    minTouchSize = 40.dp,
+                                    isActive = shuffleEnabled,
+                                    onClick = onToggleShuffle
+                                ) {
+                                    Icon(
+                                        imageVector = PlayerIcons.Shuffle,
+                                        contentDescription = if (shuffleEnabled) "Shuffle on" else "Shuffle off",
+                                        tint = if (shuffleEnabled) {
+                                            WristTunesPalette.Primary
+                                        } else {
+                                            WristTunesPalette.OnSurfaceMuted
+                                        },
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                PlayerBottomIconButton(
+                                    circleSize = 36.dp,
+                                    minTouchSize = 40.dp,
+                                    enabled = hasActiveItem,
+                                    isActive = isCurrentDownloaded,
+                                    onClick = { if (!isCurrentDownloaded) onDownloadCurrent() }
+                                ) {
+                                    Icon(
+                                        imageVector = if (isCurrentDownloaded) {
+                                            Icons.Rounded.CheckCircle
+                                        } else {
+                                            Icons.Rounded.Download
+                                        },
+                                        contentDescription = if (isCurrentDownloaded) "Downloaded" else "Download track",
+                                        tint = if (isCurrentDownloaded) {
+                                            WristTunesPalette.Primary
+                                        } else if (hasActiveItem) {
+                                            WristTunesPalette.OnSurfaceMuted
+                                        } else {
+                                            WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
+                                        },
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+
+                                PlayerBottomIconButton(
+                                    circleSize = 36.dp,
+                                    minTouchSize = 40.dp,
+                                    isActive = sleepTimerState.isActive,
+                                    onClick = onOpenSleepTimer
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bedtime,
+                                        contentDescription = "Sleep timer: ${sleepTimerState.formattedBadge()}",
+                                        tint = if (sleepTimerState.isActive) {
+                                            WristTunesPalette.Primary
+                                        } else {
+                                            WristTunesPalette.OnSurfaceMuted
+                                        },
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+
+                            if (sleepTimerState.isActive) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = "Sleep: ${sleepTimerState.formattedBadge()}",
+                                    style = MaterialTheme.typography.caption3,
+                                    color = WristTunesPalette.Primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (queueItems.isEmpty()) {
+                    item {
+                        EmptyStateItem("Queue is empty.")
+                    }
+                } else {
+                    items(queueItems, key = { "${it.index}_${it.mediaId}" }) { item ->
+                        val isCurrent = item.index == currentQueueIndex
+                        val isOffline = item.isOffline || item.mediaId in downloadedKeys
+                        QueueRow(
+                            item = item,
+                            isCurrent = isCurrent,
+                            isOffline = isOffline,
+                            onJump = { onJumpToIndex(item.index) },
+                            onRemove = if (!isCurrent && onRemoveIndex != null) {
+                                { onRemoveIndex(item.index) }
+                            } else {
+                                null
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (quickScrollEnabled) {
+            QueueFastScrollbarOverlay(
+                listState = columnState.state,
+                queueItems = queueItems,
+                headerItemsCount = headerItemsCount,
+                isScrubbing = isScrubbing,
+                scrubFractionState = scrubFractionState
+            )
+        }
+
+        // Compact Scroll-to-Top button shown briefly while scrolling down in long queues.
+        // Positioned below TimeText so it never collides with the right-edge scrollbar or row X buttons.
+        AnimatedVisibility(
+            visible = showScrollToTop,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 26.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.88f))
+                    .border(1.dp, WristTunesPalette.Primary.copy(alpha = 0.78f), RoundedCornerShape(50))
+                    .clickable(role = Role.Button) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        isRecentlyScrolling = false
+                        scope.launch { columnState.state.scrollToItem(0) }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = "Scroll to top",
+                    tint = WristTunesPalette.Primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Top",
+                    style = MaterialTheme.typography.caption2,
+                    fontWeight = FontWeight.Bold,
+                    color = WristTunesPalette.Primary,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+private class QueueRotaryExtraState {
+    var pendingExtraDeltaPx: Float = 0f
+    var drainJob: Job? = null
+    var scrubCanceledByRotary: Boolean = false
+
+    fun cancelAndReset() {
+        pendingExtraDeltaPx = 0f
+        scrubCanceledByRotary = false
+        drainJob?.cancel()
+        drainJob = null
+    }
+}
+
+private val QueueRowShape = RoundedCornerShape(50)
+private val QueueThumbClipShape = RoundedCornerShape(8.dp)
+
+@Composable
+private fun QueueRow(
+    item: QueueItemUi,
+    isCurrent: Boolean,
+    isOffline: Boolean,
+    onJump: () -> Unit,
+    onRemove: (() -> Unit)?
+) {
+    val rowBg = if (isCurrent) {
+        WristTunesPalette.Primary.copy(alpha = 0.20f)
+    } else {
+        WristTunesPalette.Surface
+    }
+    val borderMod = if (isCurrent) {
+        Modifier.border(
+            width = 1.dp,
+            color = WristTunesPalette.Primary.copy(alpha = 0.65f),
+            shape = QueueRowShape
+        )
+    } else {
+        Modifier
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 50.dp)
+            .clip(QueueRowShape)
+            .background(rowBg)
+            .then(borderMod)
+            .clickable(role = Role.Button, onClick = onJump)
+            .padding(start = 10.dp, end = if (onRemove != null) 4.dp else 10.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isCurrent) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(QueueThumbClipShape)
+                    .background(WristTunesPalette.Primary.copy(alpha = 0.25f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = "Now playing",
+                    tint = WristTunesPalette.Primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else {
+            ArtworkThumb(
+                model = item.artworkModel,
+                contentDescription = null,
+                size = 30.dp
+            )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.button,
+                color = if (isCurrent) {
+                    WristTunesPalette.Primary
+                } else {
+                    WristTunesPalette.OnSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isOffline) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Offline",
+                        tint = WristTunesPalette.Primary,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                }
+                val sub = buildString {
+                    if (item.artist.isNotBlank()) append(item.artist)
+                    if (item.durationMs > 0L) {
+                        if (isNotEmpty()) append(" · ")
+                        append(FormatUtils.formatDuration(item.durationMs))
+                    }
+                }
+                Text(
+                    text = sub.ifBlank { if (isOffline) "Offline" else "Queued" },
+                    style = MaterialTheme.typography.caption2,
+                    color = WristTunesPalette.OnSurfaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (onRemove != null) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onRemove),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Remove ${item.title} from queue",
+                        tint = WristTunesPalette.OnSurfaceMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueFastScrollbarOverlay(
+    listState: ScalingLazyListState,
+    queueItems: List<QueueItemUi>,
+    headerItemsCount: Int,
+    isScrubbing: Boolean,
+    scrubFractionState: FloatState
+) {
+    val primaryColor = WristTunesPalette.Primary
+    val thumbColor = if (isScrubbing) primaryColor else Color.White.copy(alpha = 0.78f)
+    val trackColor = if (isScrubbing) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f)
+    val trackStrokeDp = if (isScrubbing) 4.5.dp else 2.75.dp
+    val thumbExtraDp = if (isScrubbing) 1.dp else 0.5.dp
+
+    // Draw-phase-only state reads ensure scrolling or dragging never recomposes ScalingLazyColumn.
+    Box(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val queueSize = queueItems.size
+            val activeFraction = if (isScrubbing) {
+                scrubFractionState.floatValue
+            } else {
+                QueueScrollHelper.mapItemIndexToFraction(
+                    firstVisibleIndex = listState.centerItemIndex.coerceAtLeast(0),
+                    queueSize = queueSize,
+                    headerItemsCount = headerItemsCount
+                )
+            }
+            val visibleCount = listState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+            val thumbSweepDeg = QueueScrollHelper.computeThumbSweepDeg(
+                visibleCount = visibleCount,
+                totalListItems = queueSize + headerItemsCount
+            )
+            val trackStroke = trackStrokeDp.toPx()
+            val edgeInset = 7.dp.toPx()
+            val diameter = (minOf(size.width, size.height) - edgeInset * 2f).coerceAtLeast(1f)
+            val topLeft = Offset(
+                x = (size.width - diameter) / 2f,
+                y = (size.height - diameter) / 2f
+            )
+            val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
+
+            drawArc(
+                color = trackColor,
+                startAngle = QueueScrollHelper.ARC_START_DEG,
+                sweepAngle = QueueScrollHelper.MAX_ARC_SWEEP_DEG,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = trackStroke, cap = StrokeCap.Round)
+            )
+
+            val movableSweep = (QueueScrollHelper.MAX_ARC_SWEEP_DEG - thumbSweepDeg).coerceAtLeast(0f)
+            val thumbStart = QueueScrollHelper.ARC_START_DEG + activeFraction * movableSweep
+            drawArc(
+                color = thumbColor,
+                startAngle = thumbStart,
+                sweepAngle = thumbSweepDeg,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = trackStroke + thumbExtraDp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = isScrubbing,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 26.dp)
+        ) {
+            val previewTrackNumber by remember(queueItems.size, headerItemsCount) {
+                derivedStateOf {
+                    val idx = QueueScrollHelper.mapScrubFractionToItemIndex(
+                        fraction = scrubFractionState.floatValue,
+                        queueSize = queueItems.size,
+                        headerItemsCount = headerItemsCount
+                    )
+                    QueueScrollHelper.trackNumberForItemIndex(idx, queueItems.size, headerItemsCount)
+                }
+            }
+            val previewTitle = queueItems.getOrNull(previewTrackNumber - 1)?.title.orEmpty()
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.90f))
+                    .border(1.dp, primaryColor.copy(alpha = 0.80f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "${FormatUtils.formatCount(previewTrackNumber)} / ${FormatUtils.formatCount(queueItems.size)}",
+                    style = MaterialTheme.typography.caption1,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryColor,
+                    maxLines = 1
+                )
+                if (previewTitle.isNotBlank()) {
+                    Text(
+                        text = previewTitle,
+                        style = MaterialTheme.typography.caption3,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}

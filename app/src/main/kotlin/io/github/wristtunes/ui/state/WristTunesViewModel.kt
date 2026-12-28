@@ -13,7 +13,6 @@ import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.api.SearchResults
-import io.github.wristtunes.data.api.SonicRadioHelper
 import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
@@ -31,8 +30,6 @@ import io.github.wristtunes.data.model.SavedServerConnection
 import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
-import io.github.wristtunes.data.offline.PlaylistDiffSync
-import io.github.wristtunes.data.offline.StorageGuard
 import io.github.wristtunes.data.repository.PinPollState
 import io.github.wristtunes.data.repository.ServerAuthRepository
 import io.github.wristtunes.data.repository.ServerSelectionResult
@@ -46,9 +43,6 @@ import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -62,44 +56,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
-
-sealed interface UiLoadState<out T> {
-    data object Idle : UiLoadState<Nothing>
-    data object Loading : UiLoadState<Nothing>
-    data class Loaded<T>(val data: T) : UiLoadState<T>
-    data class Error(val message: String) : UiLoadState<Nothing>
-}
-
-sealed interface AuthUiState {
-    data object Idle : AuthUiState
-    data object RequestingPin : AuthUiState
-    data class WaitingForLink(val challenge: PinChallenge) : AuthUiState
-    data object DiscoveringServers : AuthUiState
-    data object Linked : AuthUiState
-    data object NeedsServerSelection : AuthUiState
-    data class Error(val message: String) : AuthUiState
-}
-
-data class OfflineStorageUiState(
-    val usedBytes: Long = 0L,
-    val availableBytes: Long = 0L,
-    val trackCount: Int = 0,
-    val limit: OfflineStorageLimit = OfflineStorageLimit.FOUR_GB
-)
-
-data class PendingLteDownload(
-    val trackCount: Int,
-    val action: () -> Unit
-)
-
-data class TrackListPaginationState(
-    val isPlaylist: Boolean = false,
-    val playlistKey: String = "",
-    val totalCount: Int? = null,
-    val isLoadingMore: Boolean = false,
-    val loadMoreError: String? = null,
-    val hasMore: Boolean = false
-)
 
 class WristTunesViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -286,7 +242,23 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private var silentSyncJob: Job? = null
     private var collectionActionJob: Job? = null
     private var downloadCurrentJob: Job? = null
-    private val autoSyncedCollectionKeys = mutableSetOf<String>()
+    private val offlineDownloadCoordinator = OfflineDownloadCoordinator(
+        scope = viewModelScope,
+        ensureInitialized = container::ensureInitialized,
+        api = api,
+        authRepository = authRepository,
+        settingsRepository = settingsRepository,
+        offlineRepository = offlineRepository,
+        downloadController = downloadController,
+        isOnWifi = ::isOnWifiNetwork,
+        isOnCellular = ::isOnCellularNetwork,
+        onPromptLteDownload = { _pendingLteDownload.value = it },
+        onToast = { _toastMessage.value = it }
+    )
+    private val radioStationResolver = RadioStationResolver(
+        api = api,
+        authRepository = authRepository
+    )
     private var playlistsCacheKey: String? = null
     private var recentAlbumsCacheKey: String? = null
     private var artistsCacheKey: String? = null
@@ -346,46 +318,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         tracksToDownload: List<MediaTrack>,
         bypassLtePrompt: Boolean = false,
         onAllowed: () -> Unit
-    ) {
-        if (tracksToDownload.isEmpty()) return
-        viewModelScope.launch {
-            container.ensureInitialized()
-            val currentSettings = settingsRepository.settingsFlow.first()
-            val onWifi = isOnWifiNetwork()
-            val onCellular = isOnCellularNetwork()
-            if (StorageGuard.isBlockedByWifiOnly(
-                    isCellular = onCellular,
-                    isWifi = onWifi,
-                    wifiOnlyEnabled = currentSettings.downloadOnWifiOnly
-                )
-            ) {
-                _toastMessage.value = "Wi-Fi only enabled. Connect to Wi-Fi or turn off in Settings."
-                return@launch
-            }
-            val usedBytes = offlineRepository.usedBytesFlow.first()
-            val incomingEstimate = StorageGuard.estimateCollectionBytes(
-                tracks = tracksToDownload,
-                quality = currentSettings.downloadQuality
-            )
-            if (!StorageGuard.canDownload(usedBytes, incomingEstimate, currentSettings.offlineStorageLimit)) {
-                _toastMessage.value = "Storage limit reached (${currentSettings.offlineStorageLimit.shortLabel})"
-                return@launch
-            }
-            if (!bypassLtePrompt && StorageGuard.shouldWarnLargeLteDownload(
-                    isCellular = onCellular,
-                    trackCount = tracksToDownload.size,
-                    warnEnabled = currentSettings.warnLargeLteDownloads
-                )
-            ) {
-                _pendingLteDownload.value = PendingLteDownload(
-                    trackCount = tracksToDownload.size,
-                    action = onAllowed
-                )
-                return@launch
-            }
-            onAllowed()
-        }
-    }
+    ) = offlineDownloadCoordinator.runWithDownloadGuardrails(
+        tracksToDownload = tracksToDownload,
+        bypassLtePrompt = bypassLtePrompt,
+        onAllowed = onAllowed
+    )
 
     private fun opportunisticallyFlushPendingSync() {
         if (!settings.value.hasServerCredentials || !hasValidatedInternet()) return
@@ -638,7 +575,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             artistsCacheKey = null
             artistAlbumsCacheKey = null
             stationsCacheKey = null
-            autoSyncedCollectionKeys.clear()
+            offlineDownloadCoordinator.clearAutoSynced()
             _ratingOverrides.value = emptyMap()
             _playlistsState.value = UiLoadState.Idle
             _recentAlbumsState.value = UiLoadState.Idle
@@ -1098,36 +1035,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     return@launch
                 }
                 _toastMessage.value = "Starting Library Radio…"
-                val tracks = runCatching {
-                    authRepository.executeWithFailover { url, token ->
-                        val sectionId = ensureMusicSectionId(current, url, token)
-                        val stations = runCatching {
-                            api.getLibraryStations(url, token, sectionId)
-                        }.getOrDefault(emptyList())
-                        val libraryStation = stations.firstOrNull {
-                            it.title.contains("library", ignoreCase = true)
-                        } ?: stations.firstOrNull()
-                        val fromStation = if (libraryStation != null) {
-                            val queueUri = SonicRadioHelper.buildStationPlayQueueUri(
-                                current.activeServerId,
-                                libraryStation
-                            )
-                            runCatching {
-                                api.getTracksFromPlayQueue(url, token, queueUri, shuffle = true, includeRelated = true)
-                            }.getOrNull()?.takeIf { it.isNotEmpty() }
-                                ?: if (SonicRadioHelper.isSafeRelativePlexPath(libraryStation.key)) {
-                                    runCatching {
-                                        api.getTracksByRelativePath(url, token, libraryStation.key)
-                                    }.getOrNull()?.takeIf { it.isNotEmpty() }
-                                } else {
-                                    null
-                                }
-                        } else {
-                            null
-                        }
-                        fromStation ?: api.getRandomLibraryTracks(url, token, sectionId, limit = 100)
-                    }
-                }.getOrDefault(emptyList())
+                val tracks = radioStationResolver.resolveLibraryRadioTracks(
+                    current = current,
+                    ensureMusicSectionId = ::ensureMusicSectionId
+                )
 
                 if (tracks.isNotEmpty()) {
                     playbackController.playTracks(
@@ -1155,24 +1066,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             radioStartJob?.cancel()
             radioStartJob = viewModelScope.launch {
                 _toastMessage.value = "Starting ${station.title}…"
-                val tracks = runCatching {
-                    authRepository.executeWithFailover { url, token ->
-                        val queueUri = SonicRadioHelper.buildStationPlayQueueUri(current.activeServerId, station)
-                        val queueTracks = runCatching {
-                            api.getTracksFromPlayQueue(url, token, queueUri, shuffle = false, includeRelated = true)
-                        }.getOrNull()?.takeIf { it.isNotEmpty() }
-                        if (queueTracks != null) return@executeWithFailover queueTracks
-
-                        if (SonicRadioHelper.isSafeRelativePlexPath(station.key)) {
-                            val direct = runCatching {
-                                api.getTracksByRelativePath(url, token, station.key)
-                            }.getOrNull()?.takeIf { it.isNotEmpty() }
-                            if (direct != null) return@executeWithFailover direct
-                        }
-                        val sectionId = ensureMusicSectionId(current, url, token)
-                        api.getRandomLibraryTracks(url, token, sectionId, limit = 100)
-                    }
-                }.getOrDefault(emptyList())
+                val tracks = radioStationResolver.resolveStationTracks(
+                    current = current,
+                    station = station,
+                    ensureMusicSectionId = ::ensureMusicSectionId
+                )
 
                 if (tracks.isNotEmpty()) {
                     playbackController.playTracks(
@@ -1200,29 +1098,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             radioStartJob?.cancel()
             radioStartJob = viewModelScope.launch {
                 _toastMessage.value = "Starting Track Radio…"
-                val tracks = runCatching {
-                    authRepository.executeWithFailover { url, token ->
-                        val uri = SonicRadioHelper.buildTrackRadioUri(current.activeServerId, ratingKey)
-                        val fromPlayQueue = runCatching {
-                            api.getTracksFromPlayQueue(url, token, uri, shuffle = false, includeRelated = true)
-                        }.getOrNull()?.takeIf { it.size > 1 }
-                        if (fromPlayQueue != null) return@executeWithFailover fromPlayQueue
-
-                        val similar = runCatching {
-                            api.getSonicallySimilarTracks(url, token, ratingKey, limit = 50, maxDistance = 0.25f)
-                        }.getOrDefault(emptyList())
-                        if (similar.isNotEmpty()) {
-                            val seed = runCatching { api.getTrackMetadata(url, token, ratingKey) }.getOrNull()
-                            return@executeWithFailover if (seed != null && similar.none { it.ratingKey == seed.ratingKey }) {
-                                listOf(seed) + similar
-                            } else {
-                                similar
-                            }
-                        }
-                        val sectionId = ensureMusicSectionId(current, url, token)
-                        api.getRandomLibraryTracks(url, token, sectionId, limit = 50)
-                    }
-                }.getOrDefault(emptyList())
+                val tracks = radioStationResolver.resolveTrackRadioTracks(
+                    current = current,
+                    ratingKey = ratingKey,
+                    ensureMusicSectionId = ::ensureMusicSectionId
+                )
 
                 if (tracks.isNotEmpty()) {
                     playbackController.playTracks(
@@ -1605,23 +1485,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             playlistExpandJob?.cancel()
             collectionActionJob?.cancel()
             collectionActionJob = viewModelScope.launch {
-                val tracks = runCatching {
-                    authRepository.executeWithFailover { url, token ->
-                        val leaves = runCatching {
-                            api.getArtistTracks(url, token, artistKey)
-                        }.getOrDefault(emptyList())
-                        if (leaves.isNotEmpty()) return@executeWithFailover leaves
-                        val albums = api.getArtistAlbums(url, token, artistKey)
-                        coroutineScope {
-                            albums.map { album ->
-                                async {
-                                    runCatching { api.getAlbumTracks(url, token, album.ratingKey) }
-                                        .getOrDefault(emptyList())
-                                }
-                            }.awaitAll().flatten()
-                        }
-                    }
-                }.getOrDefault(emptyList())
+                val tracks = radioStationResolver.resolveArtistTracks(artistKey)
 
                 if (tracks.isEmpty()) {
                     _toastMessage.value = "No tracks found for artist"
@@ -1653,23 +1517,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             playlistExpandJob?.cancel()
             collectionActionJob?.cancel()
             collectionActionJob = viewModelScope.launch {
-                val tracks = runCatching {
-                    authRepository.executeWithFailover { url, token ->
-                        val sectionId = ensureMusicSectionId(current, url, token)
-                        val recentTracks = runCatching {
-                            api.getRecentlyAddedTracks(url, token, sectionId, limit = 100)
-                        }.getOrDefault(emptyList())
-                        if (recentTracks.isNotEmpty()) return@executeWithFailover recentTracks
-                        coroutineScope {
-                            loadedAlbums.take(10).map { album ->
-                                async {
-                                    runCatching { api.getAlbumTracks(url, token, album.ratingKey) }
-                                        .getOrDefault(emptyList())
-                                }
-                            }.awaitAll().flatten()
-                        }
-                    }
-                }.getOrDefault(emptyList())
+                val tracks = radioStationResolver.resolveRecentlyAddedTracks(
+                    current = current,
+                    loadedAlbums = loadedAlbums,
+                    ensureMusicSectionId = ::ensureMusicSectionId
+                )
 
                 if (tracks.isEmpty()) {
                     _toastMessage.value = "No recent tracks found"
@@ -1870,12 +1722,12 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun maybeAutoSyncPlaylistInBackground(playlistKey: String, title: String) {
         if (!settings.value.hasServerCredentials || playlistKey.isBlank()) return
         val collectionKey = OfflineCollectionEntity.playlistKey(playlistKey)
-        if (collectionKey in autoSyncedCollectionKeys) return
+        if (offlineDownloadCoordinator.isAutoSynced(collectionKey)) return
         silentSyncJob?.cancel()
         silentSyncJob = viewModelScope.launch {
             val isDownloadedPlaylist = offlineRepository.getTracksForCollection(collectionKey).isNotEmpty()
             if (!isDownloadedPlaylist) return@launch
-            autoSyncedCollectionKeys.add(collectionKey)
+            offlineDownloadCoordinator.markAutoSynced(collectionKey)
             val remoteTracks = runCatching {
                 fetchAllPlaylistTracks(playlistKey = playlistKey, initial = emptyList(), totalHint = null)
             }.getOrNull() ?: return@launch
@@ -1953,83 +1805,24 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         subtitle: String,
         remoteTracks: List<MediaTrack>,
         silent: Boolean = false
-    ) {
-        val localInCollection = offlineRepository.getTracksForCollection(collectionKey).map { it.ratingKey }
-        val validLocalKeys = withContext(Dispatchers.IO) {
-            offlineRepository.getAllOfflineTracks()
-                .filter { track ->
-                    val path = track.localFilePath
-                    !path.isNullOrBlank() && java.io.File(path).let { it.exists() && it.length() > 0L }
-                }
-                .map { it.ratingKey }
-                .toSet()
-        }
-
-        val diff = PlaylistDiffSync.compute(
-            localCollectionKeys = localInCollection,
-            allValidLocalTrackKeys = validLocalKeys,
-            remoteTracks = remoteTracks
-        )
-
-        val positionsByKey = diff.orderedEntries.toMap()
-
-        // Link existing local tracks + remove stale cross-refs atomically in Room without waking
-        // OfflineDownloadService; newly downloaded tracks add their cross-refs as they finish.
-        val existingOrdered = diff.orderedEntries.filter { (key, _) ->
-            key in validLocalKeys
-        }
-        offlineRepository.syncCollectionCrossRefsAndPrune(
-            collectionKey = collectionKey,
-            collectionType = collectionType,
-            newTitle = title,
-            newSubtitle = subtitle,
-            orderedKeys = existingOrdered,
-            toRemoveKeys = diff.toRemoveKeys
-        )
-
-        if (diff.toDownload.isNotEmpty()) {
-            val newWithPositions = diff.toDownload.mapNotNull { track ->
-                positionsByKey[track.ratingKey]?.let { pos -> track to pos }
-            }
-            runWithDownloadGuardrails(diff.toDownload, bypassLtePrompt = silent) {
-                downloadController.enqueueTracksWithPositions(
-                    collectionKey = collectionKey,
-                    collectionType = collectionType,
-                    collectionTitle = title,
-                    collectionSubtitle = subtitle,
-                    collectionTrackCount = diff.orderedEntries.size,
-                    tracksWithPositions = newWithPositions
-                )
-                if (!silent) {
-                    _toastMessage.value = "+${diff.addedCount} added, -${diff.removedCount} removed"
-                }
-            }
-        } else if (!silent && (diff.removedCount > 0 || diff.alreadyDownloadedElsewhere.isNotEmpty())) {
-            _toastMessage.value = "Synced (-${diff.removedCount}, linked ${diff.alreadyDownloadedElsewhere.size})"
-        } else if (!silent) {
-            _toastMessage.value = "Already in sync"
-        }
-    }
+    ) = offlineDownloadCoordinator.applyIncrementalDiffSync(
+        collectionKey = collectionKey,
+        collectionType = collectionType,
+        title = title,
+        subtitle = subtitle,
+        remoteTracks = remoteTracks,
+        silent = silent
+    )
 
     private suspend fun fetchAllPlaylistTracks(
         playlistKey: String,
         initial: List<MediaTrack>,
         totalHint: Int? = null
-    ): List<MediaTrack> = PlaylistPaginationHelper.collectAllPages(
+    ): List<MediaTrack> = offlineDownloadCoordinator.fetchAllPlaylistTracks(
+        playlistKey = playlistKey,
         initial = initial,
-        totalHint = totalHint,
-        pageSize = PlaylistPaginationHelper.DEFAULT_FULL_FETCH_PAGE_SIZE
-    ) { start, size ->
-        authRepository.executeWithFailover { url, token ->
-            api.getPlaylistTracksPage(
-                baseUrl = url,
-                token = token,
-                playlistRatingKey = playlistKey,
-                start = start,
-                size = size
-            )
-        }
-    }
+        totalHint = totalHint
+    )
 
     fun deleteOfflineCollection(collectionKey: String) {
         viewModelScope.launch {

@@ -45,7 +45,15 @@ Requires **JDK 25** (e.g., Android Studio's embedded JBR), **Android SDK Platfor
 
 ```bash
 # Optionally copy local.properties.example -> local.properties for debug dev server seeding
-./gradlew testDebugUnitTest lintDebug lintRelease assembleRelease
+
+# Dual-flavor unit tests and release lint
+./gradlew testGithubDebugUnitTest testPlayDebugUnitTest lintGithubRelease lintPlayRelease
+
+# GitHub sideload APK (includes optional in-app self-updater)
+./gradlew assembleGithubRelease
+
+# Google Play App Bundle (omits self-updater and REQUEST_INSTALL_PACKAGES)
+./gradlew bundlePlayRelease
 ```
 
 Signed GitHub Releases publish automatically via `.github/workflows/release.yml` when pushing a `vX.Y.Z` tag (configure `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD` secrets).

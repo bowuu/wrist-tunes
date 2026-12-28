@@ -151,8 +151,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.lifecycle.service)
-    implementation(libs.androidx.concurrent.futures.ktx)
 
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
@@ -164,8 +162,6 @@ dependencies {
 
     implementation(libs.horologist.compose.layout)
     implementation(libs.horologist.compose.material)
-    implementation(libs.horologist.media)
-    implementation(libs.horologist.media.ui)
     implementation(libs.horologist.audio)
     implementation(libs.horologist.audio.ui)
     implementation(libs.horologist.tiles)
