@@ -3,13 +3,16 @@ package io.github.wristtunes.data.offline
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.StreamQuality
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.UUID
 
 class OfflineTrackResolverTest {
 
@@ -193,5 +196,55 @@ class OfflineTrackResolverTest {
         } finally {
             tempFile.delete()
         }
+    }
+
+    @Test
+    fun `default transcode session id is a fresh random uuid per resolve while cache key stays stable`() = runTest {
+        val resolver = OfflineTrackResolver(
+            lookup = OfflineTrackLookup { null },
+            fileExists = { false }
+        )
+        val track = MediaTrack(
+            ratingKey = "777",
+            title = "Midnight Drift",
+            artist = "Echo Harbor",
+            album = "Night Drive",
+            partKey = "/library/parts/7770/file.flac",
+            container = "flac",
+            audioCodec = "flac",
+            bitrateKbps = 950
+        )
+
+        val first = resolver.resolve(
+            track = track,
+            offlineOnly = false,
+            baseUrl = "https://media.example.test:32400",
+            streamQuality = StreamQuality.HIGH
+        ) as ResolvedPlaybackSource.RemoteStream
+        val second = resolver.resolve(
+            track = track,
+            offlineOnly = false,
+            baseUrl = "https://media.example.test:32400",
+            streamQuality = StreamQuality.HIGH
+        ) as ResolvedPlaybackSource.RemoteStream
+
+        val firstUrl = first.url.toHttpUrl()
+        val secondUrl = second.url.toHttpUrl()
+        val firstSession = firstUrl.queryParameter("session")
+        val secondSession = secondUrl.queryParameter("session")
+        val legacyDeterministic = "wt-${track.ratingKey}-${StreamQuality.HIGH.maxBitrateKbps}"
+
+        assertNotNull(firstSession)
+        assertNotNull(secondSession)
+        assertNotEquals(firstSession, secondSession)
+        assertNotEquals(legacyDeterministic, firstSession)
+        assertNotEquals(legacyDeterministic, secondSession)
+        assertEquals(firstSession, UUID.fromString(firstSession).toString())
+        assertEquals(secondSession, UUID.fromString(secondSession).toString())
+        assertEquals(first.cacheKey, second.cacheKey)
+        assertFalse(first.url.contains("X-Plex-Token"))
+        assertFalse(second.url.contains("X-Plex-Token"))
+        assertNull(firstUrl.queryParameter("X-Plex-Token"))
+        assertNull(secondUrl.queryParameter("X-Plex-Token"))
     }
 }

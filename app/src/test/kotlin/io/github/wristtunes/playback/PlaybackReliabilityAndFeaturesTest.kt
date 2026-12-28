@@ -8,10 +8,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.AppSettings
 import java.io.IOException
+import java.net.SocketTimeoutException
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.data.offline.StorageGuard
 import io.github.wristtunes.data.offline.WristTunesDatabase
@@ -304,5 +306,121 @@ class PlaybackReliabilityAndFeaturesTest {
         assertTrue(refreshed.contains("maxAudioBitrate=192"))
         assertFalse(refreshed.contains("X-Plex-Token"))
         assertNull(MediaUrlBuilder.replaceQueryParameter("file:///offline/1.ogg", "session", "x"))
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    @Test
+    fun `shouldRetryLoadError disables loader retries for live transcode urls and preserves direct play rules`() {
+        val opusUrl = "https://host.example.test:32400/music/:/transcode/universal/start.ogg?path=%2Flibrary%2Fmetadata%2F1&session=s1"
+        val mp3Url = "https://host.example.test:32400/music/:/transcode/universal/start.mp3?path=%2Flibrary%2Fmetadata%2F1&session=s2"
+        val mixedCaseTranscodeUrl = "https://host.example.test:32400/MUSIC/:/Transcode/Universal/start.ogg?path=%2Flibrary%2Fmetadata%2F1&session=s3"
+        val directUrl = "https://host.example.test:32400/library/parts/1/file.flac"
+
+        val ioErr = IOException("connection reset")
+        val timeoutErr = SocketTimeoutException("read timed out")
+        // Android stub jar returns null for Uri.EMPTY in plain JVM tests, so construct
+        // InvalidResponseCodeException via reflection with a null DataSpec (no Unsafe needed).
+        val invalidResponseCtor = HttpDataSource.InvalidResponseCodeException::class.java.getConstructor(
+            Int::class.javaPrimitiveType,
+            String::class.java,
+            IOException::class.java,
+            Map::class.java,
+            androidx.media3.datasource.DataSpec::class.java,
+            ByteArray::class.java
+        )
+        fun httpErr(code: Int): HttpDataSource.InvalidResponseCodeException =
+            invalidResponseCtor.newInstance(
+                code,
+                "HTTP $code",
+                null,
+                emptyMap<String, List<String>>(),
+                null,
+                ByteArray(0)
+            )
+
+        // Live universal transcode URLs must never auto-retry in Media3 Loader (avoids silent reset to 0:00).
+        for (err in listOf(ioErr, timeoutErr, httpErr(503))) {
+            assertFalse(NetworkRetryBackoff.shouldRetryLoadError(err, opusUrl, opusUrl))
+            assertFalse(NetworkRetryBackoff.shouldRetryLoadError(err, mp3Url, mp3Url))
+            assertFalse(NetworkRetryBackoff.shouldRetryLoadError(err, mixedCaseTranscodeUrl, mixedCaseTranscodeUrl))
+            // Redirect mismatch where only requestUri OR only resolvedUri is a transcode URL.
+            assertFalse(NetworkRetryBackoff.shouldRetryLoadError(err, opusUrl, directUrl))
+            assertFalse(NetworkRetryBackoff.shouldRetryLoadError(err, directUrl, mp3Url))
+            assertFalse(NetworkRetryBackoff.shouldRetryLoadError(err, opusUrl, null))
+            assertFalse(NetworkRetryBackoff.shouldRetryLoadError(err, null, mixedCaseTranscodeUrl))
+        }
+
+        // Direct Play URLs keep normal retry behavior for transient IO and HTTP 503 errors.
+        assertTrue(NetworkRetryBackoff.shouldRetryLoadError(ioErr, directUrl, directUrl))
+        assertTrue(NetworkRetryBackoff.shouldRetryLoadError(timeoutErr, directUrl, directUrl))
+        assertTrue(NetworkRetryBackoff.shouldRetryLoadError(httpErr(503), directUrl, directUrl))
+
+        // Direct Play URLs still skip retries for parser, file, and non-retryable 4xx errors.
+        val parseErr = ParserException.createForMalformedContainer("corrupt flac", null)
+        val fileErr = FileDataSource.FileDataSourceException(IOException("missing"), 0)
+        assertFalse(NetworkRetryBackoff.shouldRetryLoadError(parseErr, directUrl, directUrl))
+        assertFalse(NetworkRetryBackoff.shouldRetryLoadError(fileErr, directUrl, directUrl))
+        for (code in listOf(400, 401, 403, 404, 405, 410)) {
+            assertFalse(NetworkRetryBackoff.shouldRetryLoadError(httpErr(code), directUrl, directUrl))
+        }
+    }
+
+    @Test
+    fun `isNetworkRetryEligible allows unvalidated active transports and blocks offline or suspended`() {
+        // Truly offline / airplane mode: never spin retry timers.
+        assertFalse(
+            NetworkRetryBackoff.isNetworkRetryEligible(
+                hasActiveNetwork = false,
+                hasValidatedInternet = false,
+                hasUsableTransport = false,
+                isNotSuspended = false
+            )
+        )
+        assertFalse(
+            NetworkRetryBackoff.isNetworkRetryEligible(
+                hasActiveNetwork = false,
+                hasValidatedInternet = true,
+                hasUsableTransport = true,
+                isNotSuspended = true
+            )
+        )
+
+        // Validated internet always permits bounded backoff retries.
+        assertTrue(
+            NetworkRetryBackoff.isNetworkRetryEligible(
+                hasActiveNetwork = true,
+                hasValidatedInternet = true,
+                hasUsableTransport = false,
+                isNotSuspended = false
+            )
+        )
+
+        // Active, non-suspended BT-proxy or LAN-only Wi-Fi without VALIDATED still permits retries.
+        assertTrue(
+            NetworkRetryBackoff.isNetworkRetryEligible(
+                hasActiveNetwork = true,
+                hasValidatedInternet = false,
+                hasUsableTransport = true,
+                isNotSuspended = true
+            )
+        )
+
+        // Suspended network or non-usable transport waits for ConnectivityManager callback.
+        assertFalse(
+            NetworkRetryBackoff.isNetworkRetryEligible(
+                hasActiveNetwork = true,
+                hasValidatedInternet = false,
+                hasUsableTransport = true,
+                isNotSuspended = false
+            )
+        )
+        assertFalse(
+            NetworkRetryBackoff.isNetworkRetryEligible(
+                hasActiveNetwork = true,
+                hasValidatedInternet = false,
+                hasUsableTransport = false,
+                isNotSuspended = true
+            )
+        )
     }
 }

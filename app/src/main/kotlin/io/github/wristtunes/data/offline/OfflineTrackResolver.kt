@@ -4,6 +4,7 @@ import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.StreamQuality
 import java.io.File
+import java.util.UUID
 
 sealed interface ResolvedPlaybackSource {
     /** Local file stored on watch flash; playback MUST bypass all network clients. */
@@ -57,7 +58,7 @@ class OfflineTrackResolver(
         offlineOnly: Boolean,
         baseUrl: String,
         streamQuality: StreamQuality,
-        sessionId: String = MediaUrlBuilder.deterministicSessionId(track.ratingKey, streamQuality.maxBitrateKbps),
+        sessionId: String = UUID.randomUUID().toString(),
         clientIdentifier: String? = null
     ): ResolvedPlaybackSource {
         // 1. Trust inline local path first if present on disk (zero DB + zero network).

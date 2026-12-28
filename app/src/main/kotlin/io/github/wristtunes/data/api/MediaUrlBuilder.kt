@@ -62,12 +62,6 @@ object MediaUrlBuilder {
     private const val DEFAULT_FALLBACK_BITRATE_KBPS = 192
     private const val DIRECT_PLAY_BITRATE_TOLERANCE_KBPS = 16
 
-    fun deterministicSessionId(ratingKey: String, maxBitrateKbps: Int?): String {
-        val safeKey = ratingKey.trim().ifBlank { "unknown" }
-        val tier = maxBitrateKbps?.toString() ?: "orig"
-        return "wt-$safeKey-$tier"
-    }
-
     val NATIVE_LOSSY_CODECS: Set<String> = setOf("opus", "aac", "mp3", "ogg", "vorbis")
     val LOSSLESS_CODECS: Set<String> = setOf(
         "flac", "alac", "wav", "aiff", "aif", "dsd", "dsf", "dff", "ape", "wv", "pcm"

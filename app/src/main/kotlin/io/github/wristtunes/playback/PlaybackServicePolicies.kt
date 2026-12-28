@@ -7,6 +7,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.ShuffleOrder
+import io.github.wristtunes.data.api.MediaUrlBuilder
 import java.io.IOException
 import kotlin.random.Random
 
@@ -34,6 +35,39 @@ internal object NetworkRetryBackoff {
             return false
         }
         return causes.none { it is FileDataSource.FileDataSourceException || it is ParserException }
+    }
+
+    /**
+     * Disables Media3 Loader auto-retries for live Plex universal transcode URLs so stream drops
+     * surface immediately to `onPlayerError` for offset-aware recovery (`offset=` + fresh session)
+     * instead of silently resetting to 0:00 inside `ProgressiveMediaPeriod`.
+     */
+    fun shouldRetryLoadError(
+        cause: Throwable?,
+        requestUri: String?,
+        resolvedUri: String?
+    ): Boolean {
+        if ((!requestUri.isNullOrBlank() && MediaUrlBuilder.isUniversalTranscodeUrl(requestUri)) ||
+            (!resolvedUri.isNullOrBlank() && MediaUrlBuilder.isUniversalTranscodeUrl(resolvedUri))
+        ) {
+            return false
+        }
+        return isRetryableLoadError(cause)
+    }
+
+    /**
+     * Allows bounded `onPlayerError` retries on active, non-suspended networks (including Wear OS
+     * BT-proxy and LAN-only Wi-Fi that may lack `NET_CAPABILITY_VALIDATED`) while avoiding doomed
+     * retry timers when the watch is truly offline or has no usable transport.
+     */
+    fun isNetworkRetryEligible(
+        hasActiveNetwork: Boolean,
+        hasValidatedInternet: Boolean,
+        hasUsableTransport: Boolean,
+        isNotSuspended: Boolean
+    ): Boolean {
+        if (!hasActiveNetwork) return false
+        return hasValidatedInternet || (hasUsableTransport && isNotSuspended)
     }
 }
 

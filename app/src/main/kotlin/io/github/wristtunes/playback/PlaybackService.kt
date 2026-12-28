@@ -99,6 +99,8 @@ class PlaybackService : MediaLibraryService() {
     @Volatile
     private var lastNetworkWasValidated: Boolean = false
     @Volatile
+    private var lastNetworkWasRetryable: Boolean = false
+    @Volatile
     private var loudnessLevelingEnabled: Boolean = true
     private var pendingNetworkRetryMediaId: String? = null
     private var pendingNetworkRetryPositionMs: Long = 0L
@@ -142,13 +144,16 @@ class PlaybackService : MediaLibraryService() {
         override fun onAvailable(network: Network) {
             val previous = activeNetwork
             val switched = previous != null && previous != network
+            val restoredFromOffline = previous == null
             activeNetwork = network
             val caps = runCatching { connectivityManager.getNetworkCapabilities(network) }.getOrNull()
             val isValidated = caps?.let {
                 it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             } ?: false
+            val isRetryable = isRetryableCapabilities(caps)
             lastNetworkWasValidated = isValidated
+            lastNetworkWasRetryable = isRetryable
             serviceScope.launch {
                 if (switched) {
                     app.container.httpClient.connectionPool.evictAll()
@@ -159,7 +164,7 @@ class PlaybackService : MediaLibraryService() {
                 withContext(Dispatchers.Main.immediate) {
                     if (!::player.isInitialized) return@withContext
                     updateWakeModeFor(player.currentMediaItem)
-                    if (switched || isValidated) {
+                    if (switched || isValidated || (restoredFromOffline && isRetryable)) {
                         retryPendingStreamAfterNetworkSwitch(network)
                     }
                 }
@@ -170,8 +175,11 @@ class PlaybackService : MediaLibraryService() {
             if (network != activeNetwork) return
             val isValidated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                 networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            val isRetryable = isRetryableCapabilities(networkCapabilities)
             val regainedInternet = isValidated && !lastNetworkWasValidated
+            val regainedRetryable = isRetryable && !lastNetworkWasRetryable
             lastNetworkWasValidated = isValidated
+            lastNetworkWasRetryable = isRetryable
             serviceScope.launch {
                 if (regainedInternet) {
                     app.container.httpClient.connectionPool.evictAll()
@@ -183,7 +191,7 @@ class PlaybackService : MediaLibraryService() {
                     }
                     if (::player.isInitialized) {
                         updateWakeModeFor(player.currentMediaItem)
-                        if (regainedInternet) {
+                        if (regainedInternet || regainedRetryable) {
                             retryPendingStreamAfterNetworkSwitch(network)
                         }
                     }
@@ -203,6 +211,7 @@ class PlaybackService : MediaLibraryService() {
                 it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             } ?: false
+            lastNetworkWasRetryable = isRetryableCapabilities(caps)
             serviceScope.launch(Dispatchers.Main.immediate) {
                 retriedOnNetwork = null
                 if (::player.isInitialized) {
@@ -219,10 +228,13 @@ class PlaybackService : MediaLibraryService() {
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         activeNetwork = connectivityManager.activeNetwork
         lastNetworkWasValidated = hasValidatedInternet()
+        lastNetworkWasRetryable = hasRetryableNetwork()
 
         val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(MIN_LOADABLE_RETRY_COUNT) {
             override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-                if (!NetworkRetryBackoff.isRetryableLoadError(loadErrorInfo.exception)) {
+                val requestUri = loadErrorInfo.loadEventInfo.dataSpec.uri.toString()
+                val resolvedUri = loadErrorInfo.loadEventInfo.uri.toString()
+                if (!NetworkRetryBackoff.shouldRetryLoadError(loadErrorInfo.exception, requestUri, resolvedUri)) {
                     return C.TIME_UNSET
                 }
                 val base = NetworkRetryBackoff.delayForAttemptMs((loadErrorInfo.errorCount - 1).coerceAtLeast(0))
@@ -405,7 +417,11 @@ class PlaybackService : MediaLibraryService() {
                             return
                         }
                         // Guard against premature EOS on Plex live-transcode streams stalling the queue.
-                        if (player.playWhenReady && player.hasNextMediaItem()) {
+                        if (player.playWhenReady &&
+                            player.repeatMode != Player.REPEAT_MODE_ONE &&
+                            player.hasNextMediaItem() &&
+                            player.nextMediaItemIndex != player.currentMediaItemIndex
+                        ) {
                             player.seekToNextMediaItem()
                             player.prepare()
                             player.play()
@@ -772,9 +788,9 @@ class PlaybackService : MediaLibraryService() {
         }
         pendingNetworkRetryMediaId = mediaId
         pendingNetworkRetryPositionMs = positionMs.coerceAtLeast(0L)
-        // Avoid spinning doomed retry timers in LTE dead zones; ConnectivityManager callbacks
-        // will immediately resume the pending stream once validated internet returns.
-        if (!hasValidatedInternet()) {
+        // Avoid spinning doomed retry timers when truly offline (no active usable transport);
+        // ConnectivityManager callbacks resume the pending stream once a network returns or validates.
+        if (!hasRetryableNetwork()) {
             cancelNetworkRetryJob()
             return
         }
@@ -789,7 +805,7 @@ class PlaybackService : MediaLibraryService() {
                 if (current.mediaId != mediaId ||
                     StreamCacheKeys.isLocalScheme(current.localConfiguration?.uri?.scheme) ||
                     player.playerError == null ||
-                    !hasValidatedInternet()
+                    !hasRetryableNetwork()
                 ) {
                     return@withContext
                 }
@@ -884,10 +900,12 @@ class PlaybackService : MediaLibraryService() {
         val uri = item.localConfiguration?.uri?.toString().orEmpty()
         val extras = item.mediaMetadata.extras
         val hasOffset = (extras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L) > 0L
+        val hasRefreshedFlag = extras?.containsKey(EXTRA_REFRESHED_TRANSCODE_SESSION) == true
         val cleanUri = MediaUrlBuilder.clearTranscodeOffset(uri)
-        if (!hasOffset && cleanUri == null) return item
+        if (!hasOffset && !hasRefreshedFlag && cleanUri == null) return item
         val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
             putLong(EXTRA_STREAM_OFFSET_MS, 0L)
+            remove(EXTRA_REFRESHED_TRANSCODE_SESSION)
         }
         return item.buildUpon()
             .apply { if (cleanUri != null) setUri(cleanUri.toUri()) }
@@ -1147,6 +1165,31 @@ class PlaybackService : MediaLibraryService() {
         caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }.getOrDefault(false)
+
+    private fun hasRetryableNetwork(): Boolean = runCatching {
+        val network = connectivityManager.activeNetwork ?: return@runCatching false
+        val caps = connectivityManager.getNetworkCapabilities(network) ?: return@runCatching false
+        isRetryableCapabilities(caps)
+    }.getOrDefault(false)
+
+    private fun isRetryableCapabilities(caps: NetworkCapabilities?): Boolean {
+        if (caps == null) return false
+        val hasValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val hasUsableTransport =
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        val isNotSuspended = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+        return NetworkRetryBackoff.isNetworkRetryEligible(
+            hasActiveNetwork = true,
+            hasValidatedInternet = hasValidated,
+            hasUsableTransport = hasUsableTransport,
+            isNotSuspended = isNotSuspended
+        )
+    }
 
     private fun isCurrentItemRemote(): Boolean {
         if (!::player.isInitialized) return false
