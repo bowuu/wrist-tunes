@@ -306,6 +306,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onAppForeground() {
+        playbackController.connect()
         playbackController.setUiActive(true)
         appUpdater.maybeAutoCheckOnForeground(hasValidatedInternet = ::hasValidatedInternet)
         opportunisticallyFlushPendingSync()

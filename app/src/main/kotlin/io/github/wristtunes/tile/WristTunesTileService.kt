@@ -25,9 +25,12 @@ import androidx.wear.tiles.TileBuilders
 import com.google.android.horologist.tiles.SuspendingTileService
 import io.github.wristtunes.MainActivity
 import io.github.wristtunes.WristTunesApp
+import io.github.wristtunes.complication.NowPlayingSnapshot
+import io.github.wristtunes.complication.NowPlayingSnapshotHolder
 import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.playback.PlaybackService
+import io.github.wristtunes.playback.PlaybackUiState
 import kotlinx.coroutines.flow.first
 
 data class TilePlaylistItem(
@@ -83,6 +86,31 @@ object TilePlaylistSelector {
 }
 
 /**
+ * Resolves the Quick Walk Launch Tile header title snapshot-first so passive tile refreshes
+ * prefer in-memory [NowPlayingSnapshotHolder] state over live controller UI state and
+ * persisted DataStore fallbacks without binding `PlaybackService`.
+ */
+internal object TileHeaderTitleResolver {
+    fun resolveTitle(
+        snapshot: NowPlayingSnapshot?,
+        livePlayback: PlaybackUiState?,
+        persistedTitle: String
+    ): String {
+        val snapshotTitle = snapshot
+            ?.takeIf { it.hasActiveItem && it.title.isNotBlank() }
+            ?.title
+        if (snapshotTitle != null) return snapshotTitle
+
+        val liveTitle = livePlayback
+            ?.takeIf { it.hasActiveItem && it.title.isNotBlank() }
+            ?.title
+        if (liveTitle != null) return liveTitle
+
+        return persistedTitle
+    }
+}
+
+/**
  * Material 3 Expressive "Quick Walk Launch" Wear OS Tile:
  * - Header: `"Resume: <Title>"` (opens Player & resumes playback)
  * - Row 1: `[Shuffle]` (zero-network offline shuffle) & `[Radio]` (1-tap Library Radio)
@@ -101,6 +129,14 @@ class WristTunesTileService : SuspendingTileService() {
     override suspend fun tileRequest(
         requestParams: RequestBuilders.TileRequest
     ): TileBuilders.Tile {
+        // Check the synchronous in-memory snapshot first so passive tile refreshes avoid
+        // unnecessary playback-state reads and never trigger PlaybackService startup.
+        val snapshot = NowPlayingSnapshotHolder.get()
+        val livePlayback = if (snapshot?.hasActiveItem == true && snapshot.title.isNotBlank()) {
+            null
+        } else {
+            app.container.playbackController.uiState.value
+        }
         val settings = app.container.settingsRepository.settingsFlow.first()
         val collections = app.container.offlineRepository.collectionsFlow.first()
         val topPlaylists = TilePlaylistSelector.selectPlaylists(
@@ -110,10 +146,11 @@ class WristTunesTileService : SuspendingTileService() {
             maxItems = 2
         )
 
-        val livePlayback = app.container.playbackController.uiState.value
-        val lastTitle = livePlayback.title
-            .takeIf { livePlayback.hasActiveItem && it.isNotBlank() }
-            ?: settings.lastPlayedTitle
+        val lastTitle = TileHeaderTitleResolver.resolveTitle(
+            snapshot = snapshot,
+            livePlayback = livePlayback,
+            persistedTitle = settings.lastPlayedTitle
+        )
         val headerLabel = if (lastTitle.isNotBlank()) {
             "Resume: ${truncateLabel(lastTitle, 20)}"
         } else {

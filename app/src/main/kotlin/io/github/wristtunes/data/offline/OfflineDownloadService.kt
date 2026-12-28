@@ -22,6 +22,8 @@ import io.github.wristtunes.data.api.ProtocolHeaders
 import io.github.wristtunes.data.api.StreamUrlPlan
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.network.WifiNetworkBinder
+import io.github.wristtunes.data.network.WifiNetworkLease
 import io.github.wristtunes.data.repository.ServerAuthRepository
 import io.github.wristtunes.playback.StreamCacheKeys
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
@@ -315,6 +317,8 @@ class OfflineDownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var workerJob: Job? = null
     private val activeCall = AtomicReference<Call?>(null)
+    private val activeWifiLease = AtomicReference<WifiNetworkLease?>(null)
+    private val wifiNetworkBinder by lazy { WifiNetworkBinder(applicationContext) }
 
     @Volatile
     private var latestStartId: Int = 0
@@ -378,6 +382,7 @@ class OfflineDownloadService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         controller.cancelForTimeout()
         activeCall.getAndSet(null)?.cancel()
+        releaseWifiLease()
         workerJob?.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
@@ -385,12 +390,18 @@ class OfflineDownloadService : Service() {
 
     override fun onDestroy() {
         activeCall.getAndSet(null)?.cancel()
+        releaseWifiLease()
         workerJob?.cancel()
         scope.cancel()
         super.onDestroy()
     }
 
+    private fun releaseWifiLease() {
+        activeWifiLease.getAndSet(null)?.release()
+    }
+
     private suspend fun processQueue(runGeneration: Long) {
+        var wifiUnavailableThisRun = false
         try {
             app.container.ensureInitialized()
             offlineRepository.cleanupStalePartFiles()
@@ -407,7 +418,13 @@ class OfflineDownloadService : Service() {
                 )
 
                 try {
-                    downloadTask(task, runGeneration, trackLabel)
+                    downloadTask(
+                        task = task,
+                        runGeneration = runGeneration,
+                        trackLabel = trackLabel,
+                        wifiUnavailableThisRun = wifiUnavailableThisRun,
+                        onWifiUnavailable = { wifiUnavailableThisRun = true }
+                    )
                     controller.markTaskFinished(runGeneration)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -427,6 +444,7 @@ class OfflineDownloadService : Service() {
                 }
             }
         } finally {
+            releaseWifiLease()
             controller.releaseWorker(runGeneration)
             WristTunesSurfaceUpdater.requestTileUpdate(this@OfflineDownloadService)
             if (!controller.isCancelRequested(runGeneration)) {
@@ -442,7 +460,9 @@ class OfflineDownloadService : Service() {
     private suspend fun downloadTask(
         task: DownloadTask,
         runGeneration: Long,
-        trackLabel: String
+        trackLabel: String,
+        wifiUnavailableThisRun: Boolean,
+        onWifiUnavailable: () -> Unit
     ) {
         val settings = settingsRepository.settingsFlow.first()
         require(settings.hasServerCredentials) { "Not signed in to a media server." }
@@ -467,24 +487,58 @@ class OfflineDownloadService : Service() {
             return
         }
 
-        // Enforce Wi-Fi-only guard so queued batches stop cleanly if watch drops to cellular LTE.
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val activeCaps = cm?.activeNetwork?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
-        val isWifi = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        val isCellular = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-        if (StorageGuard.isBlockedByWifiOnly(isCellular, isWifi, settings.downloadOnWifiOnly)) {
-            throw BatchAbortDownloadException("Paused: Wi-Fi only is enabled")
-        }
-
-        // Enforce Offline Storage Limit before pulling any new bytes over network/cache.
+        // Enforce Offline Storage Limit before waking Wi-Fi or pulling any new bytes over network/cache.
         val usedBytes = offlineRepository.usedBytesFlow.first()
         val estimateBytes = StorageGuard.estimateTrackBytes(task.track, quality)
         if (!StorageGuard.canDownload(usedBytes, estimateBytes, settings.offlineStorageLimit)) {
             throw BatchAbortDownloadException("Storage cap (${settings.offlineStorageLimit.shortLabel}) reached")
         }
 
+        // Explicitly request TRANSPORT_WIFI (without requiring NET_CAPABILITY_VALIDATED so LAN
+        // servers stay reachable) before enforcing Wi-Fi-only guard, because Wear OS often leaves
+        // Wi-Fi asleep until requested. If unavailable or timed out, fall back to default transport
+        // unless Wi-Fi-only blocks cellular downloads.
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val preAcquireCaps = cm?.activeNetwork
+            ?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
+        val preAcquireIsWifi = preAcquireCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val preAcquireIsCellular = preAcquireCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+
+        var wifiLease = activeWifiLease.get()
+        if (wifiLease == null && !wifiUnavailableThisRun && !preAcquireIsWifi) {
+            val acquired = wifiNetworkBinder.acquire(
+                baseClient = httpClient,
+                timeoutMs = WifiNetworkBinder.DEFAULT_ACQUIRE_TIMEOUT_MS,
+                requireValidated = false
+            )
+            if (acquired != null) {
+                if (!currentCoroutineContext().isActive || controller.isCancelRequested(runGeneration)) {
+                    acquired.release()
+                    throw CancellationException("Download cancelled")
+                }
+                activeWifiLease.getAndSet(acquired)?.release()
+                wifiLease = acquired
+            } else {
+                onWifiUnavailable()
+            }
+        }
+
+        val effectiveCaps = if (wifiLease == null && !preAcquireIsWifi) {
+            cm?.activeNetwork?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
+        } else {
+            preAcquireCaps
+        }
+        val isWifi = wifiLease != null ||
+            effectiveCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val isCellular = effectiveCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true ||
+            (effectiveCaps == null && preAcquireIsCellular)
+        if (StorageGuard.isBlockedByWifiOnly(isCellular, isWifi, settings.downloadOnWifiOnly)) {
+            throw BatchAbortDownloadException("Paused: Wi-Fi only is enabled")
+        }
+
         val triedBaseUrls = mutableSetOf<String>()
         var currentBaseUrl = MediaUrlBuilder.normalizeBaseUrl(settings.activeBaseUrl)
+        var retriedWithoutWifiLease = false
         var downloaded: DownloadedAudioFile
 
         while (true) {
@@ -510,6 +564,30 @@ class OfflineDownloadService : Service() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Exception) {
+                if (!controller.isCancelRequested(runGeneration) &&
+                    err is IOException &&
+                    err !is MediaServerApiException &&
+                    activeWifiLease.get() != null
+                ) {
+                    releaseWifiLease()
+                    onWifiUnavailable()
+                    val postDropCaps = cm?.activeNetwork
+                        ?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
+                    val postDropWifi = postDropCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                    val postDropCellular = postDropCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+                    if (StorageGuard.isBlockedByWifiOnly(
+                            postDropCellular,
+                            postDropWifi,
+                            settings.downloadOnWifiOnly
+                        )
+                    ) {
+                        throw BatchAbortDownloadException("Paused: Wi-Fi only is enabled")
+                    }
+                    if (!retriedWithoutWifiLease) {
+                        retriedWithoutWifiLease = true
+                        continue
+                    }
+                }
                 if (!controller.isCancelRequested(runGeneration) &&
                     ServerAuthRepository.isFailoverEligible(err)
                 ) {
@@ -683,7 +761,8 @@ class OfflineDownloadService : Service() {
             .header(ProtocolHeaders.ACCEPT, "*/*")
             .get()
             .build()
-        val call = httpClient.newCall(request)
+        val activeClient = activeWifiLease.get()?.client ?: httpClient
+        val call = activeClient.newCall(request)
         activeCall.set(call)
         val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
             if (cause != null) {
@@ -777,7 +856,8 @@ class OfflineDownloadService : Service() {
             .header(ProtocolHeaders.ACCEPT, "image/*")
             .get()
             .build()
-        val call = httpClient.newCall(req)
+        val activeClient = activeWifiLease.get()?.client ?: httpClient
+        val call = activeClient.newCall(req)
         activeCall.set(call)
         val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
             if (cause != null) {

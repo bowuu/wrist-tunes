@@ -5,14 +5,12 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Build
 import android.provider.Settings
 import androidx.core.net.toUri
 import io.github.wristtunes.BuildConfig
+import io.github.wristtunes.data.network.WifiNetworkBinder
+import io.github.wristtunes.data.network.WifiNetworkLease
 import io.github.wristtunes.data.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,16 +23,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
 
 /**
  * Streams signed APKs from GitHub Releases directly into Android's [PackageInstaller]
@@ -52,6 +45,7 @@ class AppSelfUpdater(
     private val allowInsecureHttp: Boolean = false
 ) : AppUpdater {
     private val appContext = context.applicationContext
+    private val wifiNetworkBinder = WifiNetworkBinder(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isBusy = AtomicBoolean(false)
     private var autoCheckJob: Job? = null
@@ -207,24 +201,17 @@ class AppSelfUpdater(
             var sessionId = -1
             var committed = false
             var wifiLease: WifiNetworkLease? = null
-            var wifiPool: ConnectionPool? = null
 
             try {
                 _state.value = UpdateState.Downloading(release, 0f)
 
-                val acquiredWifiLease = acquireWifiNetwork()
+                val acquiredWifiLease = wifiNetworkBinder.acquire(
+                    baseClient = httpClient,
+                    timeoutMs = WifiNetworkBinder.DEFAULT_ACQUIRE_TIMEOUT_MS,
+                    requireValidated = true
+                )
                 wifiLease = acquiredWifiLease
-                val activeClient = if (acquiredWifiLease != null) {
-                    val pool = ConnectionPool(1, 30, TimeUnit.SECONDS)
-                    wifiPool = pool
-                    httpClient.newBuilder()
-                        .socketFactory(acquiredWifiLease.network.socketFactory)
-                        .dns { host -> acquiredWifiLease.network.getAllByName(host).toList() }
-                        .connectionPool(pool)
-                        .build()
-                } else {
-                    httpClient
-                }
+                val activeClient = acquiredWifiLease?.client ?: httpClient
 
                 // Clear stale/orphaned sessions so interrupted updates never leak watch storage.
                 abandonStaleSessions(packageInstaller)
@@ -236,11 +223,10 @@ class AppSelfUpdater(
                         release = release
                     )
                 } catch (error: IOException) {
-                    if (wifiLease != null && error !is HttpStatusException) {
+                    val activeLease = wifiLease
+                    if (activeLease != null && error !is HttpStatusException) {
                         // Wi-Fi dropped or blocked mid-transfer; release it and retry once on default transport.
-                        wifiPool?.evictAll()
-                        wifiPool = null
-                        wifiLease.release()
+                        activeLease.release()
                         wifiLease = null
                         _state.value = UpdateState.Downloading(release, 0f)
                         abandonStaleSessions(packageInstaller)
@@ -295,7 +281,6 @@ class AppSelfUpdater(
                         runCatching { packageInstaller.abandonSession(sessionId) }
                     }
                 }
-                wifiPool?.evictAll()
                 wifiLease?.release()
             }
         }
@@ -396,92 +381,7 @@ class AppSelfUpdater(
         }
     }
 
-    private suspend fun acquireWifiNetwork(): WifiNetworkLease? {
-        val connectivityManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return null
-        val activeCaps = connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
-        if (activeCaps != null &&
-            activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-            activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        ) {
-            return null
-        }
-
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-
-        return withTimeoutOrNull(WIFI_ACQUIRE_TIMEOUT_MS) {
-            suspendCancellableCoroutine { cont ->
-                val resumed = AtomicBoolean(false)
-                val released = AtomicBoolean(false)
-                val callback = object : ConnectivityManager.NetworkCallback() {
-                    private fun maybeResumeIfValidated(network: Network, caps: NetworkCapabilities?) {
-                        if (caps == null ||
-                            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
-                            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                        ) {
-                            return
-                        }
-                        if (!resumed.compareAndSet(false, true)) return
-                        if (cont.isActive) {
-                            cont.resume(
-                                WifiNetworkLease(network) {
-                                    if (released.compareAndSet(false, true)) {
-                                        runCatching { connectivityManager.unregisterNetworkCallback(this) }
-                                    }
-                                }
-                            )
-                        } else if (released.compareAndSet(false, true)) {
-                            runCatching { connectivityManager.unregisterNetworkCallback(this) }
-                        }
-                    }
-
-                    override fun onAvailable(network: Network) {
-                        maybeResumeIfValidated(network, connectivityManager.getNetworkCapabilities(network))
-                    }
-
-                    override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                        maybeResumeIfValidated(network, networkCapabilities)
-                    }
-
-                    override fun onUnavailable() {
-                        if (!resumed.compareAndSet(false, true)) return
-                        if (released.compareAndSet(false, true)) {
-                            runCatching { connectivityManager.unregisterNetworkCallback(this) }
-                        }
-                        if (cont.isActive) {
-                            cont.resume(null)
-                        }
-                    }
-                }
-                cont.invokeOnCancellation {
-                    if (!resumed.get() && released.compareAndSet(false, true)) {
-                        runCatching { connectivityManager.unregisterNetworkCallback(callback) }
-                    }
-                }
-                try {
-                    connectivityManager.requestNetwork(request, callback, WIFI_ACQUIRE_TIMEOUT_MS.toInt())
-                } catch (_: SecurityException) {
-                    released.set(true)
-                    if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(null)
-                } catch (_: RuntimeException) {
-                    released.set(true)
-                    if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(null)
-                }
-            }
-        }
-    }
-
     private class HttpStatusException(message: String) : IOException(message)
-
-    private class WifiNetworkLease(
-        val network: Network,
-        private val onRelease: () -> Unit
-    ) {
-        fun release() = onRelease()
-    }
 
     // Launched from Application context (non-Activity), where Android requires FLAG_ACTIVITY_NEW_TASK.
     @SuppressLint("WearRecents")
@@ -553,7 +453,6 @@ class AppSelfUpdater(
     companion object {
         private const val SESSION_APK_NAME = "wristtunes_ota.apk"
         private const val MAX_SHA256_BYTES = 64 * 1024
-        private const val WIFI_ACQUIRE_TIMEOUT_MS = 10_000L
         private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
 
         internal fun parseSha256Checksum(raw: String): String? {

@@ -19,7 +19,6 @@ class WristTunesApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        container.playbackController.connect()
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
