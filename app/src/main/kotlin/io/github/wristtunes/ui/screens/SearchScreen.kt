@@ -269,7 +269,7 @@ fun SearchScreen(
                                     icon = {
                                         ArtworkThumb(
                                             model = if (track.isOfflineAvailable) null else artworkUrlProvider(track.thumbPath),
-                                            contentDescription = track.title,
+                                            contentDescription = null,
                                             size = 32.dp,
                                             fallbackIcon = Icons.Rounded.MusicNote
                                         )
@@ -295,7 +295,7 @@ fun SearchScreen(
                                     icon = {
                                         ArtworkThumb(
                                             model = artworkUrlProvider(artist.thumbPath),
-                                            contentDescription = artist.title,
+                                            contentDescription = null,
                                             size = 32.dp,
                                             fallbackIcon = Icons.Rounded.Person
                                         )
@@ -328,7 +328,7 @@ fun SearchScreen(
                                     icon = {
                                         ArtworkThumb(
                                             model = artworkUrlProvider(album.thumbPath),
-                                            contentDescription = album.title,
+                                            contentDescription = null,
                                             size = 32.dp,
                                             fallbackIcon = Icons.Rounded.Album
                                         )

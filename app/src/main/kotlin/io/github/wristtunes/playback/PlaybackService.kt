@@ -127,6 +127,15 @@ internal object PlaybackServiceHelpers {
             safePos.toFloat() >= effectiveDuration.toFloat() * NEAR_EOF_RATIO
     }
 
+    fun isAuthFailureHttpCode(statusCode: Int): Boolean =
+        statusCode == 401 || statusCode == 403
+
+    @OptIn(UnstableApi::class)
+    fun isAuthFailureError(causes: List<Throwable>): Boolean {
+        val httpError = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+        return httpError != null && isAuthFailureHttpCode(httpError.responseCode)
+    }
+
     @OptIn(UnstableApi::class)
     fun isFailoverEligibleError(
         errorCode: Int,
@@ -613,6 +622,12 @@ class PlaybackService : MediaLibraryService() {
                 // Recover once from expired Plex transcode sessions (HTTP 404/410) with a fresh
                 // session UUID before downgrading away from Opus.
                 if (tryRefreshExpiredTranscodeSession(current, extras, error, player.currentMediaItemIndex, currentPosMs)) {
+                    return
+                }
+
+                // Never cascade MP3/direct fallbacks on rejected credentials (HTTP 401/403).
+                val causes = generateSequence<Throwable>(error.cause) { it.cause }.toList()
+                if (PlaybackServiceHelpers.isAuthFailureError(causes)) {
                     return
                 }
 
@@ -1374,6 +1389,7 @@ class PlaybackService : MediaLibraryService() {
                     val rating = args.getFloat(EXTRA_RATING_VALUE, 0f)
                     if (ratingKey.isNotBlank() && ::player.isInitialized) {
                         updatedUserRatings[ratingKey] = rating.takeIf { it > 0f }
+                        queueItemsDirty = true
                         val currentIndex = player.currentMediaItemIndex
                         val count = player.mediaItemCount
                         // Never call replaceMediaItem() on the active playing item; updatedUserRatings

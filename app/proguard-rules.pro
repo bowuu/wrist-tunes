@@ -39,4 +39,4 @@
 # Preserve Wear OS system-bound surfaces and Coil bitmap transformation
 -keep class io.github.wristtunes.tile.WristTunesTileService { *; }
 -keep class io.github.wristtunes.complication.NowPlayingComplicationService { *; }
--keep class io.github.wristtunes.ui.screens.SoftBlurTransformation { *; }
+-keep class io.github.wristtunes.ui.screens.AmbientGlowTransformation { *; }

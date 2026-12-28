@@ -126,7 +126,7 @@ fun HomeScreen(
                                 if (playbackState.artworkModel != null) {
                                     ArtworkThumb(
                                         model = playbackState.artworkModel,
-                                        contentDescription = playbackState.title,
+                                        contentDescription = null,
                                         size = 34.dp,
                                         fallbackIcon = if (playbackState.isPlaying) {
                                             Icons.Rounded.GraphicEq

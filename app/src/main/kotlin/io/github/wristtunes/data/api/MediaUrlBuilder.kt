@@ -58,7 +58,7 @@ data class StreamUrlPlan(
 object MediaUrlBuilder {
 
     const val DEFAULT_ARTWORK_SIZE_PX = 256
-    const val BACKDROP_ARTWORK_SIZE_PX = 300
+    const val BACKDROP_ARTWORK_SIZE_PX = 450
     private const val DEFAULT_FALLBACK_BITRATE_KBPS = 192
     private const val DIRECT_PLAY_BITRATE_TOLERANCE_KBPS = 16
 

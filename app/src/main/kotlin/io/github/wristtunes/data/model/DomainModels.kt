@@ -103,9 +103,10 @@ enum class AccentColor(
     }
 }
 
-enum class PlayerBackgroundMode(val label: String) {
-    PURE_BLACK("Pure Black"),
-    SUBTLE_ART("Subtle Art");
+enum class PlayerBackgroundMode(val label: String, val subtitle: String) {
+    PURE_BLACK("OLED Black", "Best battery life"),
+    SUBTLE_ART("Ambient Glow", "Soft blurred art"),
+    FOCUSED_ART("Album Art", "In-focus cover");
 
     companion object {
         val DEFAULT: PlayerBackgroundMode = PURE_BLACK

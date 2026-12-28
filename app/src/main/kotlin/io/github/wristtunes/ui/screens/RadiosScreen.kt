@@ -107,7 +107,7 @@ fun RadiosScreen(
                                     if (!station.thumbPath.isNullOrBlank()) {
                                         ArtworkThumb(
                                             model = artworkUrlProvider(station.thumbPath),
-                                            contentDescription = station.title,
+                                            contentDescription = null,
                                             size = 36.dp,
                                             fallbackIcon = if (isSonic) Icons.Rounded.AutoAwesome else Icons.Rounded.Radio
                                         )

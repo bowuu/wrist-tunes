@@ -320,6 +320,7 @@ class OfflineDownloadService : Service() {
         startForegroundSafe(notification)
         val runGeneration = controller.acquireWorkerGeneration()
         if (runGeneration != null) {
+            workerJob?.cancel()
             workerJob = scope.launch { processQueue(runGeneration) }
         } else if (!controller.state.value.isDownloading) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -708,9 +709,24 @@ class OfflineDownloadService : Service() {
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                val bytes = resp.body.bytes()
-                if (bytes.isEmpty()) return null
-                temp.writeBytes(bytes)
+                val body = resp.body
+                val declaredLen = body.contentLength()
+                if (declaredLen > MAX_THUMB_BYTES) return null
+                val buffer = ByteArray(8 * 1024)
+                var total = 0
+                body.byteStream().use { input ->
+                    FileOutputStream(temp).use { output ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            total += read
+                            if (total > MAX_THUMB_BYTES) return null
+                            output.write(buffer, 0, read)
+                        }
+                        output.fd.sync()
+                    }
+                }
+                if (total == 0) return null
                 if (dest.exists()) dest.delete()
                 if (!temp.renameTo(dest)) return null
                 finalized = true
@@ -761,5 +777,6 @@ class OfflineDownloadService : Service() {
     companion object {
         private const val CHANNEL_ID = "offline_downloads"
         private const val NOTIFICATION_ID = 2001
+        private const val MAX_THUMB_BYTES = 2 * 1024 * 1024
     }
 }

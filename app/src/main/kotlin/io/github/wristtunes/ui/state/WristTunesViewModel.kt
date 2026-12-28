@@ -944,10 +944,12 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun loadRecentlyPlayed(forceRefresh: Boolean = false) {
-        if (!forceRefresh && _recentlyPlayedState.value is UiLoadState.Loaded) return
+        val alreadyLoaded = _recentlyPlayedState.value is UiLoadState.Loaded
         recentlyPlayedJob?.cancel()
         recentlyPlayedJob = viewModelScope.launch {
-            _recentlyPlayedState.value = UiLoadState.Loading
+            if (!alreadyLoaded || forceRefresh) {
+                _recentlyPlayedState.value = UiLoadState.Loading
+            }
             val localFallback = runCatching { offlineRepository.getRecentPlayedTracks(limit = 50) }
                 .getOrDefault(emptyList())
             val current = settings.value
@@ -968,7 +970,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 if (err is kotlinx.coroutines.CancellationException) throw err
                 if (localFallback.isNotEmpty()) {
                     _recentlyPlayedState.value = UiLoadState.Loaded(localFallback)
-                } else {
+                } else if (!alreadyLoaded) {
                     _recentlyPlayedState.value = UiLoadState.Error(err.message ?: "Failed to load")
                 }
             }
@@ -1964,25 +1966,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         )
 
         val positionsByKey = diff.orderedEntries.toMap()
-        val linkTasks = diff.alreadyDownloadedElsewhere.map { (track, pos) -> track to pos }
-        if (linkTasks.isNotEmpty()) {
-            downloadController.enqueueTracksWithPositions(
-                collectionKey = collectionKey,
-                collectionType = collectionType,
-                collectionTitle = title,
-                collectionSubtitle = subtitle,
-                collectionTrackCount = diff.orderedEntries.size,
-                tracksWithPositions = linkTasks
-            )
-        }
 
-        // Only update/prune cross-refs for removed + unchanged entries immediately; newly
-        // downloaded tracks add their cross-refs atomically as they complete.
+        // Link existing local tracks + remove stale cross-refs atomically in Room without waking
+        // OfflineDownloadService; newly downloaded tracks add their cross-refs as they finish.
         val existingOrdered = diff.orderedEntries.filter { (key, _) ->
             key in validLocalKeys
         }
         offlineRepository.syncCollectionCrossRefsAndPrune(
             collectionKey = collectionKey,
+            collectionType = collectionType,
             newTitle = title,
             newSubtitle = subtitle,
             orderedKeys = existingOrdered,
@@ -2076,13 +2068,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun togglePlayerBackgroundMode() {
-        val next = when (settings.value.playerBackgroundMode) {
-            PlayerBackgroundMode.PURE_BLACK -> PlayerBackgroundMode.SUBTLE_ART
-            PlayerBackgroundMode.SUBTLE_ART -> PlayerBackgroundMode.PURE_BLACK
-        }
+    fun setPlayerBackgroundMode(mode: PlayerBackgroundMode) {
         viewModelScope.launch {
-            settingsRepository.setPlayerBackgroundMode(next)
+            settingsRepository.setPlayerBackgroundMode(mode)
         }
     }
 

@@ -38,6 +38,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -257,6 +258,7 @@ fun ManualServerScreen(
                         state = urlState,
                         placeholder = "http://host:32400",
                         keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
                             keyboardType = KeyboardType.Uri,
                             autoCorrectEnabled = false,
                             imeAction = ImeAction.Next
@@ -277,6 +279,7 @@ fun ManualServerScreen(
                         state = tokenState,
                         placeholder = "Paste server token",
                         keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
                             keyboardType = KeyboardType.Ascii,
                             autoCorrectEnabled = false,
                             imeAction = ImeAction.Done

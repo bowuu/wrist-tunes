@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -74,6 +75,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
@@ -135,6 +137,7 @@ import com.google.android.horologist.compose.layout.ScreenScaffold
 import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
 import com.google.android.horologist.compose.material.ListHeaderDefaults
 import com.google.android.horologist.compose.material.ResponsiveListHeader
+import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.PlayerBackgroundMode
 import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.playback.AudioRoutingGuard
@@ -395,6 +398,22 @@ private fun NowPlayingPage(
             isAuthReady = isAuthReady
         )
 
+        val backdropTextShadow = remember(backgroundMode) {
+            when (backgroundMode) {
+                PlayerBackgroundMode.PURE_BLACK -> null
+                PlayerBackgroundMode.SUBTLE_ART -> Shadow(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 6f
+                )
+                PlayerBackgroundMode.FOCUSED_ART -> Shadow(
+                    color = Color.Black.copy(alpha = 0.85f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 8f
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -418,12 +437,15 @@ private fun NowPlayingPage(
                 if (activeSeekPreview != null) {
                     Text(
                         text = FormatUtils.formatDuration(activeSeekPreview.first),
-                        fontSize = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp,
-                        lineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = WristTunesPalette.Primary,
+                        style = TextStyle(
+                            fontSize = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp,
+                            lineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WristTunesPalette.Primary,
+                            shadow = backdropTextShadow,
+                            textAlign = TextAlign.Center
+                        ),
                         maxLines = 1,
-                        textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 28.dp)
@@ -431,11 +453,14 @@ private fun NowPlayingPage(
                     Spacer(modifier = Modifier.height(1.dp))
                     Text(
                         text = "/ ${FormatUtils.formatDuration(activeSeekPreview.second)}",
-                        fontSize = if (isLargeWatch || isMediumWatch) 13.sp else 12.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = Color.White.copy(alpha = 0.78f),
+                        style = TextStyle(
+                            fontSize = if (isLargeWatch || isMediumWatch) 13.sp else 12.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = Color.White.copy(alpha = 0.84f),
+                            shadow = backdropTextShadow,
+                            textAlign = TextAlign.Center
+                        ),
                         maxLines = 1,
-                        textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 32.dp)
@@ -447,6 +472,7 @@ private fun NowPlayingPage(
                         lineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = WristTunesPalette.OnBackground,
+                        textShadow = backdropTextShadow,
                         animate = animateMarquee,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -458,7 +484,8 @@ private fun NowPlayingPage(
                             text = playbackState.artist,
                             fontSize = if (isLargeWatch || isMediumWatch) 13.sp else 12.sp,
                             fontWeight = FontWeight.Normal,
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = Color.White.copy(alpha = 0.84f),
+                            textShadow = backdropTextShadow,
                             animate = animateMarquee,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -512,6 +539,7 @@ private fun NowPlayingPage(
                         playIconSize = playIconSize,
                         arcStrokeWidth = arcStrokeWidth,
                         dotDiameter = seekDotDiameter,
+                        showCenterScrim = backgroundMode == PlayerBackgroundMode.FOCUSED_ART,
                         onTogglePlayPause = onTogglePlayPause,
                         onSeekTo = onSeekTo,
                         onSeekPreviewChanged = { seekPreviewState = it }
@@ -1179,7 +1207,7 @@ private fun QueueRow(
             .background(rowBg)
             .then(borderMod)
             .clickable(role = Role.Button, onClick = onJump)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(start = 10.dp, end = if (onRemove != null) 4.dp else 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isCurrent) {
@@ -1200,11 +1228,11 @@ private fun QueueRow(
         } else {
             ArtworkThumb(
                 model = item.artworkModel,
-                contentDescription = item.title,
+                contentDescription = null,
                 size = 30.dp
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.title,
@@ -1387,7 +1415,8 @@ private fun QueueFastScrollbarOverlay(
 internal fun PlayerBackdrop(
     artworkModel: Any?,
     backgroundMode: PlayerBackgroundMode,
-    isAuthReady: Boolean
+    isAuthReady: Boolean,
+    dimForOverlay: Boolean = false
 ) {
     if (backgroundMode == PlayerBackgroundMode.PURE_BLACK) {
         return
@@ -1395,45 +1424,219 @@ internal fun PlayerBackdrop(
     val context = LocalContext.current
     Box(modifier = Modifier.fillMaxSize()) {
         if (artworkModel != null && isAuthReady) {
-            val backdropRequest = remember(context, artworkModel, isAuthReady) {
-                ImageRequest.Builder(context)
-                    .data(artworkModel)
-                    .size(SOFT_BLUR_SIZE_PX)
-                    .allowHardware(false)
-                    .transformations(SoftBlurTransformation(targetSizePx = SOFT_BLUR_SIZE_PX))
-                    .build()
+            val backdropRequest = remember(context, artworkModel, backgroundMode, isAuthReady) {
+                when (backgroundMode) {
+                    PlayerBackgroundMode.SUBTLE_ART -> ImageRequest.Builder(context)
+                        .data(artworkModel)
+                        .size(AmbientGlowProcessor.TARGET_SIZE_PX)
+                        .allowHardware(false)
+                        .transformations(
+                            AmbientGlowTransformation(targetSizePx = AmbientGlowProcessor.TARGET_SIZE_PX)
+                        )
+                        .build()
+
+                    PlayerBackgroundMode.FOCUSED_ART -> ImageRequest.Builder(context)
+                        .data(artworkModel)
+                        .size(MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX)
+                        .allowHardware(true)
+                        .build()
+
+                    PlayerBackgroundMode.PURE_BLACK -> null
+                }
             }
-            AsyncImage(
-                model = backdropRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (backdropRequest != null) {
+                AsyncImage(
+                    model = backdropRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
-        // Dark radial scrim (~0.74f center fading to solid OLED black at the outer bezel).
-        Box(
+        // Zero-allocation cached gradient scrims tuned to YTM Wear OS (Ambient Glow) and
+        // Spotify Wear OS (Album Art) so artwork colors & details stand out while text stays crisp.
+        Spacer(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        0f to Color.Black.copy(alpha = 0.74f),
-                        0.55f to Color.Black.copy(alpha = 0.80f),
-                        0.84f to Color.Black.copy(alpha = 0.94f),
-                        0.98f to Color.Black
-                    )
-                )
+                .drawWithCache {
+                    val radius = (minOf(size.width, size.height) / 2f).coerceAtLeast(1f)
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val (verticalBrush, radialBrush, overlayDimAlpha) = when (backgroundMode) {
+                        PlayerBackgroundMode.SUBTLE_ART -> Triple(
+                            Brush.verticalGradient(
+                                0.00f to Color.Black.copy(alpha = 0.24f),
+                                0.28f to Color.Black.copy(alpha = 0.10f),
+                                0.56f to Color.Black.copy(alpha = 0.28f),
+                                0.78f to Color.Black.copy(alpha = 0.78f),
+                                0.94f to Color.Black.copy(alpha = 0.96f),
+                                1.00f to Color.Black
+                            ),
+                            Brush.radialGradient(
+                                0.00f to Color.Transparent,
+                                0.58f to Color.Transparent,
+                                0.84f to Color.Black.copy(alpha = 0.45f),
+                                0.99f to Color.Black,
+                                center = center,
+                                radius = radius
+                            ),
+                            if (dimForOverlay) 0.48f else 0f
+                        )
+
+                        PlayerBackgroundMode.FOCUSED_ART -> Triple(
+                            Brush.verticalGradient(
+                                0.00f to Color.Black.copy(alpha = 0.60f),
+                                0.24f to Color.Black.copy(alpha = 0.30f),
+                                0.50f to Color.Black.copy(alpha = 0.28f),
+                                0.76f to Color.Black.copy(alpha = 0.62f),
+                                0.94f to Color.Black.copy(alpha = 0.95f),
+                                1.00f to Color.Black
+                            ),
+                            Brush.radialGradient(
+                                0.00f to Color.Transparent,
+                                0.48f to Color.Transparent,
+                                0.76f to Color.Black.copy(alpha = 0.52f),
+                                0.96f to Color.Black.copy(alpha = 0.94f),
+                                1.00f to Color.Black,
+                                center = center,
+                                radius = radius
+                            ),
+                            if (dimForOverlay) 0.62f else 0f
+                        )
+
+                        PlayerBackgroundMode.PURE_BLACK -> Triple(null, null, 0f)
+                    }
+                    onDrawBehind {
+                        verticalBrush?.let { drawRect(it) }
+                        radialBrush?.let { drawRect(it) }
+                        if (overlayDimAlpha > 0f) {
+                            drawRect(Color.Black.copy(alpha = overlayDimAlpha))
+                        }
+                    }
+                }
         )
     }
 }
 
-private const val SOFT_BLUR_SIZE_PX = 96
+/**
+ * Pure, JVM-testable low-cost pixel processor for the YouTube Music-inspired **Ambient Glow**
+ * Wear OS backdrop: boosts color saturation and soft-caps overly bright covers so white
+ * controls stay legible, then runs a fast separable sliding-window box blur on a tiny
+ * 64x64 buffer (~16 KB RAM, <2 ms once per track change, zero per-frame GPU blur shaders).
+ */
+internal object AmbientGlowProcessor {
+    const val TARGET_SIZE_PX = 64
+    const val DEFAULT_RADIUS = 4
+    const val DEFAULT_PASSES = 3
+    const val DEFAULT_SATURATION = 1.42f
+    const val TARGET_MAX_AVG_LUMA = 104f
+    const val MIN_BRIGHTNESS_SCALE = 0.40f
 
-internal data class SoftBlurTransformation(
-    private val targetSizePx: Int = SOFT_BLUR_SIZE_PX,
-    private val radius: Int = 3,
-    private val passes: Int = 2
+    fun processInPlace(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        radius: Int = DEFAULT_RADIUS,
+        passes: Int = DEFAULT_PASSES,
+        saturation: Float = DEFAULT_SATURATION,
+        maxAvgLuma: Float = TARGET_MAX_AVG_LUMA
+    ) {
+        if (width <= 0 || height <= 0 || pixels.size < width * height) return
+        val count = width * height
+
+        // Pass 1: measure mean perceived luminance (Rec. 709) to compute soft brightness cap.
+        var lumaSum = 0.0
+        for (i in 0 until count) {
+            val c = pixels[i]
+            val r = (c ushr 16) and 0xFF
+            val g = (c ushr 8) and 0xFF
+            val b = c and 0xFF
+            lumaSum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        val avgLuma = (lumaSum / count.toDouble()).toFloat()
+        val brightnessScale = if (avgLuma > maxAvgLuma && avgLuma > 0f) {
+            (maxAvgLuma / avgLuma).coerceIn(MIN_BRIGHTNESS_SCALE, 1f)
+        } else {
+            1f
+        }
+
+        // Pass 2: boost saturation around pixel luminance and apply luminance-aware dimming
+        // so bright/pastel covers keep crisp white-text contrast without muting dark neon art.
+        for (i in 0 until count) {
+            val c = pixels[i]
+            val r = ((c ushr 16) and 0xFF).toFloat()
+            val g = ((c ushr 8) and 0xFF).toFloat()
+            val b = (c and 0xFF).toFloat()
+            val luma = 0.2126f * r + 0.7152f * g + 0.0722f * b
+            val nr = ((luma + (r - luma) * saturation) * brightnessScale).toInt().coerceIn(0, 255)
+            val ng = ((luma + (g - luma) * saturation) * brightnessScale).toInt().coerceIn(0, 255)
+            val nb = ((luma + (b - luma) * saturation) * brightnessScale).toInt().coerceIn(0, 255)
+            pixels[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+        }
+
+        if (width <= 1 || height <= 1 || radius <= 0 || passes <= 0) return
+
+        // Pass 3: separable sliding-window box blur (3 passes approximates smooth Gaussian).
+        val scratch = IntArray(count)
+        val window = radius * 2 + 1
+
+        repeat(passes) {
+            for (y in 0 until height) {
+                val rowOffset = y * width
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                for (k in -radius..radius) {
+                    val c = pixels[rowOffset + k.coerceIn(0, width - 1)]
+                    rSum += (c ushr 16) and 0xFF
+                    gSum += (c ushr 8) and 0xFF
+                    bSum += c and 0xFF
+                }
+                for (x in 0 until width) {
+                    scratch[rowOffset + x] = (0xFF shl 24) or
+                        ((rSum / window) shl 16) or
+                        ((gSum / window) shl 8) or
+                        (bSum / window)
+                    val rem = pixels[rowOffset + (x - radius).coerceIn(0, width - 1)]
+                    val add = pixels[rowOffset + (x + radius + 1).coerceIn(0, width - 1)]
+                    rSum += ((add ushr 16) and 0xFF) - ((rem ushr 16) and 0xFF)
+                    gSum += ((add ushr 8) and 0xFF) - ((rem ushr 8) and 0xFF)
+                    bSum += (add and 0xFF) - (rem and 0xFF)
+                }
+            }
+            for (x in 0 until width) {
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                for (k in -radius..radius) {
+                    val c = scratch[k.coerceIn(0, height - 1) * width + x]
+                    rSum += (c ushr 16) and 0xFF
+                    gSum += (c ushr 8) and 0xFF
+                    bSum += c and 0xFF
+                }
+                for (y in 0 until height) {
+                    pixels[y * width + x] = (0xFF shl 24) or
+                        ((rSum / window) shl 16) or
+                        ((gSum / window) shl 8) or
+                        (bSum / window)
+                    val rem = scratch[(y - radius).coerceIn(0, height - 1) * width + x]
+                    val add = scratch[(y + radius + 1).coerceIn(0, height - 1) * width + x]
+                    rSum += ((add ushr 16) and 0xFF) - ((rem ushr 16) and 0xFF)
+                    gSum += ((add ushr 8) and 0xFF) - ((rem ushr 8) and 0xFF)
+                    bSum += (add and 0xFF) - (rem and 0xFF)
+                }
+            }
+        }
+    }
+}
+
+internal data class AmbientGlowTransformation(
+    private val targetSizePx: Int = AmbientGlowProcessor.TARGET_SIZE_PX,
+    private val radius: Int = AmbientGlowProcessor.DEFAULT_RADIUS,
+    private val passes: Int = AmbientGlowProcessor.DEFAULT_PASSES,
+    private val saturation: Float = AmbientGlowProcessor.DEFAULT_SATURATION
 ) : Transformation() {
-    override val cacheKey: String = "wt_soft_blur_${targetSizePx}_r${radius}_p$passes"
+    override val cacheKey: String =
+        "wt_ambient_glow_${targetSizePx}_r${radius}_p${passes}_s${(saturation * 100).toInt()}"
 
     override suspend fun transform(input: Bitmap, size: Size): Bitmap {
         val src = if (input.config == Bitmap.Config.ARGB_8888) {
@@ -1450,65 +1653,18 @@ internal data class SoftBlurTransformation(
         } else {
             src
         }
-        return boxBlur(scaled, radius, passes)
-    }
-
-    private fun boxBlur(source: Bitmap, radius: Int, passes: Int): Bitmap {
-        val w = source.width
-        val h = source.height
-        if (w <= 1 || h <= 1 || radius <= 0 || passes <= 0) return source
+        val w = scaled.width
+        val h = scaled.height
         val pixels = IntArray(w * h)
-        val scratch = IntArray(w * h)
-        source.getPixels(pixels, 0, w, 0, 0, w, h)
-        val window = radius * 2 + 1
-
-        repeat(passes) {
-            for (y in 0 until h) {
-                val rowOffset = y * w
-                var rSum = 0
-                var gSum = 0
-                var bSum = 0
-                for (k in -radius..radius) {
-                    val c = pixels[rowOffset + k.coerceIn(0, w - 1)]
-                    rSum += (c ushr 16) and 0xFF
-                    gSum += (c ushr 8) and 0xFF
-                    bSum += c and 0xFF
-                }
-                for (x in 0 until w) {
-                    scratch[rowOffset + x] = (0xFF shl 24) or
-                        ((rSum / window) shl 16) or
-                        ((gSum / window) shl 8) or
-                        (bSum / window)
-                    val rem = pixels[rowOffset + (x - radius).coerceIn(0, w - 1)]
-                    val add = pixels[rowOffset + (x + radius + 1).coerceIn(0, w - 1)]
-                    rSum += ((add ushr 16) and 0xFF) - ((rem ushr 16) and 0xFF)
-                    gSum += ((add ushr 8) and 0xFF) - ((rem ushr 8) and 0xFF)
-                    bSum += (add and 0xFF) - (rem and 0xFF)
-                }
-            }
-            for (x in 0 until w) {
-                var rSum = 0
-                var gSum = 0
-                var bSum = 0
-                for (k in -radius..radius) {
-                    val c = scratch[k.coerceIn(0, h - 1) * w + x]
-                    rSum += (c ushr 16) and 0xFF
-                    gSum += (c ushr 8) and 0xFF
-                    bSum += c and 0xFF
-                }
-                for (y in 0 until h) {
-                    pixels[y * w + x] = (0xFF shl 24) or
-                        ((rSum / window) shl 16) or
-                        ((gSum / window) shl 8) or
-                        (bSum / window)
-                    val rem = scratch[(y - radius).coerceIn(0, h - 1) * w + x]
-                    val add = scratch[(y + radius + 1).coerceIn(0, h - 1) * w + x]
-                    rSum += ((add ushr 16) and 0xFF) - ((rem ushr 16) and 0xFF)
-                    gSum += ((add ushr 8) and 0xFF) - ((rem ushr 8) and 0xFF)
-                    bSum += (add and 0xFF) - (rem and 0xFF)
-                }
-            }
-        }
+        scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+        AmbientGlowProcessor.processInPlace(
+            pixels = pixels,
+            width = w,
+            height = h,
+            radius = radius,
+            passes = passes,
+            saturation = saturation
+        )
         val out = createBitmap(w, h)
         out.setPixels(pixels, 0, w, 0, 0, w, h)
         return out
@@ -1519,11 +1675,12 @@ internal data class SoftBlurTransformation(
 private fun SmoothMarqueeText(
     text: String,
     fontSize: TextUnit,
-    lineHeight: TextUnit = TextUnit.Unspecified,
-    fontWeight: FontWeight = FontWeight.Normal,
     color: Color,
     animate: Boolean,
     modifier: Modifier = Modifier,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    fontWeight: FontWeight = FontWeight.Normal,
+    textShadow: Shadow? = null,
     initialDelayMillis: Long = 1_500L,
     velocityDpPerSec: Dp = 32.dp,
     gapDp: Dp = 40.dp,
@@ -1532,12 +1689,13 @@ private fun SmoothMarqueeText(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val textMeasurer = rememberTextMeasurer()
-    val textStyle = remember(color, fontSize, lineHeight, fontWeight) {
+    val textStyle = remember(color, fontSize, lineHeight, fontWeight, textShadow) {
         TextStyle(
             color = color,
             fontSize = fontSize,
             lineHeight = lineHeight,
-            fontWeight = fontWeight
+            fontWeight = fontWeight,
+            shadow = textShadow
         )
     }
     val layoutResult = remember(text, textStyle, density, layoutDirection) {
@@ -1568,8 +1726,13 @@ private fun SmoothMarqueeText(
             return@BoxWithConstraints
         }
 
-        val renderWidthPx = (textWidthPx + 4).coerceIn(1, MAX_MARQUEE_BITMAP_WIDTH_PX)
-        val renderHeightPx = (ceil(layoutResult.size.height.toFloat()).toInt() + 2).coerceAtLeast(1)
+        val shadowPadPx = if (textShadow != null) {
+            ceil(textShadow.blurRadius).toInt().coerceIn(2, 12)
+        } else {
+            0
+        }
+        val renderWidthPx = (textWidthPx + 4 + shadowPadPx * 2).coerceIn(1, MAX_MARQUEE_BITMAP_WIDTH_PX)
+        val renderHeightPx = (ceil(layoutResult.size.height.toFloat()).toInt() + 2 + shadowPadPx * 2).coerceAtLeast(1)
         val gapPx = with(density) { gapDp.toPx() }
         val velocityPxPerSec = with(density) { velocityDpPerSec.toPx() }
         val edgeFadePx = with(density) { edgeFadeDp.toPx() }
@@ -1577,7 +1740,7 @@ private fun SmoothMarqueeText(
 
         // Rasterize once into a bitmap so slow horizontal scrolling never triggers per-glyph
         // subpixel snapping/hinting jitter across frames.
-        val cachedBitmap = remember(text, textStyle, density, layoutDirection, renderWidthPx, renderHeightPx) {
+        val cachedBitmap = remember(text, textStyle, density, layoutDirection, renderWidthPx, renderHeightPx, shadowPadPx) {
             val imageBitmap = ImageBitmap(renderWidthPx, renderHeightPx)
             val canvas = androidx.compose.ui.graphics.Canvas(imageBitmap)
             val drawScope = CanvasDrawScope()
@@ -1590,7 +1753,10 @@ private fun SmoothMarqueeText(
                     height = renderHeightPx.toFloat()
                 )
             ) {
-                drawText(layoutResult)
+                drawText(
+                    textLayoutResult = layoutResult,
+                    topLeft = Offset(shadowPadPx.toFloat(), shadowPadPx.toFloat())
+                )
             }
             imageBitmap.asAndroidBitmap()
         }
@@ -1675,6 +1841,7 @@ private fun PlayerSpotifyPlayButton(
     playIconSize: Dp,
     arcStrokeWidth: Dp,
     dotDiameter: Dp,
+    showCenterScrim: Boolean = false,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onSeekPreviewChanged: (Pair<Long, Long>?) -> Unit
@@ -1807,10 +1974,18 @@ private fun PlayerSpotifyPlayButton(
         contentAlignment = Alignment.Center
     ) {
         // Transparent circular play/pause target with crisp white icon (Spotify-style).
+        // Optional subtle dark disc inside the ring ensures crisp white icon contrast over bright covers.
         Box(
             modifier = Modifier
                 .size(ringOuterDiameter)
                 .clip(CircleShape)
+                .then(
+                    if (showCenterScrim) {
+                        Modifier.background(Color.Black.copy(alpha = 0.28f))
+                    } else {
+                        Modifier
+                    }
+                )
                 .clickable(role = Role.Button, onClick = onTogglePlayPause),
             contentAlignment = Alignment.Center
         ) {

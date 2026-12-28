@@ -64,6 +64,7 @@ fun DownloadedScreen(
     val columnState = rememberResponsiveColumnState()
     val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
     var confirmClearAll by remember { mutableStateOf(false) }
+    var pendingDeleteCollection by remember { mutableStateOf<OfflineCollectionEntity?>(null) }
 
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
@@ -136,10 +137,11 @@ fun DownloadedScreen(
                     }
 
                     val subtitleText = if (
+                        item.subtitle.isBlank() ||
                         item.subtitle.endsWith(" tracks", ignoreCase = true) ||
                         item.subtitle.endsWith(" track", ignoreCase = true)
                     ) {
-                        "${item.trackCount} ${if (item.trackCount == 1) "track" else "tracks"}"
+                        FormatUtils.formatTrackCount(item.trackCount)
                     } else {
                         "${item.subtitle} · ${item.trackCount}"
                     }
@@ -166,7 +168,7 @@ fun DownloadedScreen(
                             icon = {
                                 ArtworkThumb(
                                     model = localThumb,
-                                    contentDescription = item.title,
+                                    contentDescription = null,
                                     size = 28.dp,
                                     fallbackIcon = fallbackIcon
                                 )
@@ -190,7 +192,7 @@ fun DownloadedScreen(
                         }
                         Spacer(modifier = Modifier.width(2.dp))
                         CompactButton(
-                            onClick = { onDeleteCollection(item.collectionKey) },
+                            onClick = { pendingDeleteCollection = item },
                             modifier = Modifier.size(actionButtonSize),
                             colors = ButtonDefaults.secondaryButtonColors()
                         ) {
@@ -221,6 +223,47 @@ fun DownloadedScreen(
                     )
                 }
             }
+        }
+    }
+
+    val toDelete = pendingDeleteCollection
+    Dialog(showDialog = toDelete != null, onDismissRequest = { pendingDeleteCollection = null }) {
+        Alert(
+            title = {
+                Text(
+                    text = "Remove ${toDelete?.title.orEmpty()}?",
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            negativeButton = {
+                Button(
+                    onClick = { pendingDeleteCollection = null },
+                    colors = ButtonDefaults.secondaryButtonColors()
+                ) {
+                    Text("No")
+                }
+            },
+            positiveButton = {
+                Button(
+                    onClick = {
+                        val key = toDelete?.collectionKey
+                        pendingDeleteCollection = null
+                        if (key != null) onDeleteCollection(key)
+                    },
+                    colors = ButtonDefaults.buttonColors(backgroundColor = WristTunesPalette.Error)
+                ) {
+                    Text("Remove", color = WristTunesPalette.OnError)
+                }
+            }
+        ) {
+            Text(
+                text = "Removes unshared offline tracks from watch storage.",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.caption2,
+                color = WristTunesPalette.OnSurfaceMuted
+            )
         }
     }
 

@@ -37,8 +37,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -74,6 +76,7 @@ import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.LibrarySection
 import io.github.wristtunes.data.model.OfflineStorageLimit
+import io.github.wristtunes.data.model.PlayerBackgroundMode
 import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
@@ -95,7 +98,7 @@ fun SettingsScreen(
     onOpenStreamQuality: () -> Unit,
     onOpenDownloadQuality: () -> Unit,
     onOpenAccentColor: () -> Unit,
-    onTogglePlayerBackground: () -> Unit,
+    onOpenPlayerBackground: () -> Unit,
     onSelectStorageLimit: (OfflineStorageLimit) -> Unit,
     onToggleDownloadOnWifiOnly: () -> Unit = {},
     onToggleWarnLargeLteDownloads: () -> Unit,
@@ -127,6 +130,48 @@ fun SettingsScreen(
             item {
                 ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
                     Text("Settings")
+                }
+            }
+
+            if (endpointHealth.isRelay) {
+                item {
+                    UpdateHelperCard(
+                        title = "Plex Relay Active",
+                        body = endpointHealth.warningMessage
+                            ?: "Warning: Connected via Plex Relay (throttled). Check remote port-forwarding.",
+                        command = "2 Mbps Relay limit"
+                    )
+                }
+                item {
+                    Chip(
+                        onClick = onRetestDirectConnections,
+                        enabled = !isRetestingDirect,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text(
+                                text = if (isRetestingDirect) "Testing…" else "Retest Direct",
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        icon = {
+                            if (isRetestingDirect) {
+                                CircularProgressIndicator(
+                                    indicatorColor = WristTunesPalette.Secondary,
+                                    trackColor = WristTunesPalette.SurfaceElevated,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = WristTunesPalette.Secondary
+                                )
+                            }
+                        },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
                 }
             }
 
@@ -179,7 +224,7 @@ fun SettingsScreen(
 
             item {
                 Chip(
-                    onClick = onTogglePlayerBackground,
+                    onClick = onOpenPlayerBackground,
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Player Background", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
@@ -665,53 +710,6 @@ fun SettingsScreen(
                     )
                 }
             }
-
-            if (endpointHealth.isRelay) {
-                item {
-                    ResponsiveListHeader {
-                        Text("Connection")
-                    }
-                }
-                item {
-                    UpdateHelperCard(
-                        title = "Plex Relay Active",
-                        body = endpointHealth.warningMessage
-                            ?: "Warning: Connected via Plex Relay (throttled). Check remote port-forwarding.",
-                        command = "2 Mbps Relay limit"
-                    )
-                }
-                item {
-                    Chip(
-                        onClick = onRetestDirectConnections,
-                        enabled = !isRetestingDirect,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = {
-                            Text(
-                                text = if (isRetestingDirect) "Testing…" else "Retest Direct",
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        icon = {
-                            if (isRetestingDirect) {
-                                CircularProgressIndicator(
-                                    indicatorColor = WristTunesPalette.Secondary,
-                                    trackColor = WristTunesPalette.SurfaceElevated,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Warning,
-                                    contentDescription = null,
-                                    tint = WristTunesPalette.Secondary
-                                )
-                            }
-                        },
-                        colors = ChipDefaults.secondaryChipColors()
-                    )
-                }
-            }
         }
     }
 
@@ -935,6 +933,107 @@ fun AccentColorScreen(
                     },
                     toggleControl = { RadioButton(selected = selected == preset) },
                     colors = ToggleChipDefaults.toggleChipColors()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PlayerBackgroundScreen(
+    selected: PlayerBackgroundMode,
+    onSelect: (PlayerBackgroundMode) -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    val accent = WristTunesPalette.Primary
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Player Background", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            items(PlayerBackgroundMode.entries, key = { it.name }) { mode ->
+                ToggleChip(
+                    checked = selected == mode,
+                    onCheckedChange = { onSelect(mode) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            text = mode.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = mode.subtitle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    appIcon = {
+                        PlayerBackgroundSwatch(mode = mode, accent = accent)
+                    },
+                    toggleControl = { RadioButton(selected = selected == mode) },
+                    colors = ToggleChipDefaults.toggleChipColors()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerBackgroundSwatch(
+    mode: PlayerBackgroundMode,
+    accent: Color
+) {
+    val borderBrush = Color.White.copy(alpha = 0.4f)
+    when (mode) {
+        PlayerBackgroundMode.PURE_BLACK -> {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black)
+                    .border(1.dp, borderBrush, CircleShape)
+            )
+        }
+        PlayerBackgroundMode.SUBTLE_ART -> {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to accent.copy(alpha = 0.90f),
+                            0.55f to accent.copy(alpha = 0.45f),
+                            1.0f to Color.Black
+                        )
+                    )
+                    .border(1.dp, borderBrush, CircleShape)
+            )
+        }
+        PlayerBackgroundMode.FOCUSED_ART -> {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            0.0f to accent,
+                            0.55f to accent.copy(alpha = 0.72f),
+                            0.95f to Color.Black
+                        )
+                    )
+                    .border(1.dp, borderBrush, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.85f))
                 )
             }
         }

@@ -268,6 +268,7 @@ class OfflineRepository(
 
     suspend fun syncCollectionCrossRefsAndPrune(
         collectionKey: String,
+        collectionType: String,
         newTitle: String,
         newSubtitle: String,
         orderedKeys: List<Pair<String, Int>>,
@@ -282,6 +283,7 @@ class OfflineRepository(
         }
         dao.syncCollectionCrossRefsAtomically(
             collectionKey = collectionKey,
+            collectionType = collectionType,
             newTitle = newTitle,
             newSubtitle = newSubtitle,
             crossRefs = crossRefs,

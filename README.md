@@ -7,9 +7,13 @@ A standalone, native Wear OS music client and offline sync player compatible wit
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="180" alt="Home screen with Now Playing pill" />
-  <img src="docs/screenshots/player.png" width="180" alt="Now Playing screen with Opus 192 badge and coral accent" />
-  <img src="docs/screenshots/queue.png" width="180" alt="Up Next queue screen" />
-  <img src="docs/screenshots/settings.png" width="180" alt="Settings screen showing 192 kbps Opus and Coral accent" />
+  <img src="docs/screenshots/player.png" width="180" alt="Now Playing screen in Album Art mode with seekable coral progress ring" />
+  <img src="docs/screenshots/player_ambient.png" width="180" alt="Now Playing screen in Ambient Glow mode" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/queue.png" width="180" alt="Up Next queue screen with quick controls and fast scrollbar" />
+  <img src="docs/screenshots/settings.png" width="180" alt="Settings screen showing 192 kbps Opus" />
+  <img src="docs/screenshots/backgrounds.png" width="180" alt="Player Background picker with OLED Black, Ambient Glow, and Album Art" />
 </p>
 
 ## Key Features
@@ -19,7 +23,7 @@ A standalone, native Wear OS music client and offline sync player compatible wit
 - **Walk Reliability & Sync Queue:** Rolling `64 MB` Media3 `SimpleCache` with lookahead pre-caching, automatic direct-over-Relay endpoint failover, cold-boot earbud resume, and offline favorite/scrobble mutation queueing.
 - **Quick Walk Tile & Watchface Complication:** Material 3 Launch Tile (`Resume`, `Shuffle Offline`, `Library Radio`, pinned playlists) and push-updated Now Playing watchface complication.
 - **Hardware & Audio Safety:** Rotating bezel/crown media volume with tick haptics and speaker-blast protection when no Bluetooth headset is paired.
-- **Pure Black OLED UI:** `#000000` background with `CORAL` default accent (plus 4 optional accents), chord-safe round padding (`192dp`–Watch 8), and system-gesture-safe navigation (no horizontal swipe on Now Playing; access **Up Next** via Title/Artist → Track Actions).
+- **3 Player Background Modes & OLED UI:** Choose between zero-cost **OLED Black** (`#000000`), luminance-aware **Ambient Glow** (soft saturated blur), and crisp **Album Art** with bezel vignette. Includes `CORAL` default accent (+ 4 optional accents), chord-safe round padding (`192dp`–Watch 8), and a 2-page player pager (seekable circular play ring on **Now Playing**; **Up Next** queue with rotary booster, right-edge fast scrub, and quick controls). Tap **Title/Artist** for Track Actions, Radio, Sonic similarity, and album/artist navigation.
 - **Header-Only Auth & OTA Updates:** Sends `X-Plex-Token` strictly via HTTP headers (never query strings), links via 4-character `plex.tv/link` PIN or manual URL, and supports SHA-256-verified GitHub Releases self-updates over a separate unauthenticated client.
 
 ## Install

@@ -737,6 +737,7 @@ class PlaybackController(
             return
         }
         val items = ArrayList<QueueItemUi>(count)
+        val thumbFileCache = HashMap<String, File>()
         for (i in 0 until count) {
             val item = player.getMediaItemAt(i)
             val meta = item.mediaMetadata
@@ -744,7 +745,7 @@ class PlaybackController(
             val localThumb = extras?.getString(PlaybackService.EXTRA_LOCAL_THUMB_PATH)
             val remoteArt = extras?.getString(PlaybackService.EXTRA_ARTWORK_URL)
             val artModel: Any? = when {
-                !localThumb.isNullOrBlank() -> File(localThumb)
+                !localThumb.isNullOrBlank() -> thumbFileCache.getOrPut(localThumb) { File(localThumb) }
                 !remoteArt.isNullOrBlank() -> remoteArt
                 meta.artworkUri != null -> meta.artworkUri
                 else -> null

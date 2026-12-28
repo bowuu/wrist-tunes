@@ -146,7 +146,7 @@ fun PlaylistsScreen(
                             ) {
                                 ArtworkThumb(
                                     model = artworkUrlProvider(playlist.thumbPath),
-                                    contentDescription = playlist.title,
+                                    contentDescription = null,
                                     size = 40.dp,
                                     fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic
                                 )
@@ -300,7 +300,7 @@ fun AlbumsScreen(
                                 icon = {
                                     ArtworkThumb(
                                         model = artworkUrlProvider(album.thumbPath),
-                                        contentDescription = album.title,
+                                        contentDescription = null,
                                         size = 40.dp,
                                         fallbackIcon = Icons.Rounded.Album
                                     )
@@ -403,7 +403,7 @@ fun ArtistsScreen(
                                 icon = {
                                     ArtworkThumb(
                                         model = artworkUrlProvider(artist.thumbPath),
-                                        contentDescription = artist.title,
+                                        contentDescription = null,
                                         size = 40.dp,
                                         fallbackIcon = Icons.Rounded.Person
                                     )
@@ -613,7 +613,11 @@ fun TrackListScreen(
                                                 } else {
                                                     Icons.Rounded.Download
                                                 },
-                                                contentDescription = if (allLoadedDownloaded) "Synced" else "Download All",
+                                                contentDescription = if (allLoadedDownloaded) {
+                                                    "Synced, tap to sync changes"
+                                                } else {
+                                                    "Download All"
+                                                },
                                                 tint = if (allLoadedDownloaded) {
                                                     WristTunesPalette.Primary
                                                 } else {
@@ -749,7 +753,7 @@ private fun TrackRow(
     ) {
         ArtworkThumb(
             model = thumbModel,
-            contentDescription = track.title,
+            contentDescription = null,
             size = 28.dp
         )
         Spacer(modifier = Modifier.width(8.dp))

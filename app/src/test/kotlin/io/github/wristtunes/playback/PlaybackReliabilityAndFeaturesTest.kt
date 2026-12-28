@@ -45,6 +45,17 @@ class PlaybackReliabilityAndFeaturesTest {
     }
 
     @Test
+    fun `auth failure helper detects HTTP 401 and 403 and ignores transient or 404 errors`() {
+        assertTrue(PlaybackServiceHelpers.isAuthFailureHttpCode(401))
+        assertTrue(PlaybackServiceHelpers.isAuthFailureHttpCode(403))
+        assertFalse(PlaybackServiceHelpers.isAuthFailureHttpCode(400))
+        assertFalse(PlaybackServiceHelpers.isAuthFailureHttpCode(404))
+        assertFalse(PlaybackServiceHelpers.isAuthFailureHttpCode(502))
+        assertFalse(PlaybackServiceHelpers.isAuthFailureError(listOf(IOException("timeout"))))
+        assertFalse(PlaybackServiceHelpers.isAuthFailureError(emptyList()))
+    }
+
+    @Test
     fun `network retry backoff ramps exponentially and caps at max attempts`() {
         assertEquals(1_000L, NetworkRetryBackoff.delayForAttemptMs(0))
         assertEquals(2_000L, NetworkRetryBackoff.delayForAttemptMs(1))

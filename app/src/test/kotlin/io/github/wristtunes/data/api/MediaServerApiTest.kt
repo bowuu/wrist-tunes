@@ -210,7 +210,7 @@ class MediaServerApiTest {
             sizePx = MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX
         )
         assertEquals(
-            "https://1-2-3-4.abc.plex.direct:32400/photo/:/transcode?width=300&height=300&minSize=1&upscale=1&url=%2Flibrary%2Fmetadata%2F99%2Fthumb%2F456",
+            "https://1-2-3-4.abc.plex.direct:32400/photo/:/transcode?width=${MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX}&height=${MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX}&minSize=1&upscale=1&url=%2Flibrary%2Fmetadata%2F99%2Fthumb%2F456",
             backdropUrl
         )
         assertFalse(backdropUrl!!.contains("X-Plex-Token"))

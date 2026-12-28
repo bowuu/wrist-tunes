@@ -289,7 +289,8 @@ fun TrackActionsDialog(
             PlayerBackdrop(
                 artworkModel = artworkModel,
                 backgroundMode = backgroundMode,
-                isAuthReady = isAuthReady
+                isAuthReady = isAuthReady,
+                dimForOverlay = true
             )
 
             ScalingLazyColumn(
@@ -315,7 +316,7 @@ fun TrackActionsDialog(
                     ) {
                         ArtworkThumb(
                             model = artworkModel,
-                            contentDescription = title,
+                            contentDescription = null,
                             size = 58.dp
                         )
                         Spacer(modifier = Modifier.height(6.dp))

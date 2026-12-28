@@ -64,6 +64,7 @@ import io.github.wristtunes.ui.screens.LteDownloadConfirmDialog
 import io.github.wristtunes.ui.screens.ManualServerScreen
 import io.github.wristtunes.ui.screens.MusicLibraryPickerScreen
 import io.github.wristtunes.ui.screens.PinAuthScreen
+import io.github.wristtunes.ui.screens.PlayerBackgroundScreen
 import io.github.wristtunes.ui.screens.PlayerWatchScreen
 import io.github.wristtunes.ui.screens.PlaylistsScreen
 import io.github.wristtunes.ui.screens.RadiosScreen
@@ -114,6 +115,7 @@ private object Routes {
     const val STREAM_QUALITY = "stream_quality"
     const val DOWNLOAD_QUALITY = "download_quality"
     const val ACCENT_COLOR = "accent_color"
+    const val PLAYER_BACKGROUND = "player_background"
     const val MUSIC_LIBRARY = "music_library"
     const val ABOUT = "about"
 
@@ -535,13 +537,13 @@ fun WristTunesNavHost(
                     canSync = settings.hasServerCredentials,
                     onPlayAllOffline = {
                         viewModel.requestPlayAllOffline {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onOpenCollection = { collection ->
                         if (collection.type == "track") {
                             viewModel.requestPlayOfflineCollection(collection.collectionKey) {
-                                navController.navigate(Routes.PLAYER)
+                                navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                             }
                         } else {
                             navController.navigate(
@@ -564,12 +566,12 @@ fun WristTunesNavHost(
                     onRetry = { viewModel.loadStations(forceRefresh = true) },
                     onStationClick = { station ->
                         viewModel.playStation(station) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onStartLibraryShuffle = {
                         viewModel.startLibraryRadio {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     }
                 )
@@ -598,12 +600,12 @@ fun WristTunesNavHost(
                     onRetry = { viewModel.loadSonicallySimilarTracks(trackKey) },
                     onPlayTrack = { tracks, index ->
                         viewModel.requestPlayTracks(tracks, index, offlineOnly = false) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onShufflePlay = { tracks ->
                         viewModel.requestShuffleTracks(tracks, offlineOnly = false) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onTrackLongClick = { track ->
@@ -668,13 +670,13 @@ fun WristTunesNavHost(
                     onPlayTrack = { tracks, index ->
                         val offlineOnly = !settingsForDialogs.hasServerCredentials
                         viewModel.requestPlayTracks(tracks, index, offlineOnly = offlineOnly) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onShufflePlay = { tracks ->
                         val offlineOnly = !settingsForDialogs.hasServerCredentials
                         viewModel.requestShuffleTracks(tracks, offlineOnly = offlineOnly) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onTrackLongClick = { track ->
@@ -703,7 +705,7 @@ fun WristTunesNavHost(
                     onPlayTrack = { tracks, index ->
                         val offlineOnly = !settings.hasServerCredentials
                         viewModel.requestPlayTracks(tracks, index, offlineOnly = offlineOnly) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onArtistClick = { artist ->
@@ -756,12 +758,12 @@ fun WristTunesNavHost(
                     },
                     onShuffleCollection = { albums ->
                         viewModel.playRecentlyAddedTracks(albums, shuffle = true) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onPlayCollection = { albums ->
                         viewModel.playRecentlyAddedTracks(albums, shuffle = false) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     }
                 )
@@ -842,12 +844,12 @@ fun WristTunesNavHost(
                     onRetry = { viewModel.loadAlbumTracks(albumKey) },
                     onPlayTrack = { tracks, index ->
                         viewModel.requestPlayTracks(tracks, index, offlineOnly = false) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onShufflePlay = { tracks ->
                         viewModel.requestShuffleTracks(tracks, offlineOnly = false) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onDownloadAll = { tracks ->
@@ -906,7 +908,7 @@ fun WristTunesNavHost(
                             offlineOnly = false,
                             playlistPaginationKey = playlistKey
                         ) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onShufflePlay = { tracks ->
@@ -915,7 +917,7 @@ fun WristTunesNavHost(
                             offlineOnly = false,
                             playlistPaginationKey = playlistKey
                         ) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     pagination = trackPagination,
@@ -961,12 +963,12 @@ fun WristTunesNavHost(
                     onRetry = { viewModel.loadOfflineCollectionTracks(collectionKey) },
                     onPlayTrack = { tracks, index ->
                         viewModel.requestPlayTracks(tracks, index, offlineOnly = true) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onShufflePlay = { tracks ->
                         viewModel.requestShuffleTracks(tracks, offlineOnly = true) {
-                            navController.navigate(Routes.PLAYER)
+                            navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                         }
                     },
                     onTrackLongClick = { track ->
@@ -1068,7 +1070,7 @@ fun WristTunesNavHost(
                     onOpenStreamQuality = { navController.navigate(Routes.STREAM_QUALITY) },
                     onOpenDownloadQuality = { navController.navigate(Routes.DOWNLOAD_QUALITY) },
                     onOpenAccentColor = { navController.navigate(Routes.ACCENT_COLOR) },
-                    onTogglePlayerBackground = { viewModel.togglePlayerBackgroundMode() },
+                    onOpenPlayerBackground = { navController.navigate(Routes.PLAYER_BACKGROUND) },
                     onSelectStorageLimit = { viewModel.setOfflineStorageLimit(it) },
                     onToggleDownloadOnWifiOnly = { viewModel.toggleDownloadOnWifiOnly() },
                     onToggleWarnLargeLteDownloads = { viewModel.toggleWarnLargeLteDownloads() },
@@ -1136,6 +1138,18 @@ fun WristTunesNavHost(
                     selected = settings.accentColor,
                     onSelect = { accent ->
                         viewModel.setAccentColor(accent)
+                        forwardHistory.suppressNextPop()
+                        navController.popBackStack()
+                    }
+                )
+            }
+
+            composable(Routes.PLAYER_BACKGROUND) {
+                val settings by viewModel.settings.collectAsStateWithLifecycle()
+                PlayerBackgroundScreen(
+                    selected = settings.playerBackgroundMode,
+                    onSelect = { mode ->
+                        viewModel.setPlayerBackgroundMode(mode)
                         forwardHistory.suppressNextPop()
                         navController.popBackStack()
                     }

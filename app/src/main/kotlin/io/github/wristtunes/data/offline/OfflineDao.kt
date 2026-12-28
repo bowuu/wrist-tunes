@@ -227,12 +227,24 @@ interface OfflineDao {
     @Transaction
     suspend fun syncCollectionCrossRefsAtomically(
         collectionKey: String,
+        collectionType: String,
         newTitle: String,
         newSubtitle: String,
         crossRefs: List<OfflineCollectionTrackCrossRef>,
         toRemoveKeys: List<String>,
         chunkSize: Int = 500
     ) {
+        if (getCollection(collectionKey) == null) {
+            upsertCollection(
+                OfflineCollectionEntity(
+                    collectionKey = collectionKey,
+                    type = collectionType,
+                    title = newTitle,
+                    subtitle = newSubtitle,
+                    trackCount = 0
+                )
+            )
+        }
         if (toRemoveKeys.isNotEmpty()) {
             toRemoveKeys.chunked(chunkSize).forEach { chunk ->
                 deleteCollectionTracks(collectionKey, chunk)
