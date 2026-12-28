@@ -3,6 +3,7 @@ package io.github.wristtunes.data.offline
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.net.NetworkCapabilities
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import io.github.wristtunes.MainActivity
 import io.github.wristtunes.R
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.data.api.MediaServerApiException
@@ -29,17 +31,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 data class DownloadTask(
     val track: MediaTrack,
@@ -66,9 +73,19 @@ data class DownloadQueueState(
 /**
  * Coordinates queued offline music downloads and exposes reactive progress to the UI.
  */
-class DownloadController(
-    private val context: Context
+class DownloadController internal constructor(
+    private val onStartService: () -> Unit,
+    private val onStopService: () -> Unit
 ) {
+    constructor(context: Context) : this(
+        onStartService = {
+            ContextCompat.startForegroundService(context, Intent(context, OfflineDownloadService::class.java))
+        },
+        onStopService = {
+            context.stopService(Intent(context, OfflineDownloadService::class.java))
+        }
+    )
+
     private val lock = Any()
     private val pendingQueue = ArrayDeque<DownloadTask>()
     private val queuedKeys = mutableSetOf<String>()
@@ -221,6 +238,17 @@ class DownloadController(
         }
     }
 
+    internal fun cancelForTimeout(error: String = TIMEOUT_ERROR_MESSAGE) {
+        synchronized(lock) {
+            generation++
+            cancelRequested = true
+            workerActive = false
+            pendingQueue.clear()
+            queuedKeys.clear()
+            _state.value = DownloadQueueState(lastError = error)
+        }
+    }
+
     fun cancelAll() {
         synchronized(lock) {
             generation++
@@ -230,7 +258,7 @@ class DownloadController(
             queuedKeys.clear()
             _state.value = DownloadQueueState()
         }
-        context.stopService(Intent(context, OfflineDownloadService::class.java))
+        onStopService()
     }
 
     fun clearLastError() {
@@ -264,8 +292,11 @@ class DownloadController(
     }
 
     private fun startDownloadService() {
-        val intent = Intent(context, OfflineDownloadService::class.java)
-        ContextCompat.startForegroundService(context, intent)
+        onStartService()
+    }
+
+    companion object {
+        const val TIMEOUT_ERROR_MESSAGE = "Paused: background download time limit reached"
     }
 }
 
@@ -283,6 +314,7 @@ class OfflineDownloadService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var workerJob: Job? = null
+    private val activeCall = AtomicReference<Call?>(null)
 
     @Volatile
     private var latestStartId: Int = 0
@@ -297,6 +329,20 @@ class OfflineDownloadService : Service() {
 
     private val notificationManager by lazy {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    }
+
+    private val openDownloadedPendingIntent: PendingIntent by lazy {
+        val openDownloadedIntent = Intent(this, MainActivity::class.java).apply {
+            action = ACTION_OPEN_DOWNLOADED
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_DOWNLOADED, true)
+        }
+        PendingIntent.getActivity(
+            this,
+            NOTIFICATION_ID,
+            openDownloadedIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -330,11 +376,15 @@ class OfflineDownloadService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        controller.cancelAll()
+        controller.cancelForTimeout()
+        activeCall.getAndSet(null)?.cancel()
+        workerJob?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
     }
 
     override fun onDestroy() {
+        activeCall.getAndSet(null)?.cancel()
         workerJob?.cancel()
         scope.cancel()
         super.onDestroy()
@@ -479,7 +529,8 @@ class OfflineDownloadService : Service() {
         val localThumbPath = downloadThumbnailBestEffort(
             baseUrl = currentBaseUrl,
             token = settings.activeToken,
-            track = task.track
+            track = task.track,
+            runGeneration = runGeneration
         )
 
         val entity = OfflineTrackEntity(
@@ -615,7 +666,7 @@ class OfflineDownloadService : Service() {
         }
     }
 
-    private fun streamToFile(
+    private suspend fun streamToFile(
         url: String,
         token: String,
         tempFile: File,
@@ -626,15 +677,26 @@ class OfflineDownloadService : Service() {
     ) {
         tempFile.delete()
         var finalized = false
+        val request = Request.Builder()
+            .url(url)
+            .header(ProtocolHeaders.TOKEN, token)
+            .header(ProtocolHeaders.ACCEPT, "*/*")
+            .get()
+            .build()
+        val call = httpClient.newCall(request)
+        activeCall.set(call)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                call.cancel()
+            }
+        }
         try {
-            val request = Request.Builder()
-                .url(url)
-                .header(ProtocolHeaders.TOKEN, token)
-                .header(ProtocolHeaders.ACCEPT, "*/*")
-                .get()
-                .build()
+            if (controller.isCancelRequested(runGeneration)) {
+                call.cancel()
+                throw CancellationException("Download cancelled")
+            }
 
-            httpClient.newCall(request).execute().use { response ->
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     throw MediaServerApiException(response.code, "Download HTTP ${response.code}")
                 }
@@ -647,7 +709,8 @@ class OfflineDownloadService : Service() {
                 body.byteStream().use { input ->
                     FileOutputStream(tempFile).use { output ->
                         while (true) {
-                            if (controller.isCancelRequested(runGeneration)) {
+                            if (controller.isCancelRequested(runGeneration) || !currentCoroutineContext().isActive) {
+                                call.cancel()
                                 throw CancellationException("Download cancelled")
                             }
                             val read = input.read(buffer)
@@ -676,18 +739,27 @@ class OfflineDownloadService : Service() {
             }
             check(tempFile.renameTo(targetFile)) { "Unable to finalize downloaded file" }
             finalized = true
+        } catch (ioe: IOException) {
+            if (call.isCanceled() || controller.isCancelRequested(runGeneration) || !currentCoroutineContext().isActive) {
+                throw CancellationException("Download cancelled", ioe)
+            }
+            throw ioe
         } finally {
+            cancelHandle?.dispose()
+            activeCall.compareAndSet(call, null)
             if (!finalized) {
                 tempFile.delete()
             }
         }
     }
 
-    private fun downloadThumbnailBestEffort(
+    private suspend fun downloadThumbnailBestEffort(
         baseUrl: String,
         token: String,
-        track: MediaTrack
+        track: MediaTrack,
+        runGeneration: Long
     ): String? {
+        if (controller.isCancelRequested(runGeneration)) return null
         val artUrl = MediaUrlBuilder.buildArtworkUrl(
             baseUrl = baseUrl,
             thumbPath = track.thumbPath,
@@ -699,15 +771,26 @@ class OfflineDownloadService : Service() {
         if (dest.exists() && dest.length() > 0L) return dest.absolutePath
         val temp = File(dest.parentFile, "${dest.name}.part")
         var finalized = false
+        val req = Request.Builder()
+            .url(artUrl)
+            .header(ProtocolHeaders.TOKEN, token)
+            .header(ProtocolHeaders.ACCEPT, "image/*")
+            .get()
+            .build()
+        val call = httpClient.newCall(req)
+        activeCall.set(call)
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                call.cancel()
+            }
+        }
 
         return try {
-            val req = Request.Builder()
-                .url(artUrl)
-                .header(ProtocolHeaders.TOKEN, token)
-                .header(ProtocolHeaders.ACCEPT, "image/*")
-                .get()
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
+            if (controller.isCancelRequested(runGeneration)) {
+                call.cancel()
+                throw CancellationException("Download cancelled")
+            }
+            call.execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val body = resp.body
                 val declaredLen = body.contentLength()
@@ -717,6 +800,10 @@ class OfflineDownloadService : Service() {
                 body.byteStream().use { input ->
                     FileOutputStream(temp).use { output ->
                         while (true) {
+                            if (controller.isCancelRequested(runGeneration) || !currentCoroutineContext().isActive) {
+                                call.cancel()
+                                throw CancellationException("Download cancelled")
+                            }
                             val read = input.read(buffer)
                             if (read == -1) break
                             total += read
@@ -732,9 +819,16 @@ class OfflineDownloadService : Service() {
                 finalized = true
                 dest.absolutePath
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
+            if (call.isCanceled() || controller.isCancelRequested(runGeneration) || !currentCoroutineContext().isActive) {
+                throw CancellationException("Download cancelled")
+            }
             null
         } finally {
+            cancelHandle?.dispose()
+            activeCall.compareAndSet(call, null)
             if (!finalized) {
                 temp.delete()
             }
@@ -769,12 +863,15 @@ class OfflineDownloadService : Service() {
         .setSmallIcon(R.drawable.ic_stat_wristtunes)
         .setContentTitle(getString(R.string.app_name))
         .setContentText(contentText)
+        .setContentIntent(openDownloadedPendingIntent)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setProgress(max, progress, indeterminate)
         .build()
 
     companion object {
+        const val ACTION_OPEN_DOWNLOADED = "io.github.wristtunes.action.OPEN_DOWNLOADED"
+        const val EXTRA_OPEN_DOWNLOADED = "extra_open_downloaded"
         private const val CHANNEL_ID = "offline_downloads"
         private const val NOTIFICATION_ID = 2001
         private const val MAX_THUMB_BYTES = 2 * 1024 * 1024

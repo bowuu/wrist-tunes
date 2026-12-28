@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -113,6 +114,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.media3.common.Player
+import androidx.wear.compose.foundation.AmbientMode
+import androidx.wear.compose.foundation.LocalAmbientModeManager
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.pager.HorizontalPager
@@ -193,6 +196,10 @@ fun PlayerWatchScreen(
     val scope = rememberCoroutineScope()
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isUiActive = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    val ambientMode = LocalAmbientModeManager.current?.currentAmbientMode
+    val ambientDetails = ambientMode as? AmbientMode.Ambient
+    val isAmbient = ambientDetails != null
+    val isLowBitAmbient = ambientDetails?.isLowBitAmbientSupported == true
 
     LaunchedEffect(isUiActive, pagerState.currentPage) {
         onNowPlayingVisibleChanged(isUiActive && pagerState.currentPage == 0)
@@ -223,6 +230,8 @@ fun PlayerWatchScreen(
                     isUiActive = isUiActive,
                     isAuthReady = isAuthReady,
                     hasActiveOverlay = hasActiveOverlay,
+                    isAmbient = isAmbient,
+                    isLowBitAmbient = isLowBitAmbient,
                     backgroundMode = backgroundMode,
                     audioRoutingGuard = audioRoutingGuard,
                     onTogglePlayPause = onTogglePlayPause,
@@ -259,16 +268,18 @@ fun PlayerWatchScreen(
             }
         }
 
-        HorizontalPageIndicator(
-            pageIndicatorState = pageIndicatorState,
-            selectedColor = WristTunesPalette.Primary,
-            unselectedColor = Color.White.copy(alpha = 0.28f),
-            indicatorSize = 4.dp,
-            spacing = 4.dp,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 4.dp)
-        )
+        if (!isAmbient) {
+            HorizontalPageIndicator(
+                pageIndicatorState = pageIndicatorState,
+                selectedColor = WristTunesPalette.Primary,
+                unselectedColor = Color.White.copy(alpha = 0.28f),
+                indicatorSize = 4.dp,
+                spacing = 4.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp)
+            )
+        }
     }
 }
 
@@ -281,6 +292,8 @@ private fun NowPlayingPage(
     isUiActive: Boolean,
     isAuthReady: Boolean,
     hasActiveOverlay: Boolean,
+    isAmbient: Boolean,
+    isLowBitAmbient: Boolean,
     backgroundMode: PlayerBackgroundMode,
     audioRoutingGuard: AudioRoutingGuard,
     onTogglePlayPause: () -> Unit,
@@ -298,10 +311,20 @@ private fun NowPlayingPage(
     val audioOutput by audioRoutingGuard.audioOutput.collectAsStateWithLifecycle()
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
     var seekPreviewState by remember { mutableStateOf<Pair<Long, Long>?>(null) }
-    val animateMarquee = isPageActive && playbackState.isPlaying && seekPreviewState == null
+    val animateMarquee = !isAmbient && isPageActive && playbackState.isPlaying && seekPreviewState == null
+    val ambientPrimaryText = if (isLowBitAmbient) Color.White else Color(0xFFBFC7D1)
+    val ambientSecondaryText = if (isLowBitAmbient) Color.White else Color(0xFF7B8594)
+    val ambientIconTint = if (isLowBitAmbient) Color.White else Color(0xFF9AA3B0)
+    val ambientDimIconTint = if (isLowBitAmbient) Color.White else Color(0xFF47505C)
 
-    LaunchedEffect(isPageActive, hasActiveOverlay) {
-        if (isPageActive && !hasActiveOverlay) {
+    LaunchedEffect(isAmbient) {
+        if (isAmbient) {
+            seekPreviewState = null
+        }
+    }
+
+    LaunchedEffect(isPageActive, hasActiveOverlay, isAmbient) {
+        if (isPageActive && !hasActiveOverlay && !isAmbient) {
             runCatching { focusRequester.requestFocus() }
         }
     }
@@ -309,7 +332,9 @@ private fun NowPlayingPage(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (isAmbient) Modifier.background(Color.Black) else Modifier)
             .onRotaryScrollEvent { event ->
+                if (isAmbient) return@onRotaryScrollEvent false
                 val delta = event.verticalScrollPixels
                 if ((delta > 0f && rotaryAccumulator < 0f) || (delta < 0f && rotaryAccumulator > 0f)) {
                     rotaryAccumulator = 0f
@@ -392,25 +417,31 @@ private fun NowPlayingPage(
         val bottomPadding = if (isLargeWatch || isMediumWatch) 5.dp else 4.dp
         val transportTopGap = if (isLargeWatch || isMediumWatch) 12.dp else 9.dp
 
-        PlayerBackdrop(
-            artworkModel = playbackState.artworkModel,
-            backgroundMode = backgroundMode,
-            isAuthReady = isAuthReady
-        )
+        if (!isAmbient) {
+            PlayerBackdrop(
+                artworkModel = playbackState.artworkModel,
+                backgroundMode = backgroundMode,
+                isAuthReady = isAuthReady
+            )
+        }
 
-        val backdropTextShadow = remember(backgroundMode) {
-            when (backgroundMode) {
-                PlayerBackgroundMode.PURE_BLACK -> null
-                PlayerBackgroundMode.SUBTLE_ART -> Shadow(
-                    color = Color.Black.copy(alpha = 0.65f),
-                    offset = Offset(0f, 1.5f),
-                    blurRadius = 6f
-                )
-                PlayerBackgroundMode.FOCUSED_ART -> Shadow(
-                    color = Color.Black.copy(alpha = 0.85f),
-                    offset = Offset(0f, 1.5f),
-                    blurRadius = 8f
-                )
+        val backdropTextShadow = if (isAmbient) {
+            null
+        } else {
+            remember(backgroundMode) {
+                when (backgroundMode) {
+                    PlayerBackgroundMode.PURE_BLACK -> null
+                    PlayerBackgroundMode.SUBTLE_ART -> Shadow(
+                        color = Color.Black.copy(alpha = 0.65f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 6f
+                    )
+                    PlayerBackgroundMode.FOCUSED_ART -> Shadow(
+                        color = Color.Black.copy(alpha = 0.85f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 8f
+                    )
+                }
             }
         }
 
@@ -471,9 +502,10 @@ private fun NowPlayingPage(
                         fontSize = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp,
                         lineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = WristTunesPalette.OnBackground,
+                        color = if (isAmbient) ambientPrimaryText else WristTunesPalette.OnBackground,
                         textShadow = backdropTextShadow,
                         animate = animateMarquee,
+                        isAmbient = isAmbient,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 28.dp)
@@ -484,9 +516,10 @@ private fun NowPlayingPage(
                             text = playbackState.artist,
                             fontSize = if (isLargeWatch || isMediumWatch) 13.sp else 12.sp,
                             fontWeight = FontWeight.Normal,
-                            color = Color.White.copy(alpha = 0.84f),
+                            color = if (isAmbient) ambientSecondaryText else Color.White.copy(alpha = 0.84f),
                             textShadow = backdropTextShadow,
                             animate = animateMarquee,
+                            isAmbient = isAmbient,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 32.dp)
@@ -518,10 +551,15 @@ private fun NowPlayingPage(
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = "Previous",
-                            tint = if (playbackState.hasPrevious || playbackState.hasActiveItem) {
-                                WristTunesPalette.OnBackground
-                            } else {
-                                WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
+                            tint = when {
+                                isAmbient -> if (playbackState.hasPrevious || playbackState.hasActiveItem) {
+                                    ambientIconTint
+                                } else {
+                                    ambientDimIconTint
+                                }
+                                playbackState.hasPrevious || playbackState.hasActiveItem ->
+                                    WristTunesPalette.OnBackground
+                                else -> WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
                             },
                             modifier = Modifier.size(skipIconSize)
                         )
@@ -532,14 +570,16 @@ private fun NowPlayingPage(
                     PlayerSpotifyPlayButton(
                         hasActiveItem = playbackState.hasActiveItem,
                         isPlaying = playbackState.isPlaying,
-                        isBuffering = playbackState.isBuffering && isUiActive,
+                        isBuffering = playbackState.isBuffering && isUiActive && !isAmbient,
                         positionState = positionState,
                         containerSize = playRingContainerSize,
                         ringOuterDiameter = playRingDiameter,
                         playIconSize = playIconSize,
                         arcStrokeWidth = arcStrokeWidth,
                         dotDiameter = seekDotDiameter,
-                        showCenterScrim = backgroundMode == PlayerBackgroundMode.FOCUSED_ART,
+                        showCenterScrim = !isAmbient && backgroundMode == PlayerBackgroundMode.FOCUSED_ART,
+                        isAmbient = isAmbient,
+                        isLowBitAmbient = isLowBitAmbient,
                         onTogglePlayPause = onTogglePlayPause,
                         onSeekTo = onSeekTo,
                         onSeekPreviewChanged = { seekPreviewState = it }
@@ -555,10 +595,14 @@ private fun NowPlayingPage(
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "Next",
-                            tint = if (playbackState.hasNext) {
-                                WristTunesPalette.OnBackground
-                            } else {
-                                WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
+                            tint = when {
+                                isAmbient -> if (playbackState.hasNext) {
+                                    ambientIconTint
+                                } else {
+                                    ambientDimIconTint
+                                }
+                                playbackState.hasNext -> WristTunesPalette.OnBackground
+                                else -> WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
                             },
                             modifier = Modifier.size(skipIconSize)
                         )
@@ -580,12 +624,21 @@ private fun NowPlayingPage(
             val isExternalOutput = audioOutput is AudioOutput.BluetoothHeadset ||
                 audioOutput.type == AudioOutput.TYPE_HEADPHONES
             val (outputIcon, outputTint, outputDesc) = when {
-                audioOutput is AudioOutput.BluetoothHeadset ->
-                    Triple(Icons.Rounded.BluetoothAudio, WristTunesPalette.Primary, "Audio output: Bluetooth")
-                audioOutput.type == AudioOutput.TYPE_HEADPHONES ->
-                    Triple(Icons.Rounded.Headphones, WristTunesPalette.Primary, "Audio output: Headphones")
-                else ->
-                    Triple(Icons.Rounded.Watch, Color.White.copy(alpha = 0.80f), "Audio output: Watch")
+                audioOutput is AudioOutput.BluetoothHeadset -> Triple(
+                    Icons.Rounded.BluetoothAudio,
+                    if (isAmbient) ambientIconTint else WristTunesPalette.Primary,
+                    "Audio output: Bluetooth"
+                )
+                audioOutput.type == AudioOutput.TYPE_HEADPHONES -> Triple(
+                    Icons.Rounded.Headphones,
+                    if (isAmbient) ambientIconTint else WristTunesPalette.Primary,
+                    "Audio output: Headphones"
+                )
+                else -> Triple(
+                    Icons.Rounded.Watch,
+                    if (isAmbient) ambientDimIconTint else Color.White.copy(alpha = 0.80f),
+                    "Audio output: Watch"
+                )
             }
             PlayerBottomIconButton(
                 showBackground = false,
@@ -610,18 +663,22 @@ private fun NowPlayingPage(
                 Icon(
                     imageVector = Icons.Rounded.MoreHoriz,
                     contentDescription = "Queue and controls",
-                    tint = Color.White.copy(alpha = 0.88f),
+                    tint = if (isAmbient) ambientDimIconTint else Color.White.copy(alpha = 0.88f),
                     modifier = Modifier.size(actionIconSize)
                 )
             }
 
-            val starTint = when (currentRatingState) {
-                TrackRatingState.LIKED -> WristTunesPalette.Primary
-                TrackRatingState.DISLIKED -> Color.White.copy(alpha = 0.92f)
-                TrackRatingState.UNRATED -> if (playbackState.hasActiveItem) {
-                    Color.White.copy(alpha = 0.80f)
-                } else {
-                    Color.White.copy(alpha = 0.35f)
+            val starTint = if (isAmbient) {
+                if (playbackState.hasActiveItem) ambientDimIconTint else Color(0xFF333A44).takeIf { !isLowBitAmbient } ?: Color.Black
+            } else {
+                when (currentRatingState) {
+                    TrackRatingState.LIKED -> WristTunesPalette.Primary
+                    TrackRatingState.DISLIKED -> Color.White.copy(alpha = 0.92f)
+                    TrackRatingState.UNRATED -> if (playbackState.hasActiveItem) {
+                        Color.White.copy(alpha = 0.80f)
+                    } else {
+                        Color.White.copy(alpha = 0.35f)
+                    }
                 }
             }
             val starDesc = when (currentRatingState) {
@@ -649,13 +706,15 @@ private fun NowPlayingPage(
         }
 
         // Edge-hugging Horologist rotary volume feedback arc.
-        val maxVol = volumeState.max.coerceAtLeast(1)
-        val minVol = volumeState.min.coerceIn(0, maxVol - 1)
-        val curVol = volumeState.current.coerceIn(minVol, maxVol)
-        VolumePositionIndicator(
-            volumeUiState = { VolumeUiState(current = curVol, max = maxVol, min = minVol) },
-            displayIndicatorEvents = audioRoutingGuard.volumeChangedEvents
-        )
+        if (!isAmbient) {
+            val maxVol = volumeState.max.coerceAtLeast(1)
+            val minVol = volumeState.min.coerceIn(0, maxVol - 1)
+            val curVol = volumeState.current.coerceIn(minVol, maxVol)
+            VolumePositionIndicator(
+                volumeUiState = { VolumeUiState(current = curVol, max = maxVol, min = minVol) },
+                displayIndicatorEvents = audioRoutingGuard.volumeChangedEvents
+            )
+        }
     }
 }
 
@@ -1678,6 +1737,7 @@ private fun SmoothMarqueeText(
     color: Color,
     animate: Boolean,
     modifier: Modifier = Modifier,
+    isAmbient: Boolean = false,
     lineHeight: TextUnit = TextUnit.Unspecified,
     fontWeight: FontWeight = FontWeight.Normal,
     textShadow: Shadow? = null,
@@ -1714,7 +1774,7 @@ private fun SmoothMarqueeText(
     ) {
         val maxWidthPx = constraints.maxWidth
         val textWidthPx = layoutResult.size.width
-        if (text.isEmpty() || maxWidthPx <= 0 || textWidthPx <= maxWidthPx) {
+        if (isAmbient || text.isEmpty() || maxWidthPx <= 0 || textWidthPx <= maxWidthPx) {
             Text(
                 text = text,
                 style = textStyle,
@@ -1842,24 +1902,36 @@ private fun PlayerSpotifyPlayButton(
     arcStrokeWidth: Dp,
     dotDiameter: Dp,
     showCenterScrim: Boolean = false,
+    isAmbient: Boolean = false,
+    isLowBitAmbient: Boolean = false,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onSeekPreviewChanged: (Pair<Long, Long>?) -> Unit
 ) {
     val view = LocalView.current
     val density = LocalDensity.current
-    val position by positionState.collectAsStateWithLifecycle()
+    val positionStateHolder = positionState.collectAsStateWithLifecycle()
     val primaryColor = WristTunesPalette.Primary
     val trackColor = Color.White.copy(alpha = 0.24f)
     val dotOutlineColor = Color.Black.copy(alpha = 0.28f)
+    val iconTint = if (isAmbient) {
+        if (isLowBitAmbient) Color.White else Color(0xFFBFC7D1)
+    } else {
+        Color.White
+    }
 
     var isSeeking by remember { mutableStateOf(false) }
     val dragFractionState = remember { mutableFloatStateOf(0f) }
 
-    val latestProgress by rememberUpdatedState(position.progress)
-    val latestDurationMs by rememberUpdatedState(position.durationMs)
     val latestOnSeekTo by rememberUpdatedState(onSeekTo)
     val latestOnSeekPreviewChanged by rememberUpdatedState(onSeekPreviewChanged)
+
+    LaunchedEffect(isAmbient) {
+        if (isAmbient && isSeeking) {
+            isSeeking = false
+            latestOnSeekPreviewChanged(null)
+        }
+    }
 
     val containerSizePx = with(density) { containerSize.toPx() }
     val ringOuterDiameterPx = with(density) { ringOuterDiameter.toPx() }
@@ -1869,8 +1941,8 @@ private fun PlayerSpotifyPlayButton(
     Box(
         modifier = Modifier
             .size(containerSize)
-            .pointerInput(hasActiveItem, containerSizePx, ringOuterDiameterPx, arcStrokeWidthPx) {
-                if (!hasActiveItem) return@pointerInput
+            .pointerInput(hasActiveItem, isAmbient, positionStateHolder, containerSizePx, ringOuterDiameterPx, arcStrokeWidthPx) {
+                if (!hasActiveItem || isAmbient) return@pointerInput
                 val touchSlop = viewConfiguration.touchSlop
                 val claimSlop = touchSlop * 0.45f
                 val cx = containerSizePx / 2f
@@ -1883,10 +1955,10 @@ private fun PlayerSpotifyPlayButton(
                         requireUnconsumed = false,
                         pass = PointerEventPass.Initial
                     )
-                    val durationMs = latestDurationMs
-                    if (durationMs <= 0L) return@awaitEachGesture
+                    val initialPosition = positionStateHolder.value
+                    if (initialPosition.durationMs <= 0L) return@awaitEachGesture
 
-                    val initialFraction = latestProgress
+                    val initialFraction = initialPosition.progress
                     val initialAngle = PlayerSeekDialHelper.dotAngleRad(initialFraction)
                     val dotX = cx + (ringRadiusPx * cos(initialAngle)).toFloat()
                     val dotY = cy + (ringRadiusPx * sin(initialAngle)).toFloat()
@@ -1909,6 +1981,7 @@ private fun PlayerSpotifyPlayButton(
                     var lastHapticTimeMs = 0L
 
                     fun updateSeekFromPointer(x: Float, y: Float, nowMs: Long) {
+                        val currentDurationMs = positionStateHolder.value.durationMs
                         val nextFrac = PlayerSeekDialHelper.fractionFromTouch(
                             dx = x - cx,
                             dy = y - cy,
@@ -1916,8 +1989,8 @@ private fun PlayerSpotifyPlayButton(
                             previousFraction = dragFractionState.floatValue
                         ) ?: return
                         dragFractionState.floatValue = nextFrac
-                        val previewMs = PlayerSeekDialHelper.positionMsFromFraction(nextFrac, latestDurationMs)
-                        latestOnSeekPreviewChanged(previewMs to latestDurationMs)
+                        val previewMs = PlayerSeekDialHelper.positionMsFromFraction(nextFrac, currentDurationMs)
+                        latestOnSeekPreviewChanged(previewMs to currentDurationMs)
                         val bucket = PlayerSeekDialHelper.hapticBucket(nextFrac)
                         if (bucket != lastHapticBucket && (nowMs - lastHapticTimeMs) >= 60L) {
                             lastHapticBucket = bucket
@@ -1935,7 +2008,7 @@ private fun PlayerSpotifyPlayButton(
                                     updateSeekFromPointer(change.position.x, change.position.y, change.uptimeMillis)
                                     val targetMs = PlayerSeekDialHelper.positionMsFromFraction(
                                         fraction = dragFractionState.floatValue,
-                                        durationMs = latestDurationMs
+                                        durationMs = positionStateHolder.value.durationMs
                                     )
                                     change.consume()
                                     isSeeking = false
@@ -1973,7 +2046,7 @@ private fun PlayerSpotifyPlayButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Transparent circular play/pause target with crisp white icon (Spotify-style).
+        // Transparent circular play/pause target with crisp icon (Spotify-style).
         // Optional subtle dark disc inside the ring ensures crisp white icon contrast over bright covers.
         Box(
             modifier = Modifier
@@ -1992,82 +2065,145 @@ private fun PlayerSpotifyPlayButton(
             Icon(
                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = Color.White,
+                tint = iconTint,
                 modifier = Modifier.size(playIconSize)
             )
         }
 
-        // Translucent track ring, accent progress arc, and draggable white dot.
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokeWidth = arcStrokeWidth.toPx()
-            val ringDiameter = (ringOuterDiameter.toPx() - strokeWidth).coerceAtLeast(1f)
-            val ringRadius = ringDiameter / 2f
-            val cx = size.width / 2f
-            val cy = size.height / 2f
-            val topLeft = Offset(x = cx - ringRadius, y = cy - ringRadius)
-            val arcSize = androidx.compose.ui.geometry.Size(ringDiameter, ringDiameter)
+        // Leaf Canvas composable isolates progress-tick reads strictly to the draw phase.
+        PlayerProgressRingCanvas(
+            hasActiveItem = hasActiveItem,
+            isBuffering = isBuffering,
+            isSeeking = isSeeking,
+            isAmbient = isAmbient,
+            isLowBitAmbient = isLowBitAmbient,
+            positionStateHolder = positionStateHolder,
+            dragFractionState = dragFractionState,
+            ringOuterDiameter = ringOuterDiameter,
+            arcStrokeWidth = arcStrokeWidth,
+            dotDiameter = dotDiameter,
+            primaryColor = primaryColor,
+            trackColor = trackColor,
+            dotOutlineColor = dotOutlineColor
+        )
 
-            // Full translucent background track ring.
-            drawArc(
-                color = trackColor,
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokeWidth)
-            )
-
-            if (isBuffering && !isSeeking) return@Canvas
-
-            val displayProgress = if (isSeeking) dragFractionState.floatValue else position.progress
-            if (displayProgress > 0f) {
-                val sweep = (360f * displayProgress).coerceIn(0f, 360f)
-                drawArc(
-                    color = primaryColor,
-                    startAngle = -90f,
-                    sweepAngle = sweep,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                )
-            }
-
-            if (hasActiveItem) {
-                val angleRad = PlayerSeekDialHelper.dotAngleRad(displayProgress)
-                val dotCenter = Offset(
-                    x = cx + (ringRadius * cos(angleRad)).toFloat(),
-                    y = cy + (ringRadius * sin(angleRad)).toFloat()
-                )
-                val baseDotRadius = dotDiameter.toPx() / 2f
-                val activeDotRadius = if (isSeeking) baseDotRadius * 1.22f else baseDotRadius
-                if (isSeeking) {
-                    drawCircle(
-                        color = primaryColor.copy(alpha = 0.34f),
-                        radius = baseDotRadius * 1.85f,
-                        center = dotCenter
-                    )
-                }
-                drawCircle(
-                    color = dotOutlineColor,
-                    radius = activeDotRadius + 0.75.dp.toPx(),
-                    center = dotCenter
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = activeDotRadius,
-                    center = dotCenter
-                )
-            }
-        }
-
-        if (isBuffering && !isSeeking) {
+        if (!isAmbient && isBuffering && !isSeeking) {
             CircularProgressIndicator(
                 indicatorColor = primaryColor,
                 trackColor = Color.Transparent,
                 strokeWidth = arcStrokeWidth,
                 modifier = Modifier.size(ringOuterDiameter)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerProgressRingCanvas(
+    hasActiveItem: Boolean,
+    isBuffering: Boolean,
+    isSeeking: Boolean,
+    isAmbient: Boolean,
+    isLowBitAmbient: Boolean,
+    positionStateHolder: State<PlaybackPositionState>,
+    dragFractionState: FloatState,
+    ringOuterDiameter: Dp,
+    arcStrokeWidth: Dp,
+    dotDiameter: Dp,
+    primaryColor: Color,
+    trackColor: Color,
+    dotOutlineColor: Color
+) {
+    val ambientRingColor = Color(0xFF5A6370)
+    val lowBitRingPaint = remember {
+        Paint().apply {
+            isAntiAlias = false
+            style = Paint.Style.STROKE
+            color = android.graphics.Color.WHITE
+        }
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val strokeWidth = arcStrokeWidth.toPx()
+        val ringDiameter = (ringOuterDiameter.toPx() - strokeWidth).coerceAtLeast(1f)
+        val ringRadius = ringDiameter / 2f
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val topLeft = Offset(x = cx - ringRadius, y = cy - ringRadius)
+        val arcSize = androidx.compose.ui.geometry.Size(ringDiameter, ringDiameter)
+
+        if (isAmbient) {
+            val ambientStrokeWidth = 2.dp.toPx()
+            if (isLowBitAmbient) {
+                lowBitRingPaint.strokeWidth = ambientStrokeWidth
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawCircle(cx, cy, ringRadius, lowBitRingPaint)
+                }
+            } else {
+                drawArc(
+                    color = ambientRingColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = ambientStrokeWidth)
+                )
+            }
+            return@Canvas
+        }
+
+        // Full translucent background track ring.
+        drawArc(
+            color = trackColor,
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth)
+        )
+
+        if (isBuffering && !isSeeking) return@Canvas
+
+        val displayProgress = if (isSeeking) dragFractionState.floatValue else positionStateHolder.value.progress
+        if (displayProgress > 0f) {
+            val sweep = (360f * displayProgress).coerceIn(0f, 360f)
+            drawArc(
+                color = primaryColor,
+                startAngle = -90f,
+                sweepAngle = sweep,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+        }
+
+        if (hasActiveItem) {
+            val angleRad = PlayerSeekDialHelper.dotAngleRad(displayProgress)
+            val dotCenter = Offset(
+                x = cx + (ringRadius * cos(angleRad)).toFloat(),
+                y = cy + (ringRadius * sin(angleRad)).toFloat()
+            )
+            val baseDotRadius = dotDiameter.toPx() / 2f
+            val activeDotRadius = if (isSeeking) baseDotRadius * 1.22f else baseDotRadius
+            if (isSeeking) {
+                drawCircle(
+                    color = primaryColor.copy(alpha = 0.34f),
+                    radius = baseDotRadius * 1.85f,
+                    center = dotCenter
+                )
+            }
+            drawCircle(
+                color = dotOutlineColor,
+                radius = activeDotRadius + 0.75.dp.toPx(),
+                center = dotCenter
+            )
+            drawCircle(
+                color = Color.White,
+                radius = activeDotRadius,
+                center = dotCenter
             )
         }
     }

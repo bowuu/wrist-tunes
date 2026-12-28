@@ -160,6 +160,8 @@ fun WristTunesNavHost(
     viewModel: WristTunesViewModel,
     openPlayerOnStart: Boolean,
     onPlayerIntentHandled: () -> Unit,
+    openDownloadedOnStart: Boolean = false,
+    onDownloadedIntentHandled: () -> Unit = {},
     tileLaunchRequest: TileLaunchRequest? = null,
     onTileLaunchHandled: () -> Unit = {}
 ) {
@@ -295,6 +297,7 @@ fun WristTunesNavHost(
         }
         onTileLaunchHandled()
         onPlayerIntentHandled()
+        onDownloadedIntentHandled()
     }
 
     LaunchedEffect(openPlayerOnStart) {
@@ -303,6 +306,15 @@ fun WristTunesNavHost(
                 launchSingleTop = true
             }
             onPlayerIntentHandled()
+        }
+    }
+
+    LaunchedEffect(openDownloadedOnStart) {
+        if (openDownloadedOnStart && tileLaunchRequest == null) {
+            navController.navigate(Routes.DOWNLOADED) {
+                launchSingleTop = true
+            }
+            onDownloadedIntentHandled()
         }
     }
 

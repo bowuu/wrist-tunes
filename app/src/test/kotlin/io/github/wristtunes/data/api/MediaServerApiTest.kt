@@ -389,9 +389,14 @@ class MediaServerApiTest {
     @Test
     fun `token origin scoping blocks cross-origin and https downgrade`() {
         val serverHttp = "http://192.168.1.50:32400".toHttpUrl()
+        val serverHttpDefault = "http://192.168.1.50".toHttpUrl()
         val serverHttps = "https://media.example.test:32400".toHttpUrl()
         assertTrue(ProtocolHeaders.isTokenAllowedForTarget(serverHttp, "http://192.168.1.50:32400/library/sections".toHttpUrl()))
         assertTrue(ProtocolHeaders.isTokenAllowedForTarget(serverHttp, "https://192.168.1.50/library/sections".toHttpUrl()))
+        assertTrue(ProtocolHeaders.isTokenAllowedForTarget(serverHttp, "https://192.168.1.50:32400/library/sections".toHttpUrl()))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget(serverHttp, "https://192.168.1.50:8443/library/sections".toHttpUrl()))
+        assertTrue(ProtocolHeaders.isTokenAllowedForTarget(serverHttpDefault, "https://192.168.1.50:443/library/sections".toHttpUrl()))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget(serverHttpDefault, "https://192.168.1.50:8443/library/sections".toHttpUrl()))
         assertFalse(ProtocolHeaders.isTokenAllowedForTarget(serverHttps, "http://media.example.test:32400/library/sections".toHttpUrl()))
         assertFalse(ProtocolHeaders.isTokenAllowedForTarget(serverHttps, "https://media.example.test:8443/library/sections".toHttpUrl()))
         assertFalse(ProtocolHeaders.isTokenAllowedForTarget(serverHttps, "https://other.example.test:32400/library/sections".toHttpUrl()))

@@ -16,6 +16,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -204,8 +205,6 @@ class PlaybackService : MediaLibraryService() {
     @Volatile
     private var activeNetwork: Network? = null
     @Volatile
-    private var isOnWifi: Boolean = false
-    @Volatile
     private var lastNetworkWasValidated: Boolean = false
     @Volatile
     private var loudnessLevelingEnabled: Boolean = true
@@ -235,7 +234,6 @@ class PlaybackService : MediaLibraryService() {
             val switched = previous != null && previous != network
             activeNetwork = network
             val caps = runCatching { connectivityManager.getNetworkCapabilities(network) }.getOrNull()
-            isOnWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             val isValidated = caps?.let {
                 it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -260,7 +258,6 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             if (network != activeNetwork) return
-            isOnWifi = networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
             val isValidated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                 networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             val regainedInternet = isValidated && !lastNetworkWasValidated
@@ -292,7 +289,6 @@ class PlaybackService : MediaLibraryService() {
             val caps = replacement?.let {
                 runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull()
             }
-            isOnWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             lastNetworkWasValidated = caps?.let {
                 it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -312,7 +308,6 @@ class PlaybackService : MediaLibraryService() {
 
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         activeNetwork = connectivityManager.activeNetwork
-        isOnWifi = activeNetwork?.let(::hasWifiTransport) ?: false
         lastNetworkWasValidated = hasValidatedInternet()
 
         val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(MIN_LOADABLE_RETRY_COUNT) {
@@ -352,6 +347,24 @@ class PlaybackService : MediaLibraryService() {
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NONE)
+            .build()
+
+        // Enable hardware audio offload when supported by the device/format.
+        // In Media3 1.11.2, experimentalSetOffloadSchedulingEnabled() no longer exists because
+        // offload scheduling is enabled automatically by ExoPlayerImplInternal when audio offload
+        // is enabled and only audio renderers are active. ExoPlayerImpl.updateWakeAndWifiLock()
+        // passes (playWhenReady && !isSleepingForOffload()) to WakeLockManager, so keeping
+        // C.WAKE_MODE_LOCAL for local playback still lets the AP sleep during offload while
+        // preventing stalls on non-offloadable tracks or transition windows. DefaultAudioSink
+        // routes player.volume directly to AudioOutput.setVolume(), preserving LoudnessLeveling.
+        val audioOffloadPreferences = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
+            .setIsGaplessSupportRequired(false)
+            .setIsSpeedChangeSupportRequired(false)
+            .build()
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(audioOffloadPreferences)
             .build()
 
         serviceScope.launch {
@@ -501,6 +514,7 @@ class PlaybackService : MediaLibraryService() {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                     app.container.sleepTimerController.onTrackBoundary()
                 ) {
+                    applyLoudnessLeveling(mediaItem)
                     player.pause()
                     player.seekTo(0L)
                     pushComplicationSnapshot()
@@ -929,11 +943,6 @@ class PlaybackService : MediaLibraryService() {
         if (!settings.hasServerCredentials || !hasValidatedInternet()) return
         runCatching { syncQueueManager.flushPendingMutations() }
     }
-
-    private fun hasWifiTransport(network: Network): Boolean = runCatching {
-        connectivityManager.getNetworkCapabilities(network)
-            ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-    }.getOrDefault(false)
 
     private fun currentEffectivePositionMs(exoPlayer: ExoPlayer): Long {
         val streamOffsetMs = exoPlayer.currentMediaItem?.mediaMetadata?.extras

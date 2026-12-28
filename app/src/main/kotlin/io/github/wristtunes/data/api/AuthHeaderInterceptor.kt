@@ -33,7 +33,11 @@ object ProtocolHeaders {
         val sameScheme = requestUrl.scheme.equals(targetUrl.scheme, ignoreCase = true)
         val isHttpsUpgrade = requestUrl.scheme == "http" && targetUrl.scheme == "https"
         if (!sameScheme && !isHttpsUpgrade) return false
-        return if (sameScheme) requestUrl.port == targetUrl.port else true
+        return if (sameScheme) {
+            requestUrl.port == targetUrl.port
+        } else {
+            targetUrl.port == 443 || targetUrl.port == requestUrl.port
+        }
     }
 
     private fun safeBuildModel(): String? = runCatching { Build.MODEL }.getOrNull()
