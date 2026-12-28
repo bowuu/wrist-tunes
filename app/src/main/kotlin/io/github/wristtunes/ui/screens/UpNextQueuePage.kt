@@ -60,6 +60,7 @@ import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -92,6 +93,8 @@ internal fun UpNextQueuePage(
     downloadedKeys: Set<String>,
     isPageActive: Boolean = true,
     hasActiveOverlay: Boolean = false,
+    isAmbient: Boolean = false,
+    isLowBitAmbient: Boolean = false,
     onJumpToIndex: (Int) -> Unit,
     onRemoveIndex: ((Int) -> Unit)? = null,
     hasActiveItem: Boolean = false,
@@ -139,8 +142,8 @@ internal fun UpNextQueuePage(
         }
     }
 
-    LaunchedEffect(isPageActive) {
-        if (!isPageActive) {
+    LaunchedEffect(isPageActive, isAmbient) {
+        if (!isPageActive || isAmbient) {
             rotaryBooster.reset()
             rotaryState.cancelAndReset()
             isScrubbing = false
@@ -164,6 +167,15 @@ internal fun UpNextQueuePage(
             rotaryBooster.reset()
             rotaryState.cancelAndReset()
         }
+    }
+
+    if (isAmbient) {
+        UpNextAmbientView(
+            queueItems = queueItems,
+            currentQueueIndex = currentQueueIndex,
+            isLowBitAmbient = isLowBitAmbient
+        )
+        return
     }
 
     LaunchedEffect(columnState.state.isScrollInProgress) {
@@ -583,6 +595,73 @@ internal fun UpNextQueuePage(
                     maxLines = 1
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun UpNextAmbientView(
+    queueItems: List<QueueItemUi>,
+    currentQueueIndex: Int,
+    isLowBitAmbient: Boolean
+) {
+    val primaryColor = if (isLowBitAmbient) Color.White else Color(0xFFBFC7D1)
+    val secondaryColor = if (isLowBitAmbient) Color.White else Color(0xFF7B8594)
+    val currentItem = queueItems.getOrNull(currentQueueIndex)
+    val nextItem = queueItems.getOrNull(currentQueueIndex + 1)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        val header = if (queueItems.isNotEmpty()) {
+            "Up Next · ${FormatUtils.formatCount((currentQueueIndex + 1).coerceAtMost(queueItems.size))}/${FormatUtils.formatCount(queueItems.size)}"
+        } else {
+            "Up Next"
+        }
+        Text(
+            text = header,
+            style = MaterialTheme.typography.caption2,
+            color = secondaryColor,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = currentItem?.title ?: "Queue is empty",
+            style = MaterialTheme.typography.title3,
+            color = primaryColor,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        val artist = currentItem?.artist.orEmpty()
+        if (artist.isNotBlank()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = artist,
+                style = MaterialTheme.typography.caption2,
+                color = secondaryColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (nextItem != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Next: ${nextItem.title}",
+                style = MaterialTheme.typography.caption3,
+                color = secondaryColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

@@ -30,14 +30,14 @@ fun resolveConfigValue(name: String): String =
 
 val appVersionName = (project.findProperty("APP_VERSION_NAME") as String?)?.trim()?.takeIf { it.isNotEmpty() }
     ?: System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
-    ?: "0.9.0"
+    ?: "0.9.1"
 
 val appVersionCode = (
     (project.findProperty("APP_VERSION_CODE") as String?)?.trim()?.takeIf { it.isNotEmpty() }
         ?: System.getenv("APP_VERSION_CODE")?.trim()?.takeIf { it.isNotEmpty() }
     )?.let { raw ->
         raw.toIntOrNull() ?: error("Invalid APP_VERSION_CODE '$raw'; expected an integer.")
-    } ?: 90001
+    } ?: 90101
 
 val releaseKeystorePath = resolveConfigValue("RELEASE_KEYSTORE_PATH")
 val releaseKeystorePassword = resolveConfigValue("RELEASE_KEYSTORE_PASSWORD")

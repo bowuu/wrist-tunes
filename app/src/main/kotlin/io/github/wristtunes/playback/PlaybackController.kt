@@ -3,6 +3,7 @@ package io.github.wristtunes.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
 import androidx.media3.common.C
@@ -37,6 +38,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 object PlaybackDurationResolver {
     fun resolveDurationMs(playerDurationMs: Long, metadataDurationMs: Long): Long {
@@ -48,6 +50,107 @@ object PlaybackDurationResolver {
 object PlaybackPositionResolver {
     fun effectivePositionMs(playerPositionMs: Long, streamOffsetMs: Long): Long =
         streamOffsetMs.coerceAtLeast(0L) + playerPositionMs.coerceAtLeast(0L)
+}
+
+/**
+ * Pure, JVM-testable monotonic playback position smoother for Wear OS hardware audio offload.
+ *
+ * Offload DSPs can stall `player.currentPosition` for 1–3 s and then leap forward by 2–3 s
+ * (or jitter slightly backward). During continuous playback (`isPlaying && !isBuffering`),
+ * this smoother advances at 1x on a monotonic clock while gently converging toward raw samples
+ * within `< [discontinuityThresholdMs]`, never moving backward or leaping 2–3x in a tick.
+ */
+class PlaybackPositionSmoother(
+    private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val discontinuityThresholdMs: Long = DISCONTINUITY_THRESHOLD_MS,
+    private val blendFactor: Double = BLEND_FACTOR,
+    private val maxCatchUpPerTickMs: Long = MAX_CATCH_UP_PER_TICK_MS
+) {
+    private var lastMediaId: String? = null
+    private var lastPositionMs: Long = 0L
+    private var lastSampleClockMs: Long? = null
+    private var wasAdvancing: Boolean = false
+
+    fun invalidate() {
+        lastSampleClockMs = null
+        wasAdvancing = false
+    }
+
+    fun reset(
+        mediaId: String?,
+        positionMs: Long,
+        durationMs: Long,
+        isAdvancing: Boolean
+    ): Long {
+        val clamped = clampPosition(positionMs, durationMs)
+        lastMediaId = mediaId
+        lastPositionMs = clamped
+        lastSampleClockMs = clockMs()
+        wasAdvancing = isAdvancing
+        return clamped
+    }
+
+    fun update(
+        mediaId: String?,
+        rawPositionMs: Long,
+        durationMs: Long,
+        isAdvancing: Boolean
+    ): Long {
+        val nowMs = clockMs()
+        val clampedRaw = clampPosition(rawPositionMs, durationMs)
+        val prevClock = lastSampleClockMs
+
+        val shouldSnap = prevClock == null ||
+            mediaId != lastMediaId ||
+            isAdvancing != wasAdvancing ||
+            !isAdvancing
+
+        if (shouldSnap) {
+            lastMediaId = mediaId
+            lastPositionMs = clampedRaw
+            lastSampleClockMs = nowMs
+            wasAdvancing = isAdvancing
+            return clampedRaw
+        }
+
+        val elapsedMs = (nowMs - prevClock).coerceAtLeast(0L)
+        val predicted = clampPosition(lastPositionMs + elapsedMs, durationMs)
+        val delta = clampedRaw - predicted
+
+        val next = if (abs(delta) >= discontinuityThresholdMs) {
+            clampedRaw
+        } else if (delta == 0L) {
+            predicted
+        } else if (delta > 0L) {
+            val correction = (delta * blendFactor).toLong().coerceIn(0L, maxCatchUpPerTickMs)
+            clampPosition((predicted + correction).coerceAtLeast(lastPositionMs), durationMs)
+        } else {
+            val maxSlowdownMs = (elapsedMs / 2L).coerceAtLeast(0L)
+            val pullback = ((-delta) * blendFactor).toLong().coerceIn(0L, maxSlowdownMs)
+            clampPosition((predicted - pullback).coerceAtLeast(lastPositionMs), durationMs)
+        }
+
+        lastMediaId = mediaId
+        lastPositionMs = next
+        lastSampleClockMs = nowMs
+        wasAdvancing = true
+        return next
+    }
+
+    private fun clampPosition(positionMs: Long, durationMs: Long): Long {
+        val nonNegative = positionMs.coerceAtLeast(0L)
+        return if (durationMs > 0L && durationMs != C.TIME_UNSET) {
+            nonNegative.coerceAtMost(durationMs)
+        } else {
+            nonNegative
+        }
+    }
+
+    companion object {
+        const val DISCONTINUITY_THRESHOLD_MS = 2_500L
+        const val BLEND_FACTOR = 0.25
+        const val MAX_CATCH_UP_PER_TICK_MS = 200L
+    }
 }
 
 data class QueueBatchSetPlan<T>(
@@ -186,6 +289,7 @@ class PlaybackController(
     private var queueGeneration: Long = 0L
     private var isBatchMutatingQueue: Boolean = false
     private var lastSyncedMediaId: String? = null
+    private val positionSmoother = PlaybackPositionSmoother()
 
     private var cachedArtworkKey: Triple<String, String?, String?>? = null
     private var cachedArtworkModel: Any? = null
@@ -240,6 +344,7 @@ class PlaybackController(
             tickerJob = null
             queueSyncJob?.cancel()
             queueSyncJob = null
+            positionSmoother.invalidate()
             _uiState.value = _uiState.value.copy(isPlaying = false, isBuffering = false)
         }
     }
@@ -354,9 +459,16 @@ class PlaybackController(
             }
             val startMetaDuration = resolvedItems[safeStart]
                 .mediaMetadata.extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
-            lastSyncedMediaId = resolvedItems[safeStart].mediaId
-            _positionState.value = PlaybackPositionState(
+            val startMediaId = resolvedItems[safeStart].mediaId
+            lastSyncedMediaId = startMediaId
+            val clampedStartPos = positionSmoother.reset(
+                mediaId = startMediaId,
                 positionMs = safePositionMs,
+                durationMs = startMetaDuration.coerceAtLeast(0L),
+                isAdvancing = false
+            )
+            _positionState.value = PlaybackPositionState(
+                positionMs = clampedStartPos,
                 durationMs = startMetaDuration.coerceAtLeast(0L)
             )
             syncStateFromPlayer(player)
@@ -477,7 +589,8 @@ class PlaybackController(
 
     fun seekToPrevious() {
         val player = controller ?: return
-        val currentExtras = player.currentMediaItem?.mediaMetadata?.extras
+        val currentItem = player.currentMediaItem
+        val currentExtras = currentItem?.mediaMetadata?.extras
         val streamOffsetMs = currentExtras?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
         if (streamOffsetMs > 0L) {
             val effectivePos = PlaybackPositionResolver.effectivePositionMs(
@@ -485,6 +598,15 @@ class PlaybackController(
                 streamOffsetMs = streamOffsetMs
             )
             if (effectivePos > PREVIOUS_RESTART_THRESHOLD_MS || !player.hasPreviousMediaItem()) {
+                val dur = _positionState.value.durationMs
+                val isAdvancing = player.isPlaying && player.playbackState != Player.STATE_BUFFERING
+                positionSmoother.reset(
+                    mediaId = currentItem?.mediaId,
+                    positionMs = 0L,
+                    durationMs = dur,
+                    isAdvancing = isAdvancing
+                )
+                _positionState.value = _positionState.value.copy(positionMs = 0L)
                 player.sendCustomCommand(
                     SessionCommand(PlaybackService.ACTION_RESTART_CURRENT_TRACK, android.os.Bundle.EMPTY),
                     android.os.Bundle.EMPTY
@@ -492,6 +614,7 @@ class PlaybackController(
                 return
             }
         }
+        positionSmoother.invalidate()
         player.seekToPrevious()
     }
 
@@ -503,6 +626,13 @@ class PlaybackController(
         } else {
             positionMs.coerceAtLeast(0L)
         }
+        val isAdvancing = player.isPlaying && player.playbackState != Player.STATE_BUFFERING
+        positionSmoother.reset(
+            mediaId = player.currentMediaItem?.mediaId,
+            positionMs = safePos,
+            durationMs = currentDur,
+            isAdvancing = isAdvancing
+        )
         _positionState.value = _positionState.value.copy(positionMs = safePos)
         // Route through PlaybackService because MediaController strips localConfiguration.uri,
         // which the service needs to handle universal transcode offset seeks accurately.
@@ -515,6 +645,7 @@ class PlaybackController(
     fun skipToQueueIndex(index: Int) {
         val player = controller ?: return
         if (index !in 0 until player.mediaItemCount) return
+        positionSmoother.invalidate()
         val targetOffsetMs = player.getMediaItemAt(index).mediaMetadata.extras
             ?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
         if (targetOffsetMs > 0L) {
@@ -593,9 +724,16 @@ class PlaybackController(
                 lastSyncedMediaId = nextId
                 val metaDur = mediaItem?.mediaMetadata?.extras
                     ?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
+                val safeDur = metaDur.coerceAtLeast(0L)
+                positionSmoother.reset(
+                    mediaId = nextId,
+                    positionMs = 0L,
+                    durationMs = safeDur,
+                    isAdvancing = false
+                )
                 _positionState.value = PlaybackPositionState(
                     positionMs = 0L,
-                    durationMs = metaDur.coerceAtLeast(0L)
+                    durationMs = safeDur
                 )
             }
             controller?.let {
@@ -604,6 +742,16 @@ class PlaybackController(
                     scheduleQueueSync(it)
                 }
                 ensureTickerIfNeeded(it)
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            if (reason != Player.DISCONTINUITY_REASON_INTERNAL) {
+                positionSmoother.invalidate()
             }
         }
 
@@ -669,8 +817,28 @@ class PlaybackController(
             playerPositionMs = player.currentPosition,
             streamOffsetMs = streamOffsetMs
         )
-        val pos = if (transitionReset) 0L else rawPos
         val dur = PlaybackDurationResolver.resolveDurationMs(player.duration, metadataDurationMs)
+        val isAdvancing = player.isPlaying && player.playbackState != Player.STATE_BUFFERING
+        val pos = when {
+            ratingKey.isEmpty() -> positionSmoother.reset(
+                mediaId = null,
+                positionMs = 0L,
+                durationMs = dur,
+                isAdvancing = false
+            )
+            transitionReset -> positionSmoother.reset(
+                mediaId = ratingKey,
+                positionMs = 0L,
+                durationMs = dur,
+                isAdvancing = isAdvancing
+            )
+            else -> positionSmoother.update(
+                mediaId = ratingKey,
+                rawPositionMs = rawPos,
+                durationMs = dur,
+                isAdvancing = isAdvancing
+            )
+        }
         _positionState.value = PlaybackPositionState(positionMs = pos, durationMs = dur)
 
         val isOffline = extras?.getBoolean(PlaybackService.EXTRA_IS_OFFLINE, false) ?: false
@@ -767,14 +935,22 @@ class PlaybackController(
     }
 
     private fun syncPositionOnly(player: Player): Long {
-        val extras = player.currentMediaItem?.mediaMetadata?.extras
+        val item = player.currentMediaItem
+        val extras = item?.mediaMetadata?.extras
         val metaDur = extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
         val streamOffsetMs = extras?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
-        val pos = PlaybackPositionResolver.effectivePositionMs(
+        val rawPos = PlaybackPositionResolver.effectivePositionMs(
             playerPositionMs = player.currentPosition,
             streamOffsetMs = streamOffsetMs
         )
         val dur = PlaybackDurationResolver.resolveDurationMs(player.duration, metaDur)
+        val isAdvancing = player.isPlaying && player.playbackState != Player.STATE_BUFFERING
+        val pos = positionSmoother.update(
+            mediaId = item?.mediaId,
+            rawPositionMs = rawPos,
+            durationMs = dur,
+            isAdvancing = isAdvancing
+        )
         _positionState.value = PlaybackPositionState(positionMs = pos, durationMs = dur)
         val hasPreviousNow = player.hasPreviousMediaItem() || pos > PREVIOUS_RESTART_THRESHOLD_MS
         if (_uiState.value.hasPrevious != hasPreviousNow) {
@@ -797,10 +973,8 @@ class PlaybackController(
                                 (active.isPlaying ||
                                     (active.playWhenReady && active.playbackState == Player.STATE_BUFFERING))
                             if (!keepTicking) break
-                            val pos = syncPositionOnly(active)
-                            val delayMs = (POSITION_TICK_MS - (pos % POSITION_TICK_MS))
-                                .coerceIn(250L, POSITION_TICK_MS)
-                            delay(delayMs)
+                            syncPositionOnly(active)
+                            delay(POSITION_TICK_MS)
                         }
                     } finally {
                         if (tickerJob === spawned) {
@@ -818,7 +992,7 @@ class PlaybackController(
 
     companion object {
         private const val PREVIOUS_RESTART_THRESHOLD_MS = 3_000L
-        private const val POSITION_TICK_MS = 1_000L
+        private const val POSITION_TICK_MS = 500L
         private const val QUEUE_SYNC_DEBOUNCE_MS = 120L
     }
 }

@@ -115,8 +115,8 @@ fun PlayerWatchScreen(
     val isAmbient = ambientDetails != null
     val isLowBitAmbient = ambientDetails?.isLowBitAmbientSupported == true
 
-    LaunchedEffect(isUiActive, pagerState.currentPage) {
-        onNowPlayingVisibleChanged(isUiActive && pagerState.currentPage == 0)
+    LaunchedEffect(isUiActive, pagerState.currentPage, isAmbient) {
+        onNowPlayingVisibleChanged(isUiActive && !isAmbient && pagerState.currentPage == 0)
     }
 
     val pageIndicatorState = remember(pagerState) {
@@ -133,6 +133,7 @@ fun PlayerWatchScreen(
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = !isAmbient,
             modifier = Modifier.fillMaxSize()
         ) { page ->
             if (page == 0) {
@@ -164,6 +165,8 @@ fun PlayerWatchScreen(
                     downloadedKeys = downloadedKeys,
                     isPageActive = isUiActive && pagerState.currentPage == 1,
                     hasActiveOverlay = hasActiveOverlay,
+                    isAmbient = isAmbient,
+                    isLowBitAmbient = isLowBitAmbient,
                     onJumpToIndex = { index ->
                         onJumpToQueueIndex(index)
                         scope.launch { pagerState.animateScrollToPage(0) }
@@ -329,7 +332,7 @@ private fun NowPlayingPage(
             else -> 18.dp
         }
         val bottomPadding = if (isLargeWatch || isMediumWatch) 5.dp else 4.dp
-        val transportTopGap = if (isLargeWatch || isMediumWatch) 12.dp else 9.dp
+        val transportTopGap = if (isLargeWatch || isMediumWatch) 6.dp else 4.dp
 
         if (!isAmbient) {
             PlayerBackdrop(

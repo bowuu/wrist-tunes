@@ -9,12 +9,12 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
+import androidx.wear.compose.foundation.AmbientMode
+import androidx.wear.compose.foundation.LocalAmbientModeManager
 import androidx.wear.compose.navigation.composable
 import io.github.wristtunes.data.model.MediaTrack
-import io.github.wristtunes.data.model.PlayerBackgroundMode
 import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
-import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.screens.AboutScreen
 import io.github.wristtunes.ui.screens.AccentColorScreen
 import io.github.wristtunes.ui.screens.AlbumsScreen
@@ -37,12 +37,6 @@ import io.github.wristtunes.ui.screens.TrackListScreen
 import io.github.wristtunes.ui.screens.UpNextQueuePage
 import io.github.wristtunes.ui.state.WristTunesViewModel
 import java.io.File
-
-internal data class DialogSettingsSlice(
-    val hasServerCredentials: Boolean = false,
-    val playerBackgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
-    val pinnedPlaylistKeys: Set<String> = emptySet()
-)
 
 internal data class TrackActionSelection(
     val track: MediaTrack,
@@ -163,11 +157,7 @@ internal fun NavGraphBuilder.wristTunesAuthAndServerRoutes(
 internal fun NavGraphBuilder.wristTunesLibraryRoutes(
     navController: NavController,
     viewModel: WristTunesViewModel,
-    settingsForDialogs: DialogSettingsSlice,
-    offlineCollectionsForDialogs: List<OfflineCollectionEntity>,
-    ratingOverrides: Map<String, Float>,
-    sleepTimerState: SleepTimerState,
-    hasActiveOverlay: Boolean,
+    hasActiveOverlayProvider: () -> Boolean,
     onOpenSleepTimer: () -> Unit,
     onSelectActionTrack: (TrackActionSelection) -> Unit
 ) {
@@ -233,6 +223,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val similarState by viewModel.similarTracksState.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+        val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
         LaunchedEffect(trackKey) { viewModel.loadSonicallySimilarTracks(trackKey) }
         TrackListScreen(
             title = "Similar: $title",
@@ -288,6 +279,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
 
     composable(Routes.PLAYLISTS) {
         val playlistsState by viewModel.playlistsState.collectAsStateWithLifecycle()
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
         LaunchedEffect(Unit) { viewModel.loadPlaylists() }
         PlaylistsScreen(
             state = playlistsState,
@@ -296,7 +288,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             onPlaylistClick = { playlist ->
                 navController.navigate(Routes.playlistTracks(playlist.ratingKey, playlist.title))
             },
-            pinnedKeys = settingsForDialogs.pinnedPlaylistKeys,
+            pinnedKeys = settings.pinnedPlaylistKeys,
             onTogglePin = { playlist -> viewModel.togglePinnedPlaylist(playlist.ratingKey, playlist.title) }
         )
     }
@@ -304,22 +296,25 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
     composable(Routes.RECENTLY_PLAYED) {
         val recentPlayedState by viewModel.recentlyPlayedState.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val hasServerCredentials = settings.hasServerCredentials
         LaunchedEffect(Unit) { viewModel.loadRecentlyPlayed() }
         TrackListScreen(
             title = "Recently Played",
             state = recentPlayedState,
             downloadedKeys = downloadedKeys,
-            isOfflineMode = !settingsForDialogs.hasServerCredentials,
+            isOfflineMode = !hasServerCredentials,
             artworkUrlProvider = { viewModel.artworkUrl(it) },
             onRetry = { viewModel.loadRecentlyPlayed(forceRefresh = true) },
             onPlayTrack = { tracks, index ->
-                val offlineOnly = !settingsForDialogs.hasServerCredentials
+                val offlineOnly = !hasServerCredentials
                 viewModel.requestPlayTracks(tracks, index, offlineOnly = offlineOnly) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
             },
             onShufflePlay = { tracks ->
-                val offlineOnly = !settingsForDialogs.hasServerCredentials
+                val offlineOnly = !hasServerCredentials
                 viewModel.requestShuffleTracks(tracks, offlineOnly = offlineOnly) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
@@ -329,7 +324,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                     TrackActionSelection(
                         track = track,
                         artworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath,
-                        offlineMode = !settingsForDialogs.hasServerCredentials
+                        offlineMode = !hasServerCredentials
                     )
                 )
             },
@@ -369,12 +364,19 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val queueItems by viewModel.queueState.collectAsStateWithLifecycle()
         val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+        val hasActiveOverlay = hasActiveOverlayProvider()
+        val ambientDetails = LocalAmbientModeManager.current?.currentAmbientMode as? AmbientMode.Ambient
+        val isAmbient = ambientDetails != null
+        val isLowBitAmbient = ambientDetails?.isLowBitAmbientSupported == true
         UpNextQueuePage(
             queueItems = queueItems,
             currentQueueIndex = currentQueueIndex,
             downloadedKeys = downloadedKeys,
             isPageActive = true,
             hasActiveOverlay = hasActiveOverlay,
+            isAmbient = isAmbient,
+            isLowBitAmbient = isLowBitAmbient,
             onJumpToIndex = { index ->
                 viewModel.jumpToQueueIndex(index)
                 navController.navigate(Routes.PLAYER) { launchSingleTop = true }
@@ -478,8 +480,12 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+        val offlineCollections by viewModel.offlineCollections.collectAsStateWithLifecycle()
+        val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val hasServerCredentials = settings.hasServerCredentials
         val albumCollectionKey = OfflineCollectionEntity.albumKey(albumKey)
-        val isAlbumSynced = offlineCollectionsForDialogs.any { it.collectionKey == albumCollectionKey }
+        val isAlbumSynced = offlineCollections.any { it.collectionKey == albumCollectionKey }
         LaunchedEffect(albumKey) { viewModel.loadAlbumTracks(albumKey) }
         TrackListScreen(
             title = albumTitle.ifBlank { "Album" },
@@ -504,7 +510,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 viewModel.downloadAlbum(albumKey, albumTitle, artist, tracks)
             },
             isCollectionSynced = isAlbumSynced,
-            onSyncChanges = if (settingsForDialogs.hasServerCredentials) {
+            onSyncChanges = if (hasServerCredentials) {
                 { tracks ->
                     val artist = tracks.firstOrNull()?.artist ?: "Album"
                     viewModel.syncAlbumChanges(albumKey, albumTitle, artist)
@@ -535,8 +541,13 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val trackPagination by viewModel.trackPagination.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+        val offlineCollections by viewModel.offlineCollections.collectAsStateWithLifecycle()
+        val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val hasServerCredentials = settings.hasServerCredentials
+        val pinnedPlaylistKeys = settings.pinnedPlaylistKeys
         val playlistCollectionKey = OfflineCollectionEntity.playlistKey(playlistKey)
-        val isPlaylistSynced = offlineCollectionsForDialogs.any { it.collectionKey == playlistCollectionKey }
+        val isPlaylistSynced = offlineCollections.any { it.collectionKey == playlistCollectionKey }
         LaunchedEffect(playlistKey) {
             viewModel.loadPlaylistTracks(playlistKey)
             viewModel.maybeAutoSyncPlaylistInBackground(playlistKey, playlistTitle)
@@ -574,7 +585,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 viewModel.downloadPlaylist(playlistKey, playlistTitle, tracks)
             },
             isCollectionSynced = isPlaylistSynced,
-            onSyncChanges = if (settingsForDialogs.hasServerCredentials) {
+            onSyncChanges = if (hasServerCredentials) {
                 { _ -> viewModel.syncPlaylistChanges(playlistKey, playlistTitle) }
             } else null,
             onTrackLongClick = { track ->
@@ -586,7 +597,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 )
             },
             ratingOverrides = ratingOverrides,
-            isPinned = playlistKey in settingsForDialogs.pinnedPlaylistKeys,
+            isPinned = playlistKey in pinnedPlaylistKeys,
             onTogglePin = { viewModel.togglePinnedPlaylist(playlistKey, playlistTitle) }
         )
     }
@@ -602,6 +613,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
         val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
         LaunchedEffect(collectionKey) { viewModel.loadOfflineCollectionTracks(collectionKey) }
         TrackListScreen(
             title = title.ifBlank { "Offline" },
@@ -639,6 +651,11 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val isAuthInitialized by viewModel.isAuthInitialized.collectAsStateWithLifecycle()
+        val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
+        val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val playerBackgroundMode = settings.playerBackgroundMode
+        val hasActiveOverlay = hasActiveOverlayProvider()
         val effectiveRating = if (playbackState.ratingKey.isNotBlank()) {
             ratingOverrides[playbackState.ratingKey] ?: playbackState.userRating
         } else {
@@ -660,7 +677,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             currentRatingState = TrackRatingState.fromUserRating(effectiveRating),
             sleepTimerState = sleepTimerState,
             audioRoutingGuard = viewModel.audioRoutingGuard,
-            backgroundMode = settingsForDialogs.playerBackgroundMode,
+            backgroundMode = playerBackgroundMode,
             isAuthReady = isAuthInitialized || playbackState.isOfflineTrack,
             hasActiveOverlay = hasActiveOverlay,
             onNowPlayingVisibleChanged = { visible ->
@@ -710,7 +727,6 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
 internal fun NavGraphBuilder.wristTunesSettingsRoutes(
     navController: NavController,
     viewModel: WristTunesViewModel,
-    sleepTimerState: SleepTimerState,
     onOpenSleepTimer: () -> Unit,
     onClearForwardHistory: () -> Unit,
     onSuppressNextPop: () -> Unit
@@ -723,6 +739,7 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
         val isRetestingDirect by viewModel.retestingDirect.collectAsStateWithLifecycle()
         val updateState by viewModel.updateState.collectAsStateWithLifecycle()
         val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+        val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
         SettingsScreen(
             settings = settings,
             storage = storage,

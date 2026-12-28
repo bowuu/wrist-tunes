@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -35,98 +36,102 @@ internal fun PlayerBackdrop(
         return
     }
     val context = LocalContext.current
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (artworkModel != null && isAuthReady) {
-            val backdropRequest = remember(context, artworkModel, backgroundMode, isAuthReady) {
-                when (backgroundMode) {
-                    PlayerBackgroundMode.SUBTLE_ART -> ImageRequest.Builder(context)
-                        .data(artworkModel)
-                        .size(AmbientGlowProcessor.TARGET_SIZE_PX)
-                        .allowHardware(false)
-                        .transformations(
-                            AmbientGlowTransformation(targetSizePx = AmbientGlowProcessor.TARGET_SIZE_PX)
-                        )
-                        .build()
+    // Key by backgroundMode so switching between SUBTLE_ART and FOCUSED_ART immediately
+    // disposes the previous AsyncImagePainter and drawWithCache scrim with zero stale frames.
+    key(backgroundMode) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (artworkModel != null && isAuthReady) {
+                val backdropRequest = remember(context, artworkModel, backgroundMode, isAuthReady) {
+                    when (backgroundMode) {
+                        PlayerBackgroundMode.SUBTLE_ART -> ImageRequest.Builder(context)
+                            .data(artworkModel)
+                            .size(AmbientGlowProcessor.TARGET_SIZE_PX)
+                            .allowHardware(false)
+                            .transformations(
+                                AmbientGlowTransformation(targetSizePx = AmbientGlowProcessor.TARGET_SIZE_PX)
+                            )
+                            .build()
 
-                    PlayerBackgroundMode.FOCUSED_ART -> ImageRequest.Builder(context)
-                        .data(artworkModel)
-                        .size(MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX)
-                        .allowHardware(true)
-                        .build()
+                        PlayerBackgroundMode.FOCUSED_ART -> ImageRequest.Builder(context)
+                            .data(artworkModel)
+                            .size(MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX)
+                            .allowHardware(true)
+                            .build()
 
-                    PlayerBackgroundMode.PURE_BLACK -> null
+                        PlayerBackgroundMode.PURE_BLACK -> null
+                    }
+                }
+                if (backdropRequest != null) {
+                    AsyncImage(
+                        model = backdropRequest,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
-            if (backdropRequest != null) {
-                AsyncImage(
-                    model = backdropRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-        // Zero-allocation cached gradient scrims tuned for Ambient Glow and
-        // Album Art backdrops so artwork colors & details stand out while text stays crisp.
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val radius = (minOf(size.width, size.height) / 2f).coerceAtLeast(1f)
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val (verticalBrush, radialBrush, overlayDimAlpha) = when (backgroundMode) {
-                        PlayerBackgroundMode.SUBTLE_ART -> Triple(
-                            Brush.verticalGradient(
-                                0.00f to Color.Black.copy(alpha = 0.24f),
-                                0.28f to Color.Black.copy(alpha = 0.10f),
-                                0.56f to Color.Black.copy(alpha = 0.28f),
-                                0.78f to Color.Black.copy(alpha = 0.78f),
-                                0.94f to Color.Black.copy(alpha = 0.96f),
-                                1.00f to Color.Black
-                            ),
-                            Brush.radialGradient(
-                                0.00f to Color.Transparent,
-                                0.58f to Color.Transparent,
-                                0.84f to Color.Black.copy(alpha = 0.45f),
-                                0.99f to Color.Black,
-                                center = center,
-                                radius = radius
-                            ),
-                            if (dimForOverlay) 0.48f else 0f
-                        )
+            // Zero-allocation cached gradient scrims tuned for Ambient Glow and
+            // Album Art backdrops so artwork colors & details stand out while text stays crisp.
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val radius = (minOf(size.width, size.height) / 2f).coerceAtLeast(1f)
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val (verticalBrush, radialBrush, overlayDimAlpha) = when (backgroundMode) {
+                            PlayerBackgroundMode.SUBTLE_ART -> Triple(
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.24f),
+                                    0.28f to Color.Black.copy(alpha = 0.10f),
+                                    0.56f to Color.Black.copy(alpha = 0.28f),
+                                    0.78f to Color.Black.copy(alpha = 0.78f),
+                                    0.94f to Color.Black.copy(alpha = 0.96f),
+                                    1.00f to Color.Black
+                                ),
+                                Brush.radialGradient(
+                                    0.00f to Color.Transparent,
+                                    0.58f to Color.Transparent,
+                                    0.84f to Color.Black.copy(alpha = 0.45f),
+                                    0.99f to Color.Black,
+                                    center = center,
+                                    radius = radius
+                                ),
+                                if (dimForOverlay) 0.48f else 0f
+                            )
 
-                        PlayerBackgroundMode.FOCUSED_ART -> Triple(
-                            Brush.verticalGradient(
-                                0.00f to Color.Black.copy(alpha = 0.60f),
-                                0.24f to Color.Black.copy(alpha = 0.30f),
-                                0.50f to Color.Black.copy(alpha = 0.28f),
-                                0.76f to Color.Black.copy(alpha = 0.62f),
-                                0.94f to Color.Black.copy(alpha = 0.95f),
-                                1.00f to Color.Black
-                            ),
-                            Brush.radialGradient(
-                                0.00f to Color.Transparent,
-                                0.48f to Color.Transparent,
-                                0.76f to Color.Black.copy(alpha = 0.52f),
-                                0.96f to Color.Black.copy(alpha = 0.94f),
-                                1.00f to Color.Black,
-                                center = center,
-                                radius = radius
-                            ),
-                            if (dimForOverlay) 0.62f else 0f
-                        )
+                            PlayerBackgroundMode.FOCUSED_ART -> Triple(
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.60f),
+                                    0.24f to Color.Black.copy(alpha = 0.30f),
+                                    0.50f to Color.Black.copy(alpha = 0.28f),
+                                    0.76f to Color.Black.copy(alpha = 0.62f),
+                                    0.94f to Color.Black.copy(alpha = 0.95f),
+                                    1.00f to Color.Black
+                                ),
+                                Brush.radialGradient(
+                                    0.00f to Color.Transparent,
+                                    0.48f to Color.Transparent,
+                                    0.76f to Color.Black.copy(alpha = 0.52f),
+                                    0.96f to Color.Black.copy(alpha = 0.94f),
+                                    1.00f to Color.Black,
+                                    center = center,
+                                    radius = radius
+                                ),
+                                if (dimForOverlay) 0.62f else 0f
+                            )
 
-                        PlayerBackgroundMode.PURE_BLACK -> Triple(null, null, 0f)
-                    }
-                    onDrawBehind {
-                        verticalBrush?.let { drawRect(it) }
-                        radialBrush?.let { drawRect(it) }
-                        if (overlayDimAlpha > 0f) {
-                            drawRect(Color.Black.copy(alpha = overlayDimAlpha))
+                            PlayerBackgroundMode.PURE_BLACK -> Triple(null, null, 0f)
+                        }
+                        onDrawBehind {
+                            verticalBrush?.let { drawRect(it) }
+                            radialBrush?.let { drawRect(it) }
+                            if (overlayDimAlpha > 0f) {
+                                drawRect(Color.Black.copy(alpha = overlayDimAlpha))
+                            }
                         }
                     }
-                }
-        )
+            )
+        }
     }
 }
 

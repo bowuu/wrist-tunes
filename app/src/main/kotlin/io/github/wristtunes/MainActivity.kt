@@ -1,9 +1,12 @@
 package io.github.wristtunes
 
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
@@ -58,7 +61,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-            if (supportsWearAmbient) {
+            if (supportsWearAmbient && LocalActivity.current != null) {
                 val ambientModeManager = rememberAmbientModeManager()
                 CompositionLocalProvider(LocalAmbientModeManager provides ambientModeManager) {
                     appContent()
@@ -100,9 +103,32 @@ class MainActivity : ComponentActivity() {
 
     private fun supportsWearComposeAmbientMode(): Boolean =
         Build.VERSION.SDK_INT >= 36 && runCatching {
-            Class.forName("com.google.wear.Sdk")
-            Class.forName("com.google.wear.services.ambient.AmbientComponentState")
-            Class.forName("com.google.wear.services.ambient.AmbientManager")
-            true
+            val sdkClass = Class.forName("com.google.wear.Sdk")
+            val registryOwnerClass = Class.forName("com.google.wear.services.ambient.AmbientComponentState")
+            val registryClass = Class.forName("com.google.wear.services.ambient.AmbientComponentState\$ActivityStateRegistry")
+            val ambientManagerClass = Class.forName("com.google.wear.services.ambient.AmbientManager")
+            val controllerClass = Class.forName("com.google.wear.services.ambient.AmbientManager\$Controller")
+            val componentListenerClass = Class.forName("com.google.wear.services.ambient.AmbientManager\$AmbientComponentListener")
+            val transitionListenerClass = Class.forName("com.google.wear.services.ambient.AmbientManager\$AmbientTransitionListener")
+            val configDetailsClass = Class.forName("com.google.wear.services.ambient.AmbientManager\$ConfigurationDetails")
+            val ambientOptionsClass = Class.forName("com.google.wear.services.ambient.AmbientOptions")
+
+            val getWearManager = sdkClass.getMethod("getWearManager", Context::class.java, Class::class.java)
+            registryOwnerClass.getMethod("makeActivityStateRegistry")
+            registryClass.getMethod("onResume")
+            registryClass.getMethod("onPause")
+            ambientOptionsClass.getMethod(
+                "makeActivityOptions",
+                Activity::class.java,
+                registryClass,
+                componentListenerClass,
+                transitionListenerClass
+            )
+            ambientManagerClass.getMethod("createController", Context::class.java, ambientOptionsClass)
+            controllerClass.getMethod("destroy")
+            configDetailsClass.getMethod("isBurnInProtectionEnabled")
+            configDetailsClass.getMethod("isLowBitDepthEnabled")
+
+            getWearManager.invoke(null, applicationContext, ambientManagerClass) != null
         }.getOrDefault(false)
 }

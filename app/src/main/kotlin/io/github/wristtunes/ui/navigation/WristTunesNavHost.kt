@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -106,33 +107,29 @@ fun WristTunesNavHost(
     }
     val playbackError by playbackErrorFlow.collectAsStateWithLifecycle(initialValue = null)
     val downloadError by downloadErrorFlow.collectAsStateWithLifecycle(initialValue = null)
-    val showSpeakerGuard by viewModel.showSpeakerGuardDialog.collectAsStateWithLifecycle()
-    val pendingLteDownload by viewModel.pendingLteDownload.collectAsStateWithLifecycle()
+    val showSpeakerGuardState = viewModel.showSpeakerGuardDialog.collectAsStateWithLifecycle()
+    val pendingLteDownloadState = viewModel.pendingLteDownload.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
-    val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
-    val dialogSettingsFlow = remember(viewModel) {
-        viewModel.settings
-            .map {
-                DialogSettingsSlice(
-                    hasServerCredentials = it.hasServerCredentials,
-                    playerBackgroundMode = it.playerBackgroundMode,
-                    pinnedPlaylistKeys = it.pinnedPlaylistKeys
-                )
-            }
-            .distinctUntilChanged()
-    }
-    val settingsForDialogs by dialogSettingsFlow.collectAsStateWithLifecycle(initialValue = DialogSettingsSlice())
     val isAuthInitialized by viewModel.isAuthInitialized.collectAsStateWithLifecycle()
-    val downloadedKeysForDialogs by viewModel.downloadedKeys.collectAsStateWithLifecycle()
-    val offlineCollectionsForDialogs by viewModel.offlineCollections.collectAsStateWithLifecycle()
-    val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
-    val queueForDialogs by viewModel.queueState.collectAsStateWithLifecycle()
-    var selectedTrackAction by remember { mutableStateOf<TrackActionSelection?>(null) }
-    var showSleepTimerDialog by remember { mutableStateOf(false) }
-    val hasActiveOverlay = showSpeakerGuard ||
-        pendingLteDownload != null ||
-        selectedTrackAction != null ||
-        showSleepTimerDialog
+    val selectedTrackActionState = remember { mutableStateOf<TrackActionSelection?>(null) }
+    val showSleepTimerDialogState = remember { mutableStateOf(false) }
+    val hasActiveOverlayState = remember(
+        showSpeakerGuardState,
+        pendingLteDownloadState,
+        selectedTrackActionState,
+        showSleepTimerDialogState
+    ) {
+        derivedStateOf {
+            showSpeakerGuardState.value ||
+                pendingLteDownloadState.value != null ||
+                selectedTrackActionState.value != null ||
+                showSleepTimerDialogState.value
+        }
+    }
+    val hasActiveOverlay by hasActiveOverlayState
+    val readHasActiveOverlay: () -> Boolean = remember(hasActiveOverlayState) {
+        { hasActiveOverlayState.value }
+    }
 
     val clearForwardHistory = {
         forwardHistory.clearForward()
@@ -344,19 +341,14 @@ fun WristTunesNavHost(
                     wristTunesLibraryRoutes(
                         navController = navController,
                         viewModel = viewModel,
-                        settingsForDialogs = settingsForDialogs,
-                        offlineCollectionsForDialogs = offlineCollectionsForDialogs,
-                        ratingOverrides = ratingOverrides,
-                        sleepTimerState = sleepTimerState,
-                        hasActiveOverlay = hasActiveOverlay,
-                        onOpenSleepTimer = { showSleepTimerDialog = true },
-                        onSelectActionTrack = { selectedTrackAction = it }
+                        hasActiveOverlayProvider = readHasActiveOverlay,
+                        onOpenSleepTimer = { showSleepTimerDialogState.value = true },
+                        onSelectActionTrack = { selectedTrackActionState.value = it }
                     )
                     wristTunesSettingsRoutes(
                         navController = navController,
                         viewModel = viewModel,
-                        sleepTimerState = sleepTimerState,
-                        onOpenSleepTimer = { showSleepTimerDialog = true },
+                        onOpenSleepTimer = { showSleepTimerDialogState.value = true },
                         onClearForwardHistory = clearForwardHistory,
                         onSuppressNextPop = { forwardHistory.suppressNextPop() }
                     )
@@ -397,13 +389,13 @@ fun WristTunesNavHost(
     }
 
     SpeakerGuardDialog(
-        show = showSpeakerGuard,
+        show = showSpeakerGuardState.value,
         onConnectBluetooth = { viewModel.openBluetoothOutputPicker() },
         onPlayOnSpeaker = { viewModel.confirmPlayOnSpeaker() },
         onDismiss = { viewModel.dismissSpeakerGuard() }
     )
 
-    val ltePrompt = pendingLteDownload
+    val ltePrompt = pendingLteDownloadState.value
     LteDownloadConfirmDialog(
         show = ltePrompt != null,
         trackCount = ltePrompt?.trackCount ?: 0,
@@ -411,8 +403,14 @@ fun WristTunesNavHost(
         onDismiss = { viewModel.dismissPendingLteDownload() }
     )
 
-    val actionSelection = selectedTrackAction
+    val actionSelection = selectedTrackActionState.value
+    val showSleepTimer = showSleepTimerDialogState.value
     if (actionSelection != null) {
+        val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
+        val downloadedKeysForDialogs by viewModel.downloadedKeys.collectAsStateWithLifecycle()
+        val queueForDialogs by viewModel.queueState.collectAsStateWithLifecycle()
+        val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+        val settingsForDialogs by viewModel.settings.collectAsStateWithLifecycle()
         val selectedActionTrack = actionSelection.track
         val effectiveRating = ratingOverrides[selectedActionTrack.ratingKey] ?: selectedActionTrack.userRating
         val currentRatingState = TrackRatingState.fromUserRating(effectiveRating)
@@ -465,16 +463,19 @@ fun WristTunesNavHost(
                 { navController.navigate(Routes.QUEUE) { launchSingleTop = true } }
             } else null,
             onOpenSleepTimer = if (!actionSelection.fromPlayer) {
-                { showSleepTimerDialog = true }
+                { showSleepTimerDialogState.value = true }
             } else null,
-            onDismiss = { selectedTrackAction = null }
+            onDismiss = { selectedTrackActionState.value = null }
         )
     }
 
-    SleepTimerDialog(
-        show = showSleepTimerDialog,
-        state = sleepTimerState,
-        onSelectPreset = { preset -> viewModel.setSleepTimer(preset) },
-        onDismiss = { showSleepTimerDialog = false }
-    )
+    if (showSleepTimer) {
+        val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+        SleepTimerDialog(
+            show = true,
+            state = sleepTimerState,
+            onSelectPreset = { preset -> viewModel.setSleepTimer(preset) },
+            onDismiss = { showSleepTimerDialogState.value = false }
+        )
+    }
 }
