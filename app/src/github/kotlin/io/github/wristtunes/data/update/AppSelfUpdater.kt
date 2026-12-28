@@ -50,7 +50,7 @@ class AppSelfUpdater(
     private val releaseChecker: GitHubReleaseChecker,
     private val settingsRepository: SettingsRepository,
     private val allowInsecureHttp: Boolean = false
-) {
+) : AppUpdater {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isBusy = AtomicBoolean(false)
@@ -58,10 +58,12 @@ class AppSelfUpdater(
     @Volatile
     private var lastFailedAutoCheckMs: Long = 0L
 
-    private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
-    val state: StateFlow<UpdateState> = _state.asStateFlow()
+    override val isSelfUpdateEnabled: Boolean = true
 
-    fun checkForUpdates(installedVersion: String = BuildConfig.VERSION_NAME) {
+    private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    override val state: StateFlow<UpdateState> = _state.asStateFlow()
+
+    override fun checkForUpdates(installedVersion: String) {
         if (!tryBeginCheck()) return
         autoCheckJob?.cancel()
         autoCheckJob = null
@@ -105,10 +107,10 @@ class AppSelfUpdater(
      * Piggybacks a throttled 24-hour GitHub Releases check onto foreground app open when
      * an active validated internet connection is already up (zero background wakeups or jobs).
      */
-    fun maybeAutoCheckOnForeground(
+    override fun maybeAutoCheckOnForeground(
         hasValidatedInternet: () -> Boolean,
-        installedVersion: String = BuildConfig.VERSION_NAME,
-        nowMs: () -> Long = { System.currentTimeMillis() }
+        installedVersion: String,
+        nowMs: () -> Long
     ) {
         if (autoCheckJob?.isActive == true) return
         val current = _state.value
@@ -178,12 +180,12 @@ class AppSelfUpdater(
         }
     }
 
-    fun cancelPendingAutoCheck() {
+    override fun cancelPendingAutoCheck() {
         autoCheckJob?.cancel()
         autoCheckJob = null
     }
 
-    fun startUpdate(release: AvailableUpdate) {
+    override fun startUpdate(release: AvailableUpdate) {
         if (!isBusy.compareAndSet(false, true)) return
 
         if (!appContext.packageManager.canRequestPackageInstalls()) {

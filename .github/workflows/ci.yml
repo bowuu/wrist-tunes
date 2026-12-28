@@ -31,5 +31,5 @@ jobs:
       - name: Ensure Gradle wrapper is executable
         run: chmod +x gradlew
 
-      - name: Build debug APK, run unit tests, and run lint
-        run: ./gradlew assembleDebug testDebugUnitTest lintDebug --build-cache --parallel
+      - name: Run tests, build debug/release APKs, and lint both flavors
+        run: ./gradlew testGithubDebugUnitTest testPlayDebugUnitTest assembleGithubDebug assemblePlayDebug assembleGithubRelease assemblePlayRelease lintGithubRelease lintPlayRelease --build-cache --parallel

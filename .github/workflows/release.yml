@@ -109,13 +109,13 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
           APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
-        run: ./gradlew assembleRelease --build-cache --parallel
+        run: ./gradlew assembleGithubRelease --build-cache --parallel
 
       - name: Prepare release APK and SHA-256 checksum
         env:
           TAG_NAME: ${{ steps.version.outputs.tag }}
         run: |
-          SOURCE_APK="app/build/outputs/apk/release/app-release.apk"
+          SOURCE_APK="app/build/outputs/apk/github/release/app-github-release.apk"
           if [ ! -f "$SOURCE_APK" ]; then
             echo "::error::Signed release APK not found at $SOURCE_APK."
             exit 1

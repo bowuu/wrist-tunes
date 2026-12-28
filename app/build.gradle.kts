@@ -69,6 +69,16 @@ android {
         buildConfigField("String", "MEDIA_SERVER_TOKEN", "\"\"")
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+        }
+        create("play") {
+            dimension = "distribution"
+        }
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
@@ -163,7 +173,6 @@ dependencies {
     implementation(libs.wear.tiles)
     implementation(libs.wear.protolayout)
     implementation(libs.wear.protolayout.expression)
-    implementation(libs.wear.protolayout.material)
     implementation(libs.wear.protolayout.material3)
     implementation(libs.wear.watchface.complications.data.source.ktx)
 

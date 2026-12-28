@@ -110,7 +110,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val offlineRepository = container.offlineRepository
     private val syncQueueManager = container.syncQueueManager
     private val streamCacheManager = container.streamCacheManager
-    private val appSelfUpdater = container.appSelfUpdater
+    private val appUpdater = container.appUpdater
+    val isSelfUpdateEnabled: Boolean = appUpdater.isSelfUpdateEnabled
     val downloadController = container.downloadController
     val playbackController = container.playbackController
     val audioRoutingGuard = container.audioRoutingGuard
@@ -120,21 +121,25 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     val isAuthInitialized: StateFlow<Boolean> = container.isInitialized
 
-    val updateState: StateFlow<UpdateState> = appSelfUpdater.state
+    val updateState: StateFlow<UpdateState> = appUpdater.state
 
-    val availableUpdate: StateFlow<AvailableUpdate?> = combine(
-        updateState,
-        settings
-    ) { state, currentSettings ->
-        when (state) {
-            is UpdateState.UpdateAvailable -> state.release
-            is UpdateState.Downloading -> state.release
-            is UpdateState.UpToDate -> null
-            else -> currentSettings.cachedAvailableUpdate?.takeIf { cached ->
-                VersionComparator.isNewer(cached.tagName, BuildConfig.VERSION_NAME)
+    val availableUpdate: StateFlow<AvailableUpdate?> = if (!isSelfUpdateEnabled) {
+        MutableStateFlow<AvailableUpdate?>(null).asStateFlow()
+    } else {
+        combine(
+            updateState,
+            settings
+        ) { state, currentSettings ->
+            when (state) {
+                is UpdateState.UpdateAvailable -> state.release
+                is UpdateState.Downloading -> state.release
+                is UpdateState.UpToDate -> null
+                else -> currentSettings.cachedAvailableUpdate?.takeIf { cached ->
+                    VersionComparator.isNewer(cached.tagName, BuildConfig.VERSION_NAME)
+                }
             }
-        }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
     val queueState: StateFlow<List<QueueItemUi>> = playbackController.queueState
@@ -302,7 +307,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     fun onAppForeground() {
         playbackController.setUiActive(true)
-        appSelfUpdater.maybeAutoCheckOnForeground(hasValidatedInternet = ::hasValidatedInternet)
+        appUpdater.maybeAutoCheckOnForeground(hasValidatedInternet = ::hasValidatedInternet)
         opportunisticallyFlushPendingSync()
         viewModelScope.launch { streamCacheManager.refreshUsedBytes() }
     }
@@ -390,7 +395,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     fun onAppBackground() {
         playbackController.setUiActive(false)
-        appSelfUpdater.cancelPendingAutoCheck()
+        appUpdater.cancelPendingAutoCheck()
     }
 
     private fun hasValidatedInternet(): Boolean {
@@ -2137,11 +2142,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     // --- OTA Self-Updates ---
 
     fun checkForUpdates() {
-        appSelfUpdater.checkForUpdates()
+        appUpdater.checkForUpdates()
     }
 
     fun installUpdate(release: AvailableUpdate) {
-        appSelfUpdater.startUpdate(release)
+        appUpdater.startUpdate(release)
     }
 
     fun toggleAutoCheckUpdates() {

@@ -1079,6 +1079,7 @@ fun WristTunesNavHost(
                     isRetestingDirect = isRetestingDirect,
                     updateState = updateState,
                     availableUpdate = availableUpdate,
+                    isSelfUpdateEnabled = viewModel.isSelfUpdateEnabled,
                     onOpenStreamQuality = { navController.navigate(Routes.STREAM_QUALITY) },
                     onOpenDownloadQuality = { navController.navigate(Routes.DOWNLOAD_QUALITY) },
                     onOpenAccentColor = { navController.navigate(Routes.ACCENT_COLOR) },

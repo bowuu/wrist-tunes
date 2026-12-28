@@ -10,8 +10,8 @@ import io.github.wristtunes.data.offline.SyncQueueManager
 import io.github.wristtunes.data.offline.WristTunesDatabase
 import io.github.wristtunes.data.repository.ServerAuthRepository
 import io.github.wristtunes.data.settings.SettingsRepository
-import io.github.wristtunes.data.update.AppSelfUpdater
-import io.github.wristtunes.data.update.GitHubReleaseChecker
+import io.github.wristtunes.data.update.AppUpdater
+import io.github.wristtunes.data.update.createAppUpdater
 import io.github.wristtunes.playback.AudioRoutingGuard
 import io.github.wristtunes.playback.PlaybackController
 import io.github.wristtunes.playback.SleepTimerController
@@ -104,22 +104,10 @@ class AppContainer(context: Context) {
 
     val mediaServerApi = MediaServerApi(httpClient = httpClient)
 
-    // Strictly unauthenticated client for GitHub Releases API and APK downloads
-    // so media server tokens and client headers NEVER leak to github.com / githubusercontent.com.
-    val githubOkHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
-
-    val releaseChecker = GitHubReleaseChecker(httpClient = githubOkHttpClient)
-
-    val appSelfUpdater = AppSelfUpdater(
+    // Flavor-provided updater: `github` wires a separate unauthenticated GitHub client;
+    // `play` provides a zero-network no-op updater.
+    val appUpdater: AppUpdater = createAppUpdater(
         context = appContext,
-        httpClient = githubOkHttpClient,
-        releaseChecker = releaseChecker,
         settingsRepository = settingsRepository
     )
 
