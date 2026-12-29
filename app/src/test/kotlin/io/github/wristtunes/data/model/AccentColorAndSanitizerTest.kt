@@ -12,15 +12,16 @@ import java.nio.charset.StandardCharsets
 class AccentColorAndSanitizerTest {
 
     @Test
-    fun `accent color defaults to Coral removes Amber and maps legacy AMBER to Coral`() {
-        assertEquals(AccentColor.CORAL, AccentColor.DEFAULT)
-        assertEquals(AccentColor.CORAL, AppSettings().accentColor)
-        assertEquals(AccentColor.CORAL, AccentColor.fromStored(null))
+    fun `accent color defaults to Autumn Orange preserves Coral and maps legacy AMBER to Coral`() {
+        assertEquals(AccentColor.AUTUMN_ORANGE, AccentColor.DEFAULT)
+        assertEquals(AccentColor.AUTUMN_ORANGE, AppSettings().accentColor)
+        assertEquals(AccentColor.AUTUMN_ORANGE, AccentColor.fromStored(null))
         assertEquals(AccentColor.CORAL, AccentColor.fromStored("AMBER"))
-        assertEquals(AccentColor.CORAL, AccentColor.fromStored("UNKNOWN"))
-        assertEquals(5, AccentColor.entries.size)
+        assertEquals(AccentColor.AUTUMN_ORANGE, AccentColor.fromStored("UNKNOWN"))
+        assertEquals(6, AccentColor.entries.size)
         assertFalse(AccentColor.entries.any { it.name == "AMBER" })
 
+        assertEquals(0xFFFF7A00, AccentColor.AUTUMN_ORANGE.primaryArgb)
         assertEquals(0xFFFF6E40, AccentColor.CORAL.primaryArgb)
         assertEquals(0xFF2ECC71, AccentColor.EMERALD.primaryArgb)
         assertEquals(0xFF38BDF8, AccentColor.SKY.primaryArgb)

@@ -1,8 +1,8 @@
-# WristTunes
+# <img src="docs/wristtunes-icon.svg" width="32" height="32" alt="WristTunes icon" align="absmiddle" /> WristTunes
 
 A standalone, native Wear OS music client and offline sync player compatible with Plex Media Server—no companion phone app required.
 
-[![Latest Release](https://img.shields.io/github/v/release/bowuu/wrist-tunes?style=flat-square&color=FF6E40)](https://github.com/bowuu/wrist-tunes/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/bowuu/wrist-tunes?style=flat-square&color=FF7A00)](https://github.com/bowuu/wrist-tunes/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
 <p align="center">
@@ -23,7 +23,7 @@ A standalone, native Wear OS music client and offline sync player compatible wit
 - **Walk Reliability & Sync Queue:** Rolling `64 MB` Media3 `SimpleCache` with lookahead pre-caching, automatic direct-over-Relay endpoint failover, cold-boot earbud resume, and offline favorite/scrobble mutation queueing.
 - **Quick Walk Tile & Watchface Complication:** Material 3 Launch Tile (`Resume`, `Shuffle Offline`, `Library Radio`, pinned playlists) and push-updated Now Playing watchface complication.
 - **Hardware & Audio Safety:** Rotating bezel/crown media volume with tick haptics and speaker-blast protection when no Bluetooth headset is paired.
-- **3 Player Background Modes & OLED UI:** Choose between zero-cost **OLED Black** (`#000000`), luminance-aware **Ambient Glow** (soft saturated blur), and crisp **Album Art** with bezel vignette. Includes `CORAL` default accent (+ 4 optional accents), chord-safe round padding (`192dp`–Watch 8), and a 2-page player pager (seekable circular play ring on **Now Playing**; **Up Next** queue with rotary booster, right-edge fast scrub, and quick controls). Tap **Title/Artist** for Track Actions, Radio, Sonic similarity, and album/artist navigation.
+- **3 Player Background Modes & OLED UI:** Choose between zero-cost **OLED Black** (`#000000`), luminance-aware **Ambient Glow** (soft saturated blur), and crisp **Album Art** with bezel vignette. Includes `AUTUMN_ORANGE` default accent (+ 5 optional accents), chord-safe round padding (`192dp`–Watch 8), and a 2-page player pager (seekable circular play ring on **Now Playing**; **Up Next** queue with rotary booster, right-edge fast scrub, and quick controls). Tap **Title/Artist** for Track Actions, Radio, Sonic similarity, and album/artist navigation.
 - **Header-Only Auth & OTA Updates:** Sends `X-Plex-Token` strictly via HTTP headers (never query strings), links via 4-character `plex.tv/link` PIN or manual URL, and supports SHA-256-verified GitHub Releases self-updates over a separate unauthenticated client.
 
 ## Install

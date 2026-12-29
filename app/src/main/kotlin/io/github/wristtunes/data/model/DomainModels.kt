@@ -54,6 +54,14 @@ enum class AccentColor(
     val containerArgb: Long,
     val onContainerArgb: Long
 ) {
+    AUTUMN_ORANGE(
+        label = "Autumn Orange",
+        primaryArgb = 0xFFFF7A00,
+        primaryVariantArgb = 0xFFE56700,
+        onPrimaryArgb = 0xFF2E1200,
+        containerArgb = 0xFF4F2400,
+        onContainerArgb = 0xFFFFDCC2
+    ),
     CORAL(
         label = "Coral",
         primaryArgb = 0xFFFF6E40,
@@ -96,10 +104,11 @@ enum class AccentColor(
     );
 
     companion object {
-        val DEFAULT: AccentColor = CORAL
+        val DEFAULT: AccentColor = AUTUMN_ORANGE
 
         fun fromStored(value: String?): AccentColor = when (value) {
-            "AMBER", null -> CORAL
+            "AMBER" -> CORAL
+            null -> DEFAULT
             else -> entries.firstOrNull { it.name == value } ?: DEFAULT
         }
     }
