@@ -25,9 +25,13 @@ import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.OfflineStorageLimit
 import io.github.wristtunes.data.model.PinChallenge
 import io.github.wristtunes.data.model.PlayerBackgroundMode
+import io.github.wristtunes.data.model.ProgressRingStyle
+import io.github.wristtunes.data.model.RatingControlMode
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.SavedServerConnection
 import io.github.wristtunes.data.model.StreamQuality
+import io.github.wristtunes.data.model.TrackRatingHelper
+import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.data.repository.PinPollState
@@ -1165,30 +1169,32 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     fun cycleTrackRating(ratingKey: String, currentRating: Float?) {
         if (ratingKey.isBlank()) return
-        val nextState = io.github.wristtunes.data.model.TrackRatingState.fromUserRating(currentRating).next()
+        val nextState = TrackRatingState.fromUserRating(currentRating).next()
         setTrackRating(ratingKey, nextState)
     }
 
-    fun setTrackRating(ratingKey: String, targetState: io.github.wristtunes.data.model.TrackRatingState) {
+    fun setTrackRating(ratingKey: String, targetState: TrackRatingState) {
+        setTrackRatingValue(ratingKey, targetState.localRating, RatingControlMode.THUMBS)
+    }
+
+    fun setTrackRatingValue(
+        ratingKey: String,
+        rating: Float?,
+        mode: RatingControlMode = settings.value.ratingControlMode
+    ) {
         if (ratingKey.isBlank()) return
-        val optimisticRating = targetState.localRating ?: 0f
+        val normalized = TrackRatingHelper.normalize(rating)
+        val optimisticRating = normalized ?: 0f
         _ratingOverrides.value = _ratingOverrides.value + (ratingKey to optimisticRating)
         playbackController.updateTrackUserRating(ratingKey, optimisticRating)
         viewModelScope.launch {
             val online = settings.value.hasServerCredentials && hasValidatedInternet()
-            syncQueueManager.setTrackRatingAndQueue(
+            syncQueueManager.setTrackRatingValue(
                 ratingKey = ratingKey,
-                targetState = targetState,
+                rating = normalized,
                 isOnline = online
             )
-            _toastMessage.value = when (targetState) {
-                io.github.wristtunes.data.model.TrackRatingState.LIKED ->
-                    if (online) "Liked" else "Liked (will sync)"
-                io.github.wristtunes.data.model.TrackRatingState.DISLIKED ->
-                    if (online) "Disliked" else "Disliked (will sync)"
-                io.github.wristtunes.data.model.TrackRatingState.UNRATED ->
-                    if (online) "Rating cleared" else "Rating cleared (will sync)"
-            }
+            _toastMessage.value = TrackRatingHelper.formatToast(normalized, mode, online)
         }
     }
 
@@ -1870,6 +1876,18 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun setPlayerBackgroundMode(mode: PlayerBackgroundMode) {
         viewModelScope.launch {
             settingsRepository.setPlayerBackgroundMode(mode)
+        }
+    }
+
+    fun setProgressRingStyle(style: ProgressRingStyle) {
+        viewModelScope.launch {
+            settingsRepository.setProgressRingStyle(style)
+        }
+    }
+
+    fun setRatingControlMode(mode: RatingControlMode) {
+        viewModelScope.launch {
+            settingsRepository.setRatingControlMode(mode)
         }
     }
 

@@ -4,6 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -20,6 +23,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material.Icon
+import io.github.wristtunes.data.model.RatingControlMode
 import io.github.wristtunes.data.model.TrackRatingState
 import kotlin.math.PI
 import kotlin.math.cos
@@ -273,6 +277,36 @@ fun TrackRatingIcon(
             modifier = modifier
         )
         TrackRatingState.DISLIKED -> SlashedStarIcon(
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
+fun TrackRatingIconForMode(
+    state: TrackRatingState,
+    mode: RatingControlMode,
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    if (mode == RatingControlMode.THUMBS) {
+        val vector = when (state) {
+            TrackRatingState.UNRATED -> Icons.Rounded.ThumbUpOffAlt
+            TrackRatingState.LIKED -> Icons.Rounded.ThumbUp
+            TrackRatingState.DISLIKED -> Icons.Rounded.ThumbDown
+        }
+        Icon(
+            imageVector = vector,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier
+        )
+    } else {
+        TrackRatingIcon(
+            state = state,
             contentDescription = contentDescription,
             tint = tint,
             modifier = modifier

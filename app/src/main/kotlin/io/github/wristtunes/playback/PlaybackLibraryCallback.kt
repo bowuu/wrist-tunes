@@ -332,6 +332,7 @@ internal class PlaybackLibraryCallback(
                                             putString(PlaybackService.EXTRA_PLAYBACK_FORMAT_LABEL, "OFFLINE")
                                             putLong(PlaybackService.EXTRA_DURATION_MS, track.durationMs)
                                             track.gainDb?.let { putFloat(PlaybackService.EXTRA_GAIN_DB, it) }
+                                            track.userRating?.let { putFloat(PlaybackService.EXTRA_USER_RATING, it) }
                                         }
                                     )
                                     .build()

@@ -1,5 +1,6 @@
 package io.github.wristtunes.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.StarHalf
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CellTower
@@ -40,8 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -77,7 +85,12 @@ import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.LibrarySection
 import io.github.wristtunes.data.model.OfflineStorageLimit
 import io.github.wristtunes.data.model.PlayerBackgroundMode
+import io.github.wristtunes.data.model.ProgressRingStyle
+import io.github.wristtunes.data.model.RatingControlMode
 import io.github.wristtunes.data.model.StreamQuality
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
 import io.github.wristtunes.playback.SleepTimerState
@@ -100,6 +113,8 @@ fun SettingsScreen(
     onOpenDownloadQuality: () -> Unit,
     onOpenAccentColor: () -> Unit,
     onOpenPlayerBackground: () -> Unit,
+    onOpenProgressRing: () -> Unit = {},
+    onOpenRatingControl: () -> Unit = {},
     onSelectStorageLimit: (OfflineStorageLimit) -> Unit,
     onToggleDownloadOnWifiOnly: () -> Unit = {},
     onToggleWarnLargeLteDownloads: () -> Unit,
@@ -232,6 +247,42 @@ fun SettingsScreen(
                         Text(settings.playerBackgroundMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     icon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                Chip(
+                    onClick = onOpenProgressRing,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Progress Ring", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(settings.progressRingStyle.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = {
+                        ProgressRingSwatch(
+                            style = settings.progressRingStyle,
+                            accent = WristTunesPalette.Primary
+                        )
+                    },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item {
+                Chip(
+                    onClick = onOpenRatingControl,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Rating Control", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(settings.ratingControlMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.StarHalf,
+                            contentDescription = null
+                        )
+                    },
                     colors = ChipDefaults.secondaryChipColors()
                 )
             }
@@ -1037,6 +1088,181 @@ private fun PlayerBackgroundSwatch(
                         .size(9.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(Color.White.copy(alpha = 0.85f))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ProgressRingStyleScreen(
+    selected: ProgressRingStyle,
+    onSelect: (ProgressRingStyle) -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    val accent = WristTunesPalette.Primary
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Progress Ring", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            items(ProgressRingStyle.entries, key = { it.name }) { style ->
+                ToggleChip(
+                    checked = selected == style,
+                    onCheckedChange = { onSelect(style) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            text = style.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = style.subtitle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    appIcon = {
+                        ProgressRingSwatch(style = style, accent = accent)
+                    },
+                    toggleControl = { RadioButton(selected = selected == style) },
+                    colors = ToggleChipDefaults.toggleChipColors()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgressRingSwatch(
+    style: ProgressRingStyle,
+    accent: Color
+) {
+    val wavePath = remember { Path() }
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val strokeWidth = if (style == ProgressRingStyle.MINIMAL_RING) 3.dp.toPx() else 2.2.dp.toPx()
+        val inset = 2.5.dp.toPx()
+        val diameter = (size.minDimension - inset * 2f).coerceAtLeast(1f)
+        val radius = diameter / 2f
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val topLeft = Offset(cx - radius, cy - radius)
+        val arcSize = Size(diameter, diameter)
+        val trackColor = Color.White.copy(alpha = 0.28f)
+
+        drawArc(
+            color = trackColor,
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth)
+        )
+
+        val sweep = 215f
+        if (style == ProgressRingStyle.WAVE_RING) {
+            val amp = 1.2.dp.toPx()
+            val waveStroke = 1.9.dp.toPx()
+            wavePath.reset()
+            var deg = 0f
+            var first = true
+            while (deg <= sweep - 12f) {
+                val theta = (-90.0 + deg) * PI / 180.0
+                val wave = sin((deg / 360.0) * 2.0 * PI * 8.0)
+                val r = radius + (amp * wave).toFloat()
+                val px = cx + (r * cos(theta)).toFloat()
+                val py = cy + (r * sin(theta)).toFloat()
+                if (first) {
+                    wavePath.moveTo(px, py)
+                    first = false
+                } else {
+                    wavePath.lineTo(px, py)
+                }
+                deg += 6f
+            }
+            drawPath(
+                path = wavePath,
+                color = accent,
+                style = Stroke(width = waveStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        } else {
+            drawArc(
+                color = accent,
+                startAngle = -90f,
+                sweepAngle = sweep,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+        }
+
+        val angle = (-90.0 + sweep) * PI / 180.0
+        val cosA = cos(angle).toFloat()
+        val sinA = sin(angle).toFloat()
+        when (style) {
+            ProgressRingStyle.CLASSIC_DOT -> {
+                drawCircle(
+                    color = Color.White,
+                    radius = 2.4.dp.toPx(),
+                    center = Offset(cx + radius * cosA, cy + radius * sinA)
+                )
+            }
+            ProgressRingStyle.CLASSIC_FLAT, ProgressRingStyle.WAVE_RING -> {
+                val halfLen = 2.8.dp.toPx()
+                drawLine(
+                    color = Color.White,
+                    start = Offset(cx + (radius - halfLen) * cosA, cy + (radius - halfLen) * sinA),
+                    end = Offset(cx + (radius + halfLen) * cosA, cy + (radius + halfLen) * sinA),
+                    strokeWidth = 1.8.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            ProgressRingStyle.MINIMAL_RING -> Unit
+        }
+    }
+}
+
+@Composable
+fun RatingControlModeScreen(
+    selected: RatingControlMode,
+    onSelect: (RatingControlMode) -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Rating Control", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            items(RatingControlMode.entries, key = { it.name }) { mode ->
+                ToggleChip(
+                    checked = selected == mode,
+                    onCheckedChange = { onSelect(mode) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text(
+                            text = mode.label,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = mode.subtitle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    toggleControl = { RadioButton(selected = selected == mode) },
+                    colors = ToggleChipDefaults.toggleChipColors()
                 )
             }
         }

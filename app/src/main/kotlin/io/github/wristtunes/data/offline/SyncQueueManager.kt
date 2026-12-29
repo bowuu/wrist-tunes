@@ -2,6 +2,7 @@ package io.github.wristtunes.data.offline
 
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaServerApiException
+import io.github.wristtunes.data.model.TrackRatingHelper
 import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.data.repository.ServerAuthRepository
 import kotlinx.coroutines.CancellationException
@@ -44,21 +45,21 @@ class SyncQueueManager(
     val pendingScrobbleCountFlow: Flow<Int> = offlineRepository.pendingScrobbleCountFlow
     val pendingRatingCountFlow: Flow<Int> = offlineRepository.pendingRatingCountFlow
 
-    suspend fun setTrackRatingAndQueue(
+    suspend fun setTrackRatingValue(
         ratingKey: String,
-        targetState: TrackRatingState,
+        rating: Float?,
         isOnline: Boolean
     ): Float {
-        val targetRating = targetState.wireRating
-        val storedLocalRating: Float? = targetState.localRating
+        val storedLocalRating = TrackRatingHelper.normalize(rating)
+        val targetWireRating = TrackRatingHelper.wireRatingFor(storedLocalRating)
         val now = System.currentTimeMillis()
         offlineRepository.updateTrackUserRating(ratingKey, storedLocalRating)
-        offlineRepository.upsertPendingRating(ratingKey, targetRating, now)
+        offlineRepository.upsertPendingRating(ratingKey, targetWireRating, now)
 
         if (isOnline) {
             try {
                 authRepository.executeWithFailover { url, token ->
-                    api.setTrackRating(url, token, ratingKey, targetRating)
+                    api.setTrackRating(url, token, ratingKey, targetWireRating)
                 }
                 offlineRepository.deletePendingRatingIfUnchanged(ratingKey, now)
             } catch (cancelled: CancellationException) {
@@ -69,6 +70,16 @@ class SyncQueueManager(
         }
         return storedLocalRating ?: 0f
     }
+
+    suspend fun setTrackRatingAndQueue(
+        ratingKey: String,
+        targetState: TrackRatingState,
+        isOnline: Boolean
+    ): Float = setTrackRatingValue(
+        ratingKey = ratingKey,
+        rating = targetState.localRating,
+        isOnline = isOnline
+    )
 
     suspend fun toggleFavoriteAndQueue(
         ratingKey: String,

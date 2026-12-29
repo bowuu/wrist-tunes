@@ -28,6 +28,8 @@ internal object Routes {
     const val DOWNLOAD_QUALITY = "download_quality"
     const val ACCENT_COLOR = "accent_color"
     const val PLAYER_BACKGROUND = "player_background"
+    const val PROGRESS_RING = "progress_ring"
+    const val RATING_CONTROL = "rating_control"
     const val MUSIC_LIBRARY = "music_library"
     const val ABOUT = "about"
 

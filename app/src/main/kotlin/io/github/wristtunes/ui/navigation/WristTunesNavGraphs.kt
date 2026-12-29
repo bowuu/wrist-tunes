@@ -28,7 +28,9 @@ import io.github.wristtunes.ui.screens.PinAuthScreen
 import io.github.wristtunes.ui.screens.PlayerBackgroundScreen
 import io.github.wristtunes.ui.screens.PlayerWatchScreen
 import io.github.wristtunes.ui.screens.PlaylistsScreen
+import io.github.wristtunes.ui.screens.ProgressRingStyleScreen
 import io.github.wristtunes.ui.screens.RadiosScreen
+import io.github.wristtunes.ui.screens.RatingControlModeScreen
 import io.github.wristtunes.ui.screens.SearchScreen
 import io.github.wristtunes.ui.screens.ServerPickerScreen
 import io.github.wristtunes.ui.screens.SettingsScreen
@@ -655,6 +657,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
         val settings by viewModel.settings.collectAsStateWithLifecycle()
         val playerBackgroundMode = settings.playerBackgroundMode
+        val progressRingStyle = settings.progressRingStyle
+        val ratingControlMode = settings.ratingControlMode
         val hasActiveOverlay = hasActiveOverlayProvider()
         val effectiveRating = if (playbackState.ratingKey.isNotBlank()) {
             ratingOverrides[playbackState.ratingKey] ?: playbackState.userRating
@@ -678,6 +682,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             sleepTimerState = sleepTimerState,
             audioRoutingGuard = viewModel.audioRoutingGuard,
             backgroundMode = playerBackgroundMode,
+            progressRingStyle = progressRingStyle,
+            ratingControlMode = ratingControlMode,
             isAuthReady = isAuthInitialized || playbackState.isOfflineTrack,
             hasActiveOverlay = hasActiveOverlay,
             onNowPlayingVisibleChanged = { visible ->
@@ -710,7 +716,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                                 album = playbackState.album,
                                 albumRatingKey = playbackState.albumRatingKey,
                                 artistRatingKey = playbackState.artistRatingKey,
-                                userRating = playbackState.userRating
+                                userRating = effectiveRating
                             ),
                             formatBadge = playbackState.formatBadge,
                             artworkModel = playbackState.artworkModel,
@@ -753,6 +759,8 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
             onOpenDownloadQuality = { navController.navigate(Routes.DOWNLOAD_QUALITY) },
             onOpenAccentColor = { navController.navigate(Routes.ACCENT_COLOR) },
             onOpenPlayerBackground = { navController.navigate(Routes.PLAYER_BACKGROUND) },
+            onOpenProgressRing = { navController.navigate(Routes.PROGRESS_RING) },
+            onOpenRatingControl = { navController.navigate(Routes.RATING_CONTROL) },
             onSelectStorageLimit = { viewModel.setOfflineStorageLimit(it) },
             onToggleDownloadOnWifiOnly = { viewModel.toggleDownloadOnWifiOnly() },
             onToggleWarnLargeLteDownloads = { viewModel.toggleWarnLargeLteDownloads() },
@@ -831,6 +839,30 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
             selected = settings.playerBackgroundMode,
             onSelect = { mode ->
                 viewModel.setPlayerBackgroundMode(mode)
+                onSuppressNextPop()
+                navController.popBackStack()
+            }
+        )
+    }
+
+    composable(Routes.PROGRESS_RING) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        ProgressRingStyleScreen(
+            selected = settings.progressRingStyle,
+            onSelect = { style ->
+                viewModel.setProgressRingStyle(style)
+                onSuppressNextPop()
+                navController.popBackStack()
+            }
+        )
+    }
+
+    composable(Routes.RATING_CONTROL) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        RatingControlModeScreen(
+            selected = settings.ratingControlMode,
+            onSelect = { mode ->
+                viewModel.setRatingControlMode(mode)
                 onSuppressNextPop()
                 navController.popBackStack()
             }

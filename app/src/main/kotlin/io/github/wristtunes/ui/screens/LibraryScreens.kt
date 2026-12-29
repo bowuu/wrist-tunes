@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -148,7 +149,17 @@ fun PlaylistsScreen(
                                     model = artworkUrlProvider(playlist.thumbPath),
                                     contentDescription = null,
                                     size = 40.dp,
-                                    fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic
+                                    fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    containerColor = if (isPinned) {
+                                        Color.Black.copy(alpha = 0.48f)
+                                    } else {
+                                        WristTunesPalette.SurfaceElevated
+                                    },
+                                    fallbackIconTint = if (isPinned) {
+                                        WristTunesPalette.OnSurface.copy(alpha = 0.92f)
+                                    } else {
+                                        WristTunesPalette.OnSurfaceMuted
+                                    }
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {

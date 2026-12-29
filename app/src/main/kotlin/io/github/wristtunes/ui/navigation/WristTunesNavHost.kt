@@ -427,12 +427,20 @@ fun WristTunesNavHost(
             backgroundMode = settingsForDialogs.playerBackgroundMode,
             isAuthReady = isAuthInitialized || actionSelection.offlineMode,
             ratingState = currentRatingState,
+            currentRating = effectiveRating,
+            ratingControlMode = settingsForDialogs.ratingControlMode,
             hasServerCredentials = settingsForDialogs.hasServerCredentials,
             hasAlbumKey = !albKey.isNullOrBlank(),
             hasArtistKey = !artKey.isNullOrBlank(),
             isDownloaded = isSaved,
             isOfflineMode = actionSelection.offlineMode,
-            onCycleRating = { viewModel.cycleTrackRating(selectedActionTrack.ratingKey, effectiveRating) },
+            onSetRating = { nextRating ->
+                viewModel.setTrackRatingValue(
+                    ratingKey = selectedActionTrack.ratingKey,
+                    rating = nextRating,
+                    mode = settingsForDialogs.ratingControlMode
+                )
+            },
             onGoToAlbum = if (!albKey.isNullOrBlank()) {
                 { navController.navigate(Routes.albumTracks(albKey, selectedActionTrack.album)) }
             } else null,

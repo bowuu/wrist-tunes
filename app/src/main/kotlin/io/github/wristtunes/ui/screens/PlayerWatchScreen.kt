@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -66,6 +67,8 @@ import com.google.android.horologist.audio.AudioOutput
 import com.google.android.horologist.audio.ui.VolumePositionIndicator
 import com.google.android.horologist.audio.ui.VolumeUiState
 import io.github.wristtunes.data.model.PlayerBackgroundMode
+import io.github.wristtunes.data.model.ProgressRingStyle
+import io.github.wristtunes.data.model.RatingControlMode
 import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.playback.AudioRoutingGuard
 import io.github.wristtunes.playback.PlaybackPositionState
@@ -89,6 +92,8 @@ fun PlayerWatchScreen(
     sleepTimerState: SleepTimerState,
     audioRoutingGuard: AudioRoutingGuard,
     backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
+    progressRingStyle: ProgressRingStyle = ProgressRingStyle.DEFAULT,
+    ratingControlMode: RatingControlMode = RatingControlMode.DEFAULT,
     isAuthReady: Boolean = true,
     hasActiveOverlay: Boolean = false,
     onNowPlayingVisibleChanged: (Boolean) -> Unit = {},
@@ -148,6 +153,8 @@ fun PlayerWatchScreen(
                     isAmbient = isAmbient,
                     isLowBitAmbient = isLowBitAmbient,
                     backgroundMode = backgroundMode,
+                    progressRingStyle = progressRingStyle,
+                    ratingControlMode = ratingControlMode,
                     audioRoutingGuard = audioRoutingGuard,
                     onTogglePlayPause = onTogglePlayPause,
                     onSeekTo = onSeekTo,
@@ -212,6 +219,8 @@ private fun NowPlayingPage(
     isAmbient: Boolean,
     isLowBitAmbient: Boolean,
     backgroundMode: PlayerBackgroundMode,
+    progressRingStyle: ProgressRingStyle,
+    ratingControlMode: RatingControlMode,
     audioRoutingGuard: AudioRoutingGuard,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit = {},
@@ -224,6 +233,7 @@ private fun NowPlayingPage(
 ) {
     val focusRequester = remember { FocusRequester() }
     val view = LocalView.current
+    val density = LocalDensity.current
     val volumeState by audioRoutingGuard.volumeState.collectAsStateWithLifecycle()
     val audioOutput by audioRoutingGuard.audioOutput.collectAsStateWithLifecycle()
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
@@ -333,6 +343,14 @@ private fun NowPlayingPage(
         }
         val bottomPadding = if (isLargeWatch || isMediumWatch) 5.dp else 4.dp
         val transportTopGap = if (isLargeWatch || isMediumWatch) 6.dp else 4.dp
+        val titleFontSize = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp
+        val titleLineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp
+        val artistFontSize = if (isLargeWatch || isMediumWatch) 13.sp else 12.sp
+        val artistLineHeight = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp
+        val titleSlotHeight = with(density) { (titleLineHeight * 1.15f).toDp() }
+            .coerceAtLeast(if (isLargeWatch || isMediumWatch) 22.dp else 20.dp)
+        val artistSlotHeight = with(density) { (artistLineHeight * 1.15f).toDp() }
+            .coerceAtLeast(if (isLargeWatch || isMediumWatch) 18.dp else 16.dp)
 
         if (!isAmbient) {
             PlayerBackdrop(
@@ -368,8 +386,9 @@ private fun NowPlayingPage(
                 .padding(top = topPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Single-line rasterized smooth-scroll Title & Artist inside chord-safe padding.
-            // Swaps temporarily to live seek timestamp while dragging the progress dot.
+            // Fixed 2-row header slot keeps the middle transport row locked at identical vertical
+            // coordinates whether nothing is playing, artist is blank, or both rows are shown.
+            // Swaps temporarily to live seek timestamp while dragging the progress ring playhead.
             val activeSeekPreview = seekPreviewState
             Column(
                 modifier = Modifier
@@ -382,56 +401,72 @@ private fun NowPlayingPage(
                     .padding(vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (activeSeekPreview != null) {
-                    Text(
-                        text = FormatUtils.formatDuration(activeSeekPreview.first),
-                        style = TextStyle(
-                            fontSize = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp,
-                            lineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp,
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(titleSlotHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeSeekPreview != null) {
+                        Text(
+                            text = FormatUtils.formatDuration(activeSeekPreview.first),
+                            style = TextStyle(
+                                fontSize = titleFontSize,
+                                lineHeight = titleLineHeight,
+                                fontWeight = FontWeight.Bold,
+                                color = WristTunesPalette.Primary,
+                                shadow = backdropTextShadow,
+                                textAlign = TextAlign.Center
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 28.dp)
+                        )
+                    } else {
+                        SmoothMarqueeText(
+                            text = playbackState.title,
+                            fontSize = titleFontSize,
+                            lineHeight = titleLineHeight,
                             fontWeight = FontWeight.Bold,
-                            color = WristTunesPalette.Primary,
-                            shadow = backdropTextShadow,
-                            textAlign = TextAlign.Center
-                        ),
-                        maxLines = 1,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 28.dp)
-                    )
-                    Spacer(modifier = Modifier.height(1.dp))
-                    Text(
-                        text = "/ ${FormatUtils.formatDuration(activeSeekPreview.second)}",
-                        style = TextStyle(
-                            fontSize = if (isLargeWatch || isMediumWatch) 13.sp else 12.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = Color.White.copy(alpha = 0.84f),
-                            shadow = backdropTextShadow,
-                            textAlign = TextAlign.Center
-                        ),
-                        maxLines = 1,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 32.dp)
-                    )
-                } else {
-                    SmoothMarqueeText(
-                        text = playbackState.title,
-                        fontSize = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp,
-                        lineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isAmbient) ambientPrimaryText else WristTunesPalette.OnBackground,
-                        textShadow = backdropTextShadow,
-                        animate = animateMarquee,
-                        isAmbient = isAmbient,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 28.dp)
-                    )
-                    if (playbackState.artist.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(1.dp))
+                            color = if (isAmbient) ambientPrimaryText else WristTunesPalette.OnBackground,
+                            textShadow = backdropTextShadow,
+                            animate = animateMarquee,
+                            isAmbient = isAmbient,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 28.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(1.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(artistSlotHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (activeSeekPreview != null) {
+                        Text(
+                            text = "/ ${FormatUtils.formatDuration(activeSeekPreview.second)}",
+                            style = TextStyle(
+                                fontSize = artistFontSize,
+                                lineHeight = artistLineHeight,
+                                fontWeight = FontWeight.Normal,
+                                color = Color.White.copy(alpha = 0.84f),
+                                shadow = backdropTextShadow,
+                                textAlign = TextAlign.Center
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 32.dp)
+                        )
+                    } else if (playbackState.artist.isNotBlank()) {
                         SmoothMarqueeText(
                             text = playbackState.artist,
-                            fontSize = if (isLargeWatch || isMediumWatch) 13.sp else 12.sp,
+                            fontSize = artistFontSize,
+                            lineHeight = artistLineHeight,
                             fontWeight = FontWeight.Normal,
                             color = if (isAmbient) ambientSecondaryText else Color.White.copy(alpha = 0.84f),
                             textShadow = backdropTextShadow,
@@ -488,6 +523,8 @@ private fun NowPlayingPage(
                         hasActiveItem = playbackState.hasActiveItem,
                         isPlaying = playbackState.isPlaying,
                         isBuffering = playbackState.isBuffering && isUiActive && !isAmbient,
+                        isPlayerVisible = isPageActive,
+                        progressRingStyle = progressRingStyle,
                         positionState = positionState,
                         containerSize = playRingContainerSize,
                         ringOuterDiameter = playRingDiameter,
@@ -528,8 +565,14 @@ private fun NowPlayingPage(
             }
         }
 
-        // Borderless, wider-spaced curved 3-button bottom bar:
-        // [Audio Output] [⋯ Queue & Controls] [Star] overlaid so it never pushes Play upward.
+        // Borderless curved bottom bar:
+        // [Audio Output] [⋯ Queue & Controls] [Rating] (or balanced pair when Rating is Hidden)
+        // overlaid so it never pushes Play upward.
+        val showRatingButton = ratingControlMode != RatingControlMode.HIDDEN
+        val outputOffsetX = if (showRatingButton) -curveDx else -curveDx * 0.68f
+        val outputOffsetY = if (showRatingButton) -curveLift else -curveLift * 0.45f
+        val queueOffsetX = if (showRatingButton) 0.dp else curveDx * 0.68f
+        val queueOffsetY = if (showRatingButton) 0.dp else -curveLift * 0.45f
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -562,7 +605,7 @@ private fun NowPlayingPage(
                 minTouchSize = actionTouchSize,
                 isActive = isExternalOutput,
                 onClick = onOpenOutputPicker,
-                modifier = Modifier.offset(x = -curveDx, y = -curveLift)
+                modifier = Modifier.offset(x = outputOffsetX, y = outputOffsetY)
             ) {
                 Icon(
                     imageVector = outputIcon,
@@ -575,7 +618,8 @@ private fun NowPlayingPage(
             PlayerBottomIconButton(
                 showBackground = false,
                 minTouchSize = actionTouchSize,
-                onClick = onOpenQueuePage
+                onClick = onOpenQueuePage,
+                modifier = Modifier.offset(x = queueOffsetX, y = queueOffsetY)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreHoriz,
@@ -585,40 +629,56 @@ private fun NowPlayingPage(
                 )
             }
 
-            val starTint = if (isAmbient) {
-                if (playbackState.hasActiveItem) ambientDimIconTint else Color(0xFF333A44).takeIf { !isLowBitAmbient } ?: Color.Black
-            } else {
-                when (currentRatingState) {
-                    TrackRatingState.LIKED -> WristTunesPalette.Primary
-                    TrackRatingState.DISLIKED -> Color.White.copy(alpha = 0.92f)
-                    TrackRatingState.UNRATED -> if (playbackState.hasActiveItem) {
-                        Color.White.copy(alpha = 0.80f)
-                    } else {
-                        Color.White.copy(alpha = 0.35f)
+            if (showRatingButton) {
+                val ratingTint = if (isAmbient) {
+                    if (playbackState.hasActiveItem) ambientDimIconTint else Color(0xFF333A44).takeIf { !isLowBitAmbient } ?: Color.Black
+                } else {
+                    when (currentRatingState) {
+                        TrackRatingState.LIKED -> WristTunesPalette.Primary
+                        TrackRatingState.DISLIKED -> Color.White.copy(alpha = 0.92f)
+                        TrackRatingState.UNRATED -> if (playbackState.hasActiveItem) {
+                            Color.White.copy(alpha = 0.80f)
+                        } else {
+                            Color.White.copy(alpha = 0.35f)
+                        }
                     }
                 }
-            }
-            val starDesc = when (currentRatingState) {
-                TrackRatingState.LIKED -> "Liked, tap to dislike"
-                TrackRatingState.DISLIKED -> "Disliked, tap to clear rating"
-                TrackRatingState.UNRATED -> "Rate track, tap to like"
-            }
-            PlayerBottomIconButton(
-                showBackground = false,
-                minTouchSize = actionTouchSize,
-                enabled = playbackState.hasActiveItem,
-                onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onCycleRating()
-                },
-                modifier = Modifier.offset(x = curveDx, y = -curveLift)
-            ) {
-                TrackRatingIcon(
-                    state = currentRatingState,
-                    contentDescription = starDesc,
-                    tint = starTint,
-                    modifier = Modifier.size(actionIconSize)
-                )
+                val isThumbsMode = ratingControlMode == RatingControlMode.THUMBS
+                val ratingDesc = if (isThumbsMode) {
+                    when (currentRatingState) {
+                        TrackRatingState.LIKED -> "Thumbs up, tap for thumbs down"
+                        TrackRatingState.DISLIKED -> "Thumbs down, tap to clear rating"
+                        TrackRatingState.UNRATED -> "Rate track, tap for thumbs up"
+                    }
+                } else {
+                    when (currentRatingState) {
+                        TrackRatingState.LIKED -> "Positively rated, tap to view or edit rating"
+                        TrackRatingState.DISLIKED -> "Negatively rated, tap to view or edit rating"
+                        TrackRatingState.UNRATED -> "Unrated, tap to rate track"
+                    }
+                }
+                PlayerBottomIconButton(
+                    showBackground = false,
+                    minTouchSize = actionTouchSize,
+                    enabled = playbackState.hasActiveItem,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        if (isThumbsMode) {
+                            onCycleRating()
+                        } else {
+                            onOpenTrackActions()
+                        }
+                    },
+                    modifier = Modifier.offset(x = curveDx, y = -curveLift)
+                ) {
+                    TrackRatingIconForMode(
+                        state = currentRatingState,
+                        mode = ratingControlMode,
+                        contentDescription = ratingDesc,
+                        tint = ratingTint,
+                        modifier = Modifier.size(actionIconSize)
+                    )
+                }
             }
         }
 

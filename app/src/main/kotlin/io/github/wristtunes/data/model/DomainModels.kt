@@ -3,6 +3,8 @@ package io.github.wristtunes.data.model
 import io.github.wristtunes.data.update.AvailableUpdate
 import kotlinx.serialization.Serializable
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class StreamQuality(
     val maxBitrateKbps: Int?,
@@ -116,6 +118,119 @@ enum class PlayerBackgroundMode(val label: String, val subtitle: String) {
     }
 }
 
+enum class ProgressRingStyle(val label: String, val subtitle: String) {
+    CLASSIC_DOT("Classic Dot", "Round dot marker"),
+    CLASSIC_FLAT("Classic Flat", "Radial tick marker"),
+    MINIMAL_RING("Minimal Ring", "Clean, no marker"),
+    WAVE_RING("Wave Ring", "Wave while playing");
+
+    companion object {
+        val DEFAULT: ProgressRingStyle = CLASSIC_DOT
+
+        fun fromStored(value: String?): ProgressRingStyle =
+            entries.firstOrNull { it.name == value } ?: DEFAULT
+    }
+}
+
+enum class RatingControlMode(val label: String, val subtitle: String) {
+    FIVE_STAR_HALF("5-Star (Half Stars)", "0.5 to 5.0 steps"),
+    FIVE_STAR_WHOLE("5-Star (Whole Stars)", "1 to 5 whole stars"),
+    THUMBS("Thumbs Up / Down", "Like or dislike"),
+    HIDDEN("Hidden", "Hide rating button");
+
+    companion object {
+        val DEFAULT: RatingControlMode = FIVE_STAR_HALF
+
+        fun fromStored(value: String?): RatingControlMode =
+            entries.firstOrNull { it.name == value } ?: DEFAULT
+    }
+}
+
+enum class StarFill {
+    EMPTY,
+    HALF,
+    FULL
+}
+
+object TrackRatingHelper {
+    const val HALF_STAR_STEP = 1f
+    const val MIN_RATING = 1f
+    const val MAX_RATING = 10f
+
+    fun normalize(rating: Float?): Float? {
+        if (rating == null || !rating.isFinite() || rating <= 0f) return null
+        return rating.coerceIn(MIN_RATING, MAX_RATING)
+    }
+
+    fun wireRatingFor(localRating: Float?): Float =
+        normalize(localRating) ?: MediaTrack.CLEAR_RATING_VALUE
+
+    fun starFillForSlot(rating: Float?, starIndex1To5: Int): StarFill {
+        val safe = normalize(rating)?.roundToInt()?.toFloat() ?: return StarFill.EMPTY
+        val fullThreshold = starIndex1To5 * 2f
+        val halfThreshold = fullThreshold - 1f
+        return when {
+            safe >= fullThreshold -> StarFill.FULL
+            safe >= halfThreshold -> StarFill.HALF
+            else -> StarFill.EMPTY
+        }
+    }
+
+    fun stepHalfStar(currentRating: Float?, deltaPlex: Float): Float? {
+        val base = normalize(currentRating)?.roundToInt()?.toFloat() ?: 0f
+        val next = (base + deltaPlex).coerceIn(0f, MAX_RATING)
+        return if (next <= 0f) null else next
+    }
+
+    fun toggleStarTap(
+        currentRating: Float?,
+        starIndex1To5: Int,
+        mode: RatingControlMode
+    ): Float? {
+        if (mode == RatingControlMode.HIDDEN || mode == RatingControlMode.THUMBS) {
+            return normalize(currentRating)
+        }
+        val clampedStar = starIndex1To5.coerceIn(1, 5)
+        val target = (clampedStar * 2).toFloat()
+        val current = normalize(currentRating)?.roundToInt()?.toFloat()
+        return if (current != null && abs(current - target) < 0.01f) null else target
+    }
+
+    fun toggleThumbsTap(currentRating: Float?, isUp: Boolean): Float? {
+        val currentState = TrackRatingState.fromUserRating(currentRating)
+        return if (isUp) {
+            if (currentState == TrackRatingState.LIKED) null else MediaTrack.FAVORITE_RATING_VALUE
+        } else {
+            if (currentState == TrackRatingState.DISLIKED) null else MediaTrack.DISLIKED_RATING_VALUE
+        }
+    }
+
+    fun formatLabel(rating: Float?, mode: RatingControlMode): String {
+        val normalized = normalize(rating) ?: return "Unrated"
+        if (mode == RatingControlMode.THUMBS) {
+            return if (normalized >= MediaTrack.POSITIVE_RATING_THRESHOLD) "Liked" else "Disliked"
+        }
+        val roundedHalfSteps = normalized.roundToInt()
+        val stars = roundedHalfSteps / 2f
+        return if (roundedHalfSteps % 2 == 0) {
+            "${roundedHalfSteps / 2}★"
+        } else {
+            "${String.format(Locale.US, "%.1f", stars)}★"
+        }
+    }
+
+    fun formatToast(rating: Float?, mode: RatingControlMode, online: Boolean): String {
+        val suffix = if (online) "" else " (will sync)"
+        val normalized = normalize(rating) ?: return "Rating cleared$suffix"
+        return if (mode == RatingControlMode.THUMBS) {
+            val word = if (normalized >= MediaTrack.POSITIVE_RATING_THRESHOLD) "Liked" else "Disliked"
+            "$word$suffix"
+        } else {
+            "Rated ${formatLabel(normalized, mode)}$suffix"
+        }
+    }
+}
+
 enum class OfflineStorageLimit(
     val limitBytes: Long?,
     val label: String,
@@ -202,10 +317,9 @@ enum class TrackRatingState(
 
     companion object {
         fun fromUserRating(rating: Float?): TrackRatingState = when {
-            rating == null || rating <= 0f -> UNRATED
-            rating >= MediaTrack.FAVORITE_RATING_THRESHOLD -> LIKED
-            rating <= MediaTrack.DISLIKED_RATING_MAX -> DISLIKED
-            else -> UNRATED
+            rating == null || !rating.isFinite() || rating <= 0f -> UNRATED
+            rating >= MediaTrack.POSITIVE_RATING_THRESHOLD -> LIKED
+            else -> DISLIKED
         }
     }
 }
@@ -243,8 +357,7 @@ data class MediaTrack(
         const val FAVORITE_RATING_VALUE = 10f
         const val DISLIKED_RATING_VALUE = 2f
         const val CLEAR_RATING_VALUE = -1f
-        const val FAVORITE_RATING_THRESHOLD = 8f
-        const val DISLIKED_RATING_MAX = 4f
+        const val POSITIVE_RATING_THRESHOLD = 5f
     }
 }
 
@@ -284,6 +397,8 @@ data class AppSettings(
     val downloadQuality: DownloadQuality = DownloadQuality.HIGH,
     val accentColor: AccentColor = AccentColor.DEFAULT,
     val playerBackgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.DEFAULT,
+    val progressRingStyle: ProgressRingStyle = ProgressRingStyle.DEFAULT,
+    val ratingControlMode: RatingControlMode = RatingControlMode.DEFAULT,
     val pinnedPlaylistKeys: Set<String> = emptySet(),
     val pinnedPlaylistTitles: Map<String, String> = emptyMap(),
     val loudnessLevelingEnabled: Boolean = true,

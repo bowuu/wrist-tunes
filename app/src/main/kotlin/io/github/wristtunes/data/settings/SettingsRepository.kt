@@ -18,6 +18,8 @@ import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.OfflineStorageLimit
 import io.github.wristtunes.data.model.PlayerBackgroundMode
+import io.github.wristtunes.data.model.ProgressRingStyle
+import io.github.wristtunes.data.model.RatingControlMode
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.update.AvailableUpdate
@@ -112,6 +114,8 @@ class SettingsRepository(
             downloadQuality = DownloadQuality.fromStored(prefs[KEY_DOWNLOAD_QUALITY]),
             accentColor = AccentColor.fromStored(prefs[KEY_ACCENT_COLOR]),
             playerBackgroundMode = PlayerBackgroundMode.fromStored(prefs[KEY_PLAYER_BACKGROUND_MODE]),
+            progressRingStyle = ProgressRingStyle.fromStored(prefs[KEY_PROGRESS_RING_STYLE]),
+            ratingControlMode = RatingControlMode.fromStored(prefs[KEY_RATING_CONTROL_MODE]),
             pinnedPlaylistKeys = readPinnedPlaylistKeys(prefs),
             pinnedPlaylistTitles = pinnedPlaylistTitles,
             loudnessLevelingEnabled = prefs[KEY_LOUDNESS_LEVELING] ?: true,
@@ -285,6 +289,18 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setProgressRingStyle(style: ProgressRingStyle) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_PROGRESS_RING_STYLE] = style.name
+        }
+    }
+
+    suspend fun setRatingControlMode(mode: RatingControlMode) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_RATING_CONTROL_MODE] = mode.name
+        }
+    }
+
     suspend fun togglePinnedPlaylist(ratingKey: String, title: String = ""): Boolean {
         val normalized = ratingKey.trim()
         if (normalized.isEmpty()) return false
@@ -400,6 +416,8 @@ class SettingsRepository(
         private val KEY_DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
         private val KEY_ACCENT_COLOR = stringPreferencesKey("accent_color")
         private val KEY_PLAYER_BACKGROUND_MODE = stringPreferencesKey("player_background_mode")
+        private val KEY_PROGRESS_RING_STYLE = stringPreferencesKey("progress_ring_style")
+        private val KEY_RATING_CONTROL_MODE = stringPreferencesKey("rating_control_mode")
         private val KEY_PINNED_PLAYLIST_KEYS = stringSetPreferencesKey("pinned_playlist_keys")
         private val KEY_PINNED_PLAYLIST_TITLES = stringPreferencesKey("pinned_playlist_titles_json")
         private val KEY_LOUDNESS_LEVELING = booleanPreferencesKey("loudness_leveling_enabled")
@@ -481,6 +499,26 @@ class SettingsRepository(
             mode: PlayerBackgroundMode
         ) {
             prefs[KEY_PLAYER_BACKGROUND_MODE] = mode.name
+        }
+
+        internal fun readProgressRingStyle(prefs: Preferences): ProgressRingStyle =
+            ProgressRingStyle.fromStored(prefs[KEY_PROGRESS_RING_STYLE])
+
+        internal fun writeProgressRingStyle(
+            prefs: MutablePreferences,
+            style: ProgressRingStyle
+        ) {
+            prefs[KEY_PROGRESS_RING_STYLE] = style.name
+        }
+
+        internal fun readRatingControlMode(prefs: Preferences): RatingControlMode =
+            RatingControlMode.fromStored(prefs[KEY_RATING_CONTROL_MODE])
+
+        internal fun writeRatingControlMode(
+            prefs: MutablePreferences,
+            mode: RatingControlMode
+        ) {
+            prefs[KEY_RATING_CONTROL_MODE] = mode.name
         }
 
         internal fun migrateLegacyAccentColor(prefs: MutablePreferences): Boolean {

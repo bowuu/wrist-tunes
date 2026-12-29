@@ -472,14 +472,21 @@ class OfflineDownloadService : Service() {
         val existingFile = existing?.localFilePath?.let(::File)
 
         if (existing != null && existingFile != null && existingFile.exists() && existingFile.length() > 0L) {
+            val remoteRating = task.track.userRating?.takeIf { it.isFinite() && it > 0f }
+            val entityToSave = if (existing.userRating == null && remoteRating != null) {
+                val hasPending = offlineRepository.getPendingRatings().any { it.ratingKey == existing.ratingKey }
+                if (hasPending) existing else existing.copy(userRating = remoteRating)
+            } else {
+                existing
+            }
             offlineRepository.saveDownloadedTrack(
-                entity = existing,
+                entity = entityToSave,
                 collection = OfflineCollectionEntity(
                     collectionKey = task.collectionKey,
                     type = task.collectionType,
                     title = task.collectionTitle,
                     subtitle = task.collectionSubtitle,
-                    localThumbPath = existing.localThumbPath,
+                    localThumbPath = entityToSave.localThumbPath,
                     trackCount = task.collectionTrackCount
                 ),
                 position = task.position
@@ -626,6 +633,7 @@ class OfflineDownloadService : Service() {
             audioCodec = downloaded.audioCodec,
             bitrateKbps = downloaded.bitrateKbps,
             gainDb = task.track.gainDb,
+            userRating = task.track.userRating?.takeIf { it.isFinite() && it > 0f },
             localFilePath = downloaded.file.absolutePath,
             localThumbPath = localThumbPath,
             fileSizeBytes = downloaded.file.length(),

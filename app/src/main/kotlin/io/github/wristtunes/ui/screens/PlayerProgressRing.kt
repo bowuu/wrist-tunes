@@ -2,6 +2,9 @@ package io.github.wristtunes.ui.screens
 
 import android.graphics.Paint
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,7 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -39,8 +42,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -71,11 +76,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.Text
+import io.github.wristtunes.data.model.ProgressRingStyle
 import io.github.wristtunes.playback.PlaybackPositionState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.PlayerSeekDialHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -204,7 +211,7 @@ internal fun SmoothMarqueeText(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(heightDp)
+                .requiredHeight(heightDp)
                 .clipToBounds()
                 .semantics { this.text = AnnotatedString(text) }
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -246,6 +253,8 @@ internal fun PlayerCircularPlayButton(
     hasActiveItem: Boolean,
     isPlaying: Boolean,
     isBuffering: Boolean,
+    isPlayerVisible: Boolean = true,
+    progressRingStyle: ProgressRingStyle = ProgressRingStyle.DEFAULT,
     positionState: StateFlow<PlaybackPositionState>,
     containerSize: Dp,
     ringOuterDiameter: Dp,
@@ -421,13 +430,16 @@ internal fun PlayerCircularPlayButton(
             )
         }
 
-        // Leaf Canvas composable isolates progress-tick reads strictly to the draw phase.
+        // Leaf Canvas composable isolates progress-tick and wave-phase reads strictly to the draw phase.
         PlayerProgressRingCanvas(
             hasActiveItem = hasActiveItem,
+            isPlaying = isPlaying,
             isBuffering = isBuffering,
+            isPlayerVisible = isPlayerVisible,
             isSeeking = isSeeking,
             isAmbient = isAmbient,
             isLowBitAmbient = isLowBitAmbient,
+            progressRingStyle = progressRingStyle,
             positionStateHolder = positionStateHolder,
             dragFractionState = dragFractionState,
             ringOuterDiameter = ringOuterDiameter,
@@ -439,23 +451,40 @@ internal fun PlayerCircularPlayButton(
         )
 
         if (!isAmbient && isBuffering && !isSeeking) {
+            val indicatorStroke = if (progressRingStyle == ProgressRingStyle.MINIMAL_RING) {
+                arcStrokeWidth * MINIMAL_RING_STROKE_MULTIPLIER
+            } else {
+                arcStrokeWidth
+            }
             CircularProgressIndicator(
                 indicatorColor = primaryColor,
                 trackColor = Color.Transparent,
-                strokeWidth = arcStrokeWidth,
+                strokeWidth = indicatorStroke,
                 modifier = Modifier.size(ringOuterDiameter)
             )
         }
     }
 }
 
+private const val MINIMAL_RING_STROKE_MULTIPLIER = 1.28f
+private const val WAVE_RING_STROKE_MULTIPLIER = 0.72f
+private const val WAVE_RING_CYCLES = 10
+private const val WAVE_RING_PERIOD_SECONDS = 2.4
+private const val WAVE_RING_AMPLITUDE_DP = 1.75f
+private const val WAVE_RING_STEP_DEG = 2f
+private const val WAVE_RING_TAPER_DEG = 4f
+private const val WAVE_AMP_ANIMATION_MS = 260
+
 @Composable
 private fun PlayerProgressRingCanvas(
     hasActiveItem: Boolean,
+    isPlaying: Boolean,
     isBuffering: Boolean,
+    isPlayerVisible: Boolean,
     isSeeking: Boolean,
     isAmbient: Boolean,
     isLowBitAmbient: Boolean,
+    progressRingStyle: ProgressRingStyle,
     positionStateHolder: State<PlaybackPositionState>,
     dragFractionState: FloatState,
     ringOuterDiameter: Dp,
@@ -473,16 +502,55 @@ private fun PlayerProgressRingCanvas(
             color = android.graphics.Color.WHITE
         }
     }
+    val wavePath = remember { Path() }
+    val waveAmpAnimatable = remember { Animatable(0f) }
+    val wavePhaseState = remember { mutableFloatStateOf(0f) }
+
+    val shouldAnimateWave = progressRingStyle == ProgressRingStyle.WAVE_RING &&
+        hasActiveItem &&
+        isPlaying &&
+        !isBuffering &&
+        !isAmbient &&
+        isPlayerVisible
+
+    LaunchedEffect(shouldAnimateWave, progressRingStyle, isAmbient) {
+        if (isAmbient || progressRingStyle != ProgressRingStyle.WAVE_RING) {
+            waveAmpAnimatable.snapTo(0f)
+            return@LaunchedEffect
+        }
+        waveAmpAnimatable.animateTo(
+            targetValue = if (shouldAnimateWave) 1f else 0f,
+            animationSpec = tween(durationMillis = WAVE_AMP_ANIMATION_MS, easing = FastOutSlowInEasing)
+        )
+    }
+
+    LaunchedEffect(shouldAnimateWave) {
+        if (!shouldAnimateWave) return@LaunchedEffect
+        var lastFrameNanos = 0L
+        val radPerSec = (2.0 * PI / WAVE_RING_PERIOD_SECONDS).toFloat()
+        val twoPi = (2.0 * PI).toFloat()
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastFrameNanos != 0L) {
+                    val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f)
+                        .coerceIn(0f, 0.05f)
+                    wavePhaseState.floatValue = (wavePhaseState.floatValue + dtSec * radPerSec) % twoPi
+                }
+                lastFrameNanos = frameNanos
+            }
+        }
+    }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
-        val strokeWidth = arcStrokeWidth.toPx()
-        val ringDiameter = (ringOuterDiameter.toPx() - strokeWidth).coerceAtLeast(1f)
+        val baseStrokeWidth = arcStrokeWidth.toPx()
+        val ringDiameter = (ringOuterDiameter.toPx() - baseStrokeWidth).coerceAtLeast(1f)
         val ringRadius = ringDiameter / 2f
         val cx = size.width / 2f
         val cy = size.height / 2f
         val topLeft = Offset(x = cx - ringRadius, y = cy - ringRadius)
         val arcSize = androidx.compose.ui.geometry.Size(ringDiameter, ringDiameter)
 
+        // All four styles share the clean, static, low-bit-safe Wear OS 6 Ambient Mode ring.
         if (isAmbient) {
             val ambientStrokeWidth = 2.dp.toPx()
             if (isLowBitAmbient) {
@@ -504,58 +572,268 @@ private fun PlayerProgressRingCanvas(
             return@Canvas
         }
 
-        // Full translucent background track ring.
-        drawArc(
-            color = trackColor,
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokeWidth)
-        )
-
-        if (isBuffering && !isSeeking) return@Canvas
-
         val displayProgress = if (isSeeking) dragFractionState.floatValue else positionStateHolder.value.progress
-        if (displayProgress > 0f) {
-            val sweep = (360f * displayProgress).coerceIn(0f, 360f)
-            drawArc(
-                color = primaryColor,
-                startAngle = -90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+        val sweep = (360f * displayProgress).coerceIn(0f, 360f)
+
+        fun drawRadialTickMarker(
+            angleRad: Double,
+            pillWidthPx: Float,
+            pillHalfLenPx: Float
+        ) {
+            val cosA = cos(angleRad).toFloat()
+            val sinA = sin(angleRad).toFloat()
+            val center = Offset(cx + ringRadius * cosA, cy + ringRadius * sinA)
+            val start = Offset(cx + (ringRadius - pillHalfLenPx) * cosA, cy + (ringRadius - pillHalfLenPx) * sinA)
+            val end = Offset(cx + (ringRadius + pillHalfLenPx) * cosA, cy + (ringRadius + pillHalfLenPx) * sinA)
+            if (isSeeking) {
+                drawCircle(
+                    color = primaryColor.copy(alpha = 0.32f),
+                    radius = pillHalfLenPx * 1.38f,
+                    center = center
+                )
+            }
+            val outlineExtra = 0.75.dp.toPx()
+            drawLine(
+                color = dotOutlineColor,
+                start = Offset(cx + (ringRadius - pillHalfLenPx - outlineExtra) * cosA, cy + (ringRadius - pillHalfLenPx - outlineExtra) * sinA),
+                end = Offset(cx + (ringRadius + pillHalfLenPx + outlineExtra) * cosA, cy + (ringRadius + pillHalfLenPx + outlineExtra) * sinA),
+                strokeWidth = pillWidthPx + outlineExtra * 2f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = Color.White,
+                start = start,
+                end = end,
+                strokeWidth = pillWidthPx,
+                cap = StrokeCap.Round
             )
         }
 
-        if (hasActiveItem) {
-            val angleRad = PlayerSeekDialHelper.dotAngleRad(displayProgress)
-            val dotCenter = Offset(
-                x = cx + (ringRadius * cos(angleRad)).toFloat(),
-                y = cy + (ringRadius * sin(angleRad)).toFloat()
-            )
-            val baseDotRadius = dotDiameter.toPx() / 2f
-            val activeDotRadius = if (isSeeking) baseDotRadius * 1.22f else baseDotRadius
-            if (isSeeking) {
-                drawCircle(
-                    color = primaryColor.copy(alpha = 0.34f),
-                    radius = baseDotRadius * 1.85f,
-                    center = dotCenter
+        when (progressRingStyle) {
+            ProgressRingStyle.WAVE_RING -> {
+                val waveStroke = (baseStrokeWidth * WAVE_RING_STROKE_MULTIPLIER).coerceAtLeast(2.dp.toPx())
+                val pillWidthPx = if (isSeeking) 3.8.dp.toPx() else 3.0.dp.toPx()
+                val pillHalfLenPx = if (isSeeking) 6.75.dp.toPx() else 5.75.dp.toPx()
+                val gapPx = pillWidthPx * 0.5f + waveStroke * 0.5f + 2.dp.toPx()
+                val gapDeg = Math.toDegrees((gapPx / ringRadius).toDouble()).toFloat().coerceIn(0f, 30f)
+
+                if (isBuffering && !isSeeking) {
+                    drawArc(
+                        color = trackColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = waveStroke)
+                    )
+                    return@Canvas
+                }
+
+                if (!hasActiveItem) {
+                    drawArc(
+                        color = trackColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = waveStroke)
+                    )
+                    return@Canvas
+                }
+
+                // Unplayed smooth track arc with clean visual gap around the radial playhead pill.
+                val unplayedStartDeg = -90f + sweep + gapDeg
+                val unplayedSweepDeg = (360f - sweep - gapDeg * 2f).coerceAtLeast(0f)
+                if (unplayedSweepDeg > 0.5f) {
+                    drawArc(
+                        color = trackColor,
+                        startAngle = unplayedStartDeg,
+                        sweepAngle = unplayedSweepDeg,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = waveStroke, cap = StrokeCap.Round)
+                    )
+                }
+
+                val playedSweepDeg = (sweep - gapDeg).coerceAtLeast(0f)
+                val effectiveAmpPx = WAVE_RING_AMPLITUDE_DP.dp.toPx() * waveAmpAnimatable.value
+                if (playedSweepDeg > 0.5f) {
+                    if (effectiveAmpPx < 0.08f) {
+                        drawArc(
+                            color = primaryColor,
+                            startAngle = -90f,
+                            sweepAngle = playedSweepDeg,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = waveStroke, cap = StrokeCap.Round)
+                        )
+                    } else {
+                        val phase = wavePhaseState.floatValue
+                        val taperSpan = minOf(WAVE_RING_TAPER_DEG, playedSweepDeg * 0.25f)
+                        wavePath.reset()
+                        var deg = 0f
+                        var firstPoint = true
+                        while (deg <= playedSweepDeg) {
+                            val clampedDeg = deg.coerceAtMost(playedSweepDeg)
+                            val theta = (-90.0 + clampedDeg) * PI / 180.0
+                            val startEnv = if (taperSpan > 0f) (clampedDeg / taperSpan).coerceIn(0f, 1f) else 1f
+                            val endEnv = if (taperSpan > 0f) ((playedSweepDeg - clampedDeg) / taperSpan).coerceIn(0f, 1f) else 1f
+                            val env = minOf(startEnv, endEnv)
+                            val waveAngle = (clampedDeg / 360.0) * 2.0 * PI * WAVE_RING_CYCLES - phase
+                            val r = ringRadius + (effectiveAmpPx * env * sin(waveAngle)).toFloat()
+                            val px = cx + (r * cos(theta)).toFloat()
+                            val py = cy + (r * sin(theta)).toFloat()
+                            if (firstPoint) {
+                                wavePath.moveTo(px, py)
+                                firstPoint = false
+                            } else {
+                                wavePath.lineTo(px, py)
+                            }
+                            if (clampedDeg >= playedSweepDeg) break
+                            deg = (deg + WAVE_RING_STEP_DEG).coerceAtMost(playedSweepDeg)
+                        }
+                        drawPath(
+                            path = wavePath,
+                            color = primaryColor,
+                            style = Stroke(
+                                width = waveStroke,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                    }
+                }
+
+                drawRadialTickMarker(
+                    angleRad = PlayerSeekDialHelper.dotAngleRad(displayProgress),
+                    pillWidthPx = pillWidthPx,
+                    pillHalfLenPx = pillHalfLenPx
                 )
             }
-            drawCircle(
-                color = dotOutlineColor,
-                radius = activeDotRadius + 0.75.dp.toPx(),
-                center = dotCenter
-            )
-            drawCircle(
-                color = Color.White,
-                radius = activeDotRadius,
-                center = dotCenter
-            )
+
+            ProgressRingStyle.CLASSIC_FLAT -> {
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = baseStrokeWidth)
+                )
+                if (isBuffering && !isSeeking) return@Canvas
+                if (displayProgress > 0f) {
+                    drawArc(
+                        color = primaryColor,
+                        startAngle = -90f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = baseStrokeWidth, cap = StrokeCap.Round)
+                    )
+                }
+                if (hasActiveItem) {
+                    val pillWidthPx = if (isSeeking) 3.8.dp.toPx() else 3.0.dp.toPx()
+                    val pillHalfLenPx = if (isSeeking) 6.75.dp.toPx() else 5.75.dp.toPx()
+                    drawRadialTickMarker(
+                        angleRad = PlayerSeekDialHelper.dotAngleRad(displayProgress),
+                        pillWidthPx = pillWidthPx,
+                        pillHalfLenPx = pillHalfLenPx
+                    )
+                }
+            }
+
+            ProgressRingStyle.MINIMAL_RING -> {
+                val minimalStroke = baseStrokeWidth * MINIMAL_RING_STROKE_MULTIPLIER
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = minimalStroke)
+                )
+                if (isBuffering && !isSeeking) return@Canvas
+                if (displayProgress > 0f) {
+                    drawArc(
+                        color = primaryColor,
+                        startAngle = -90f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = minimalStroke, cap = StrokeCap.Round)
+                    )
+                }
+                if (hasActiveItem && isSeeking) {
+                    val angleRad = PlayerSeekDialHelper.dotAngleRad(displayProgress)
+                    val glowCenter = Offset(
+                        x = cx + (ringRadius * cos(angleRad)).toFloat(),
+                        y = cy + (ringRadius * sin(angleRad)).toFloat()
+                    )
+                    drawCircle(
+                        color = primaryColor.copy(alpha = 0.36f),
+                        radius = dotDiameter.toPx() * 0.92f,
+                        center = glowCenter
+                    )
+                }
+            }
+
+            ProgressRingStyle.CLASSIC_DOT -> {
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = baseStrokeWidth)
+                )
+                if (isBuffering && !isSeeking) return@Canvas
+                if (displayProgress > 0f) {
+                    drawArc(
+                        color = primaryColor,
+                        startAngle = -90f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = baseStrokeWidth, cap = StrokeCap.Round)
+                    )
+                }
+                if (hasActiveItem) {
+                    val angleRad = PlayerSeekDialHelper.dotAngleRad(displayProgress)
+                    val dotCenter = Offset(
+                        x = cx + (ringRadius * cos(angleRad)).toFloat(),
+                        y = cy + (ringRadius * sin(angleRad)).toFloat()
+                    )
+                    val baseDotRadius = dotDiameter.toPx() / 2f
+                    val activeDotRadius = if (isSeeking) baseDotRadius * 1.22f else baseDotRadius
+                    if (isSeeking) {
+                        drawCircle(
+                            color = primaryColor.copy(alpha = 0.34f),
+                            radius = baseDotRadius * 1.85f,
+                            center = dotCenter
+                        )
+                    }
+                    drawCircle(
+                        color = dotOutlineColor,
+                        radius = activeDotRadius + 0.75.dp.toPx(),
+                        center = dotCenter
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = activeDotRadius,
+                        center = dotCenter
+                    )
+                }
+            }
         }
     }
 }

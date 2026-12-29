@@ -1,31 +1,42 @@
 package io.github.wristtunes.ui.screens
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.StarHalf
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CellTower
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -33,10 +44,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +77,9 @@ import androidx.wear.compose.material.dialog.Dialog
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import io.github.wristtunes.data.model.PlayerBackgroundMode
+import io.github.wristtunes.data.model.RatingControlMode
+import io.github.wristtunes.data.model.StarFill
+import io.github.wristtunes.data.model.TrackRatingHelper
 import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.playback.SleepTimerPreset
 import io.github.wristtunes.playback.SleepTimerState
@@ -74,7 +91,9 @@ fun ArtworkThumb(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
-    fallbackIcon: ImageVector = Icons.Rounded.MusicNote
+    fallbackIcon: ImageVector = Icons.Rounded.MusicNote,
+    containerColor: Color = WristTunesPalette.SurfaceElevated,
+    fallbackIconTint: Color = WristTunesPalette.OnSurfaceMuted
 ) {
     val context = LocalContext.current
     val sizePx = with(LocalDensity.current) { size.roundToPx().coerceIn(32, 256) }
@@ -90,13 +109,13 @@ fun ArtworkThumb(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(10.dp))
-            .background(WristTunesPalette.SurfaceElevated),
+            .background(containerColor),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = fallbackIcon,
             contentDescription = contentDescription,
-            tint = WristTunesPalette.OnSurfaceMuted,
+            tint = fallbackIconTint,
             modifier = Modifier.size(size * 0.52f)
         )
         if (request != null) {
@@ -253,12 +272,14 @@ fun TrackActionsDialog(
     backgroundMode: PlayerBackgroundMode = PlayerBackgroundMode.PURE_BLACK,
     isAuthReady: Boolean = true,
     ratingState: TrackRatingState = TrackRatingState.UNRATED,
+    currentRating: Float? = null,
+    ratingControlMode: RatingControlMode = RatingControlMode.DEFAULT,
     hasServerCredentials: Boolean,
     hasAlbumKey: Boolean,
     hasArtistKey: Boolean = false,
     isDownloaded: Boolean,
     isOfflineMode: Boolean,
-    onCycleRating: () -> Unit,
+    onSetRating: (Float?) -> Unit = {},
     onGoToAlbum: (() -> Unit)? = null,
     onGoToArtist: (() -> Unit)? = null,
     onStartTrackRadio: () -> Unit,
@@ -382,31 +403,15 @@ fun TrackActionsDialog(
                         )
                     }
                 }
-                item(key = "rating") {
-                    val label = when (ratingState) {
-                        TrackRatingState.LIKED -> "Rate: Liked"
-                        TrackRatingState.DISLIKED -> "Rate: Disliked"
-                        TrackRatingState.UNRATED -> "Rate: None"
+                if (ratingControlMode != RatingControlMode.HIDDEN) {
+                    item(key = "rating") {
+                        TrackRatingControlCard(
+                            currentRating = currentRating,
+                            ratingState = ratingState,
+                            mode = ratingControlMode,
+                            onSetRating = onSetRating
+                        )
                     }
-                    val tint = when (ratingState) {
-                        TrackRatingState.LIKED -> WristTunesPalette.Primary
-                        TrackRatingState.DISLIKED -> WristTunesPalette.OnSurface
-                        TrackRatingState.UNRATED -> WristTunesPalette.OnSurfaceMuted
-                    }
-                    Chip(
-                        onClick = onCycleRating,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        icon = {
-                            TrackRatingIcon(
-                                state = ratingState,
-                                contentDescription = null,
-                                tint = tint,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        colors = ChipDefaults.secondaryChipColors()
-                    )
                 }
                 if (hasServerCredentials) {
                     item(key = "radio") {
@@ -550,6 +555,217 @@ fun TrackActionsDialog(
                 }
             }
             PositionIndicator(scalingLazyListState = listState)
+        }
+    }
+}
+
+@Composable
+private fun TrackRatingControlCard(
+    currentRating: Float?,
+    ratingState: TrackRatingState,
+    mode: RatingControlMode,
+    onSetRating: (Float?) -> Unit
+) {
+    val view = LocalView.current
+    val normalized = TrackRatingHelper.normalize(currentRating)
+    val label = TrackRatingHelper.formatLabel(normalized, mode)
+    val accent = WristTunesPalette.Primary
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(WristTunesPalette.Surface)
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.caption1,
+            fontWeight = FontWeight.SemiBold,
+            color = if (normalized != null) accent else WristTunesPalette.OnSurfaceMuted,
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
+
+        if (mode == RatingControlMode.THUMBS) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val isDisliked = ratingState == TrackRatingState.DISLIKED
+                val isLiked = ratingState == TrackRatingState.LIKED
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isDisliked) Color.White.copy(alpha = 0.22f)
+                            else WristTunesPalette.SurfaceElevated
+                        )
+                        .clickable(role = Role.Button) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onSetRating(TrackRatingHelper.toggleThumbsTap(normalized, isUp = false))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ThumbDown,
+                        contentDescription = if (isDisliked) "Clear thumbs down" else "Thumbs down",
+                        tint = if (isDisliked) Color.White else WristTunesPalette.OnSurfaceMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isLiked) accent.copy(alpha = 0.26f)
+                            else WristTunesPalette.SurfaceElevated
+                        )
+                        .clickable(role = Role.Button) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            onSetRating(TrackRatingHelper.toggleThumbsTap(normalized, isUp = true))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ThumbUp,
+                        contentDescription = if (isLiked) "Clear thumbs up" else "Thumbs up",
+                        tint = if (isLiked) accent else WristTunesPalette.OnSurfaceMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (starIndex in 1..5) {
+                    val fill = TrackRatingHelper.starFillForSlot(normalized, starIndex)
+                    val icon = when (fill) {
+                        StarFill.FULL -> Icons.Rounded.Star
+                        StarFill.HALF -> Icons.AutoMirrored.Rounded.StarHalf
+                        StarFill.EMPTY -> Icons.Rounded.StarOutline
+                    }
+                    val tint = when (fill) {
+                        StarFill.FULL, StarFill.HALF -> accent
+                        StarFill.EMPTY -> Color.White.copy(alpha = 0.42f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(width = 30.dp, height = 34.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onSetRating(TrackRatingHelper.toggleStarTap(normalized, starIndex, mode))
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = "Set $starIndex stars",
+                            tint = tint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            if (mode == RatingControlMode.FIVE_STAR_HALF) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val canDecrement = normalized != null
+                    val canIncrement = normalized == null || normalized < TrackRatingHelper.MAX_RATING
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(WristTunesPalette.SurfaceElevated)
+                            .clickable(enabled = canDecrement, role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onSetRating(
+                                    TrackRatingHelper.stepHalfStar(
+                                        normalized,
+                                        -TrackRatingHelper.HALF_STAR_STEP
+                                    )
+                                )
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "-0.5",
+                            style = MaterialTheme.typography.caption2,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (canDecrement) {
+                                WristTunesPalette.OnSurface
+                            } else {
+                                WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
+                            }
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(WristTunesPalette.SurfaceElevated)
+                            .clickable(enabled = normalized != null, role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onSetRating(null)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear rating",
+                            tint = if (normalized != null) {
+                                WristTunesPalette.OnSurface
+                            } else {
+                                WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(WristTunesPalette.SurfaceElevated)
+                            .clickable(enabled = canIncrement, role = Role.Button) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onSetRating(
+                                    TrackRatingHelper.stepHalfStar(
+                                        normalized,
+                                        TrackRatingHelper.HALF_STAR_STEP
+                                    )
+                                )
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "+0.5",
+                            style = MaterialTheme.typography.caption2,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (canIncrement) {
+                                WristTunesPalette.OnSurface
+                            } else {
+                                WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
 }
