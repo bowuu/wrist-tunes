@@ -137,6 +137,7 @@ class PlaybackService : MediaLibraryService() {
     private var directRetryOrigin: String? = null
     private var directRetryAttempts: Int = 0
     private var retriedOnNetwork: Network? = null
+    private var lastFailoverNetwork: Network? = null
     private var lastQueueMediaIds: List<String> = emptyList()
     private val updatedUserRatings = HashMap<String, Float?>()
     private var queueItemsDirty: Boolean = true
@@ -532,6 +533,9 @@ class PlaybackService : MediaLibraryService() {
                     if (currentIds != lastQueueMediaIds) {
                         lastQueueMediaIds = currentIds
                         queueItemsDirty = true
+                        if (!appendedOnly && updatedUserRatings.isNotEmpty()) {
+                            updatedUserRatings.keys.retainAll(currentIds.toSet())
+                        }
                         if (player.shuffleModeEnabled && currentIds.size > 1 && !appendedOnly) {
                             applyFreshShuffleOrder(player)
                         }
@@ -835,7 +839,13 @@ class PlaybackService : MediaLibraryService() {
                                 detail = "directRetriesUsed=$directRetryAttempts isRelay=$isRelay lanOnCellular=$isUnreachableLanOnCellular"
                             )
                         )
-                        val triedUrls = ArrayList(extras?.getStringArrayList(EXTRA_TRIED_BASE_URLS).orEmpty())
+                        val currentNetwork = activeNetwork
+                        val triedUrls = if (currentNetwork != null && lastFailoverNetwork == currentNetwork) {
+                            ArrayList(extras?.getStringArrayList(EXTRA_TRIED_BASE_URLS).orEmpty())
+                        } else {
+                            lastFailoverNetwork = currentNetwork
+                            ArrayList()
+                        }
                         if (triedUrls.none { MediaUrlBuilder.sameOrigin(it, currentBaseUrl) }) {
                             triedUrls.add(currentBaseUrl)
                         }
@@ -1319,6 +1329,7 @@ class PlaybackService : MediaLibraryService() {
         directRetryOrigin = null
         directRetryAttempts = 0
         retriedOnNetwork = null
+        lastFailoverNetwork = null
     }
 
     private fun retryPendingStreamAfterNetworkSwitch(newNetwork: Network) {

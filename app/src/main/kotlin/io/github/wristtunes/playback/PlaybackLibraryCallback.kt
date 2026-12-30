@@ -109,12 +109,15 @@ internal class PlaybackLibraryCallback(
                 if (player != null && player.mediaItemCount > 0) {
                     val idx = player.currentMediaItemIndex
                     val current = player.getMediaItemAt(idx)
+                    val wasPlaying = player.playWhenReady
                     val cleared = clearTranscodeOffset(current)
                     if (cleared !== current) {
-                        replaceAndResume(idx, 0L, cleared)
+                        player.replaceMediaItem(idx, cleared)
+                        player.seekTo(idx, 0L)
+                        player.prepare()
+                        if (wasPlaying) player.play() else player.pause()
                     } else {
                         player.seekTo(idx, 0L)
-                        player.play()
                     }
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))

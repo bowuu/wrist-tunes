@@ -617,27 +617,27 @@ class PlaybackController(
         val currentItem = player.currentMediaItem
         val currentExtras = currentItem?.mediaMetadata?.extras
         val streamOffsetMs = currentExtras?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
-        if (streamOffsetMs > 0L) {
-            val effectivePos = PlaybackPositionResolver.effectivePositionMs(
-                playerPositionMs = player.currentPosition,
-                streamOffsetMs = streamOffsetMs
+        val effectivePos = PlaybackPositionResolver.effectivePositionMs(
+            playerPositionMs = player.currentPosition,
+            streamOffsetMs = streamOffsetMs
+        )
+        if (effectivePos > PREVIOUS_RESTART_THRESHOLD_MS || !player.hasPreviousMediaItem()) {
+            val dur = _positionState.value.durationMs
+            val isAdvancing = player.isPlaying && player.playbackState != Player.STATE_BUFFERING
+            positionSmoother.reset(
+                mediaId = currentItem?.mediaId,
+                positionMs = 0L,
+                durationMs = dur,
+                isAdvancing = isAdvancing
             )
-            if (effectivePos > PREVIOUS_RESTART_THRESHOLD_MS || !player.hasPreviousMediaItem()) {
-                val dur = _positionState.value.durationMs
-                val isAdvancing = player.isPlaying && player.playbackState != Player.STATE_BUFFERING
-                positionSmoother.reset(
-                    mediaId = currentItem?.mediaId,
-                    positionMs = 0L,
-                    durationMs = dur,
-                    isAdvancing = isAdvancing
-                )
-                _positionState.value = _positionState.value.copy(positionMs = 0L)
-                player.sendCustomCommand(
-                    SessionCommand(PlaybackService.ACTION_RESTART_CURRENT_TRACK, android.os.Bundle.EMPTY),
-                    android.os.Bundle.EMPTY
-                )
-                return
-            }
+            _positionState.value = _positionState.value.copy(positionMs = 0L)
+            // Always route restarts through PlaybackService so universal transcodes (even at
+            // offset=0) receive a fresh session UUID while local/direct items simply seek to 0:00.
+            player.sendCustomCommand(
+                SessionCommand(PlaybackService.ACTION_RESTART_CURRENT_TRACK, android.os.Bundle.EMPTY),
+                android.os.Bundle.EMPTY
+            )
+            return
         }
         positionSmoother.invalidate()
         player.seekToPrevious()
@@ -857,7 +857,7 @@ class PlaybackController(
             )
             transitionReset -> positionSmoother.reset(
                 mediaId = ratingKey,
-                positionMs = 0L,
+                positionMs = rawPos,
                 durationMs = dur,
                 isAdvancing = isAdvancing
             )
