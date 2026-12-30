@@ -58,7 +58,7 @@ internal class PlaybackLibraryCallback(
                 .add(SessionCommand(PlaybackService.ACTION_PLAY_QUEUE_INDEX, Bundle.EMPTY))
                 .add(SessionCommand(PlaybackService.ACTION_SEEK_TO_POSITION, Bundle.EMPTY))
         }
-        return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+        return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
             .setAvailableSessionCommands(builder.build())
             .build()
     }

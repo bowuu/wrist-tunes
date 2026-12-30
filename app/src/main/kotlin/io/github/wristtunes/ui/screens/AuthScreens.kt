@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -28,12 +29,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -237,6 +243,9 @@ fun ManualServerScreen(
     val columnState = rememberResponsiveColumnState()
     val urlState = rememberTextFieldState(initialText = initialUrl.ifBlank { "http://192.168.1." })
     val tokenState = rememberTextFieldState(initialText = "")
+    val tokenFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
@@ -262,7 +271,10 @@ fun ManualServerScreen(
                             keyboardType = KeyboardType.Uri,
                             autoCorrectEnabled = false,
                             imeAction = ImeAction.Next
-                        )
+                        ),
+                        onKeyboardAction = {
+                            runCatching { tokenFocusRequester.requestFocus() }
+                        }
                     )
                 }
             }
@@ -278,12 +290,20 @@ fun ManualServerScreen(
                     WatchInputBox(
                         state = tokenState,
                         placeholder = "Paste server token",
+                        focusRequester = tokenFocusRequester,
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.None,
-                            keyboardType = KeyboardType.Ascii,
+                            keyboardType = KeyboardType.Password,
                             autoCorrectEnabled = false,
                             imeAction = ImeAction.Done
-                        )
+                        ),
+                        onKeyboardAction = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            if (!isBusy) {
+                                onSave(urlState.text.toString(), tokenState.text.toString())
+                            }
+                        }
                     )
                 }
             }
@@ -322,18 +342,23 @@ fun ManualServerScreen(
 private fun WatchInputBox(
     state: TextFieldState,
     placeholder: String,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default
+    focusRequester: FocusRequester? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    onKeyboardAction: KeyboardActionHandler? = null
 ) {
     BasicTextField(
         state = state,
         lineLimits = TextFieldLineLimits.SingleLine,
         keyboardOptions = keyboardOptions,
+        onKeyboardAction = onKeyboardAction,
         cursorBrush = SolidColor(WristTunesPalette.Primary),
         textStyle = TextStyle(
             color = WristTunesPalette.OnSurface,
             fontSize = 12.sp
         ),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
         decorator = { innerTextField ->
             Box(
                 contentAlignment = Alignment.CenterStart,

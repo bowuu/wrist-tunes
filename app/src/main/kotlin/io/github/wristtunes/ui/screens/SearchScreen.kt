@@ -37,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +81,8 @@ fun SearchScreen(
 ) {
     val columnState = rememberResponsiveColumnState()
     val buttonSize = if (LocalConfiguration.current.screenWidthDp >= 210) 48.dp else 44.dp
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -125,7 +129,11 @@ fun SearchScreen(
                     lineLimits = TextFieldLineLimits.SingleLine,
                     cursorBrush = SolidColor(WristTunesPalette.Primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    onKeyboardAction = { onSubmitSearch(searchFieldState.text.toString()) },
+                    onKeyboardAction = {
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                        onSubmitSearch(searchFieldState.text.toString())
+                    },
                     textStyle = TextStyle(
                         color = WristTunesPalette.OnSurface,
                         fontSize = 13.sp
@@ -221,9 +229,9 @@ fun SearchScreen(
                     item {
                         EmptyStateItem(
                             if (isOfflineMode) {
-                                "Type or speak to search downloaded music."
+                                "Search downloaded music."
                             } else {
-                                "Type or speak to search tracks, artists, and albums."
+                                "Type or speak to search."
                             }
                         )
                     }

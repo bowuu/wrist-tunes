@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn as FoundationScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyListAnchorType
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
@@ -466,6 +467,7 @@ private fun AlphabetJumpDialog(
                         focusRequester = focusRequester
                     ),
                 autoCentering = null,
+                anchorType = ScalingLazyListAnchorType.ItemStart,
                 rotaryScrollableBehavior = null,
                 contentPadding = PaddingValues(top = 24.dp, bottom = 36.dp, start = 16.dp, end = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -595,7 +597,7 @@ fun TrackListScreen(
                                 }
                                 if (showDownloadAction) {
                                     Box(
-                                        modifier = Modifier.size(42.dp),
+                                        modifier = Modifier.size(48.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (downloadState.isDownloading) {
@@ -604,7 +606,7 @@ fun TrackListScreen(
                                                 indicatorColor = WristTunesPalette.Primary,
                                                 trackColor = WristTunesPalette.SurfaceElevated,
                                                 strokeWidth = 2.dp,
-                                                modifier = Modifier.size(42.dp)
+                                                modifier = Modifier.size(46.dp)
                                             )
                                         }
                                         Button(
@@ -616,7 +618,7 @@ fun TrackListScreen(
                                                 }
                                             },
                                             colors = ButtonDefaults.secondaryButtonColors(),
-                                            modifier = Modifier.size(if (downloadState.isDownloading) 36.dp else 42.dp)
+                                            modifier = Modifier.size(if (downloadState.isDownloading) 38.dp else 42.dp)
                                         ) {
                                             Icon(
                                                 imageVector = if (allLoadedDownloaded) {

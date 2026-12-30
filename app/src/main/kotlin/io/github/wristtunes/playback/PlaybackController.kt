@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.core.net.toUri
-import androidx.core.os.bundleOf
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -662,8 +661,8 @@ class PlaybackController(
         // Route through PlaybackService because MediaController strips localConfiguration.uri,
         // which the service needs to handle universal transcode offset seeks accurately.
         player.sendCustomCommand(
-            SessionCommand(PlaybackService.ACTION_SEEK_TO_POSITION, android.os.Bundle.EMPTY),
-            bundleOf(PlaybackService.EXTRA_SEEK_POSITION_MS to safePos)
+            SessionCommand(PlaybackService.ACTION_SEEK_TO_POSITION, Bundle.EMPTY),
+            Bundle().apply { putLong(PlaybackService.EXTRA_SEEK_POSITION_MS, safePos) }
         )
     }
 
@@ -675,8 +674,8 @@ class PlaybackController(
             ?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
         if (targetOffsetMs > 0L) {
             player.sendCustomCommand(
-                SessionCommand(PlaybackService.ACTION_PLAY_QUEUE_INDEX, android.os.Bundle.EMPTY),
-                bundleOf(PlaybackService.EXTRA_QUEUE_INDEX to index)
+                SessionCommand(PlaybackService.ACTION_PLAY_QUEUE_INDEX, Bundle.EMPTY),
+                Bundle().apply { putInt(PlaybackService.EXTRA_QUEUE_INDEX, index) }
             )
             _currentQueueIndex.value = index
             return
@@ -734,11 +733,11 @@ class PlaybackController(
         // never calls replaceMediaItem() on the currently playing item across Binder.
         val player = controller ?: return
         player.sendCustomCommand(
-            SessionCommand(PlaybackService.ACTION_UPDATE_USER_RATING, android.os.Bundle.EMPTY),
-            bundleOf(
-                PlaybackService.EXTRA_RATING_KEY to ratingKey,
-                PlaybackService.EXTRA_RATING_VALUE to rating
-            )
+            SessionCommand(PlaybackService.ACTION_UPDATE_USER_RATING, Bundle.EMPTY),
+            Bundle().apply {
+                putString(PlaybackService.EXTRA_RATING_KEY, ratingKey)
+                putFloat(PlaybackService.EXTRA_RATING_VALUE, rating)
+            }
         )
     }
 

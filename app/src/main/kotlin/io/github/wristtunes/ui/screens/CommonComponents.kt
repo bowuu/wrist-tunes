@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyListAnchorType
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
 import androidx.wear.compose.foundation.rotary.rotaryScrollable
@@ -323,6 +324,7 @@ fun TrackActionsDialog(
                         focusRequester = focusRequester
                     ),
                 autoCentering = null,
+                anchorType = ScalingLazyListAnchorType.ItemStart,
                 rotaryScrollableBehavior = null,
                 contentPadding = PaddingValues(top = 24.dp, bottom = 48.dp, start = 14.dp, end = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -332,13 +334,13 @@ fun TrackActionsDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         ArtworkThumb(
                             model = artworkModel,
                             contentDescription = null,
-                            size = 58.dp
+                            size = 50.dp
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
@@ -847,6 +849,7 @@ fun SleepTimerDialog(
                         focusRequester = focusRequester
                     ),
                 autoCentering = null,
+                anchorType = ScalingLazyListAnchorType.ItemStart,
                 rotaryScrollableBehavior = null,
                 contentPadding = PaddingValues(top = 26.dp, bottom = 40.dp, start = 14.dp, end = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
