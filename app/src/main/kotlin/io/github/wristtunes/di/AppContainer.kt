@@ -7,6 +7,8 @@ import io.github.wristtunes.data.api.AuthHeaderInterceptor
 import io.github.wristtunes.data.api.CrossOriginRedirectTokenGuard
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.ProtocolHeaders
+import io.github.wristtunes.data.network.DataUsageTracker
+import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.data.offline.DownloadController
 import io.github.wristtunes.data.offline.OfflineRepository
 import io.github.wristtunes.data.offline.SyncQueueManager
@@ -15,8 +17,11 @@ import io.github.wristtunes.data.repository.ServerAuthRepository
 import io.github.wristtunes.data.settings.SettingsRepository
 import io.github.wristtunes.data.update.AppUpdater
 import io.github.wristtunes.data.update.createAppUpdater
+import io.github.wristtunes.playback.AudioOffloadRuntimeState
 import io.github.wristtunes.playback.AudioRoutingGuard
+import io.github.wristtunes.playback.DiagnosticTag
 import io.github.wristtunes.playback.PlaybackController
+import io.github.wristtunes.playback.PlaybackDiagnosticsStore
 import io.github.wristtunes.playback.SleepTimerController
 import io.github.wristtunes.playback.StreamCacheManager
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +34,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -68,23 +74,61 @@ class AppContainer(context: Context) {
         }
     )
 
+    val diagnosticsStore = PlaybackDiagnosticsStore()
+
+    val dataUsageTracker = DataUsageTracker(
+        storage = settingsRepository.dataUsageStorage
+    )
+
     suspend fun ensureInitialized() {
         if (initialized) return
         initMutex.withLock {
             if (!initialized) {
                 val initial = settingsRepository.ensureInitialized()
                 cachedAuth = buildCachedAuth(initial)
+                runCatching { dataUsageTracker.initialize() }
+                diagnosticsStore.updateAudioOffloadState(
+                    state = if (initial.audioOffloadEnabled) {
+                        AudioOffloadRuntimeState.ENABLED_WAITING
+                    } else {
+                        AudioOffloadRuntimeState.OFF_BY_SETTING
+                    },
+                    logTransition = false
+                )
+                refreshDiagnosticsTransport()
                 initialized = true
                 _isInitialized.value = true
             }
         }
     }
 
+    fun resolveCurrentNetworkTransport(): NetworkTransport = NetworkTransport.current(appContext)
+
+    fun refreshDiagnosticsTransport(): NetworkTransport =
+        resolveCurrentNetworkTransport().also { diagnosticsStore.updateTransport(it) }
+
     init {
+        dataUsageTracker.setAutoFlushHandler {
+            appScope.launch {
+                runCatching { dataUsageTracker.flush(force = false) }
+            }
+        }
+        refreshDiagnosticsTransport()
         appScope.launch {
             ensureInitialized()
             settingsRepository.settingsFlow.collectLatest { settings ->
                 cachedAuth = buildCachedAuth(settings)
+                if (!settings.audioOffloadEnabled) {
+                    diagnosticsStore.updateAudioOffloadState(
+                        state = AudioOffloadRuntimeState.OFF_BY_SETTING,
+                        logTransition = false
+                    )
+                } else if (diagnosticsStore.audioOffloadRuntimeState.value == AudioOffloadRuntimeState.OFF_BY_SETTING) {
+                    diagnosticsStore.updateAudioOffloadState(
+                        state = AudioOffloadRuntimeState.ENABLED_WAITING,
+                        logTransition = false
+                    )
+                }
             }
         }
     }
@@ -123,9 +167,20 @@ class AppContainer(context: Context) {
         allowedOriginsProvider = { cachedAuth.allowedOrigins }
     )
 
+    val wifiDataUsageEventListenerFactory: EventListener.Factory =
+        dataUsageTracker.eventListenerFactory(
+            fixedTransport = NetworkTransport.WIFI,
+            transportProvider = ::resolveCurrentNetworkTransport
+        )
+
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(authHeaderInterceptor)
         .addNetworkInterceptor(CrossOriginRedirectTokenGuard())
+        .eventListenerFactory(
+            dataUsageTracker.eventListenerFactory(
+                transportProvider = ::resolveCurrentNetworkTransport
+            )
+        )
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
@@ -137,7 +192,18 @@ class AppContainer(context: Context) {
     // `play` provides a zero-network no-op updater.
     val appUpdater: AppUpdater = createAppUpdater(
         context = appContext,
-        settingsRepository = settingsRepository
+        settingsRepository = settingsRepository,
+        onBytesTransferred = { transport, bytes ->
+            dataUsageTracker.recordBytes(transport, bytes)
+        },
+        onDiagnosticEvent = { message ->
+            diagnosticsStore.record(DiagnosticTag.OTA, message)
+        },
+        onTransferComplete = {
+            appScope.launch {
+                runCatching { dataUsageTracker.flush(force = true) }
+            }
+        }
     )
 
     val authRepository = ServerAuthRepository(

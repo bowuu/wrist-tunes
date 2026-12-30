@@ -31,6 +31,7 @@ internal object Routes {
     const val PROGRESS_RING = "progress_ring"
     const val RATING_CONTROL = "rating_control"
     const val MUSIC_LIBRARY = "music_library"
+    const val DIAGNOSTICS = "diagnostics"
     const val ABOUT = "about"
 
     fun artistAlbums(key: String, title: String) =

@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.ConnectionPool
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
@@ -93,7 +94,8 @@ class WifiNetworkBinder internal constructor(
         timeoutMs: Long = DEFAULT_ACQUIRE_TIMEOUT_MS,
         requireValidated: Boolean = false,
         maxIdleConnections: Int = DEFAULT_MAX_IDLE_CONNECTIONS,
-        keepAliveDurationSeconds: Long = DEFAULT_KEEP_ALIVE_SECONDS
+        keepAliveDurationSeconds: Long = DEFAULT_KEEP_ALIVE_SECONDS,
+        eventListenerFactory: EventListener.Factory? = null
     ): WifiNetworkLease? {
         if (timeoutMs <= 0L) return null
         if (transport.isActiveNetworkSatisfied(requireValidated)) return null
@@ -127,6 +129,11 @@ class WifiNetworkBinder internal constructor(
                         .socketFactory(handle.socketFactory)
                         .dns { host -> handle.lookup(host) }
                         .connectionPool(pool)
+                        .apply {
+                            if (eventListenerFactory != null) {
+                                eventListenerFactory(eventListenerFactory)
+                            }
+                        }
                         .build()
                     return WifiNetworkLease(
                         client = scopedClient,

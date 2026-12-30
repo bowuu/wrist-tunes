@@ -1,5 +1,6 @@
 package io.github.wristtunes.data.update
 
+import io.github.wristtunes.data.network.NetworkTransport
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -40,7 +41,12 @@ sealed interface UpdateState {
     data object Checking : UpdateState
     data class UpToDate(val currentVersion: String) : UpdateState
     data class UpdateAvailable(val release: AvailableUpdate) : UpdateState
-    data class Downloading(val release: AvailableUpdate, val progress: Float) : UpdateState
+    data class Downloading(
+        val release: AvailableUpdate,
+        val progress: Float,
+        val isAcquiringWifi: Boolean = false,
+        val transportLabel: String? = null
+    ) : UpdateState
     data object Committing : UpdateState
     data object RequiresPermission : UpdateState
     data object AwaitingUserConfirmation : UpdateState
@@ -69,6 +75,30 @@ object UpdateCheckPolicy {
         val elapsed = nowEpochMs - lastCheckEpochMs
         if (elapsed < 0L) return true
         return elapsed >= AUTO_CHECK_INTERVAL_MS
+    }
+}
+
+/**
+ * Pure, JVM-testable transport labeling and active-Wi-Fi drop fallback retry policy for OTA
+ * APK downloads.
+ */
+object UpdateDownloadTransportPolicy {
+    fun labelFor(transport: NetworkTransport): String? = when (transport) {
+        NetworkTransport.WIFI -> "Wi-Fi"
+        NetworkTransport.CELLULAR -> "LTE"
+        NetworkTransport.BLUETOOTH -> "BT"
+        NetworkTransport.OTHER -> "Other"
+        NetworkTransport.OFFLINE -> null
+    }
+
+    fun shouldRetryOnDefaultNetwork(
+        isHttpStatusException: Boolean,
+        alreadyRetried: Boolean,
+        hadWifiLease: Boolean,
+        startedOnActiveWifi: Boolean
+    ): Boolean {
+        if (isHttpStatusException || alreadyRetried) return false
+        return hadWifiLease || startedOnActiveWifi
     }
 }
 

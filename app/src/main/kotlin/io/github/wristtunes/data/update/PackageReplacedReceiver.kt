@@ -37,13 +37,15 @@ class PackageReplacedReceiver : BroadcastReceiver() {
                         ?.forEach { it.delete() }
                 }
                 WristTunesSurfaceUpdater.requestAllUpdates(appContext, force = true)
-                val settingsRepo = (appContext as? WristTunesApp)?.container?.settingsRepository
+                val app = appContext as? WristTunesApp
+                val settingsRepo = app?.container?.settingsRepository
                 if (settingsRepo != null) {
                     val settings = settingsRepo.settingsFlow.first()
                     val cached = settings.cachedAvailableUpdate
                     if (cached != null && !VersionComparator.isNewer(cached.tagName, BuildConfig.VERSION_NAME)) {
                         settingsRepo.clearCachedAvailableUpdate()
                     }
+                    app.container.appUpdater.syncBackgroundCheckSchedule(settings.autoCheckUpdates)
                 }
             } finally {
                 pendingResult.finish()

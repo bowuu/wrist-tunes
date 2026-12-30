@@ -39,6 +39,7 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InterruptedIOException
+import java.util.concurrent.TimeUnit
 
 /**
  * Produces stable, origin- and token-independent Media3 cache keys so rotating `X-Plex-Token`
@@ -212,8 +213,18 @@ class StreamCacheManager(
     private val _usedBytes = MutableStateFlow(0L)
     val usedBytes: StateFlow<Long> = _usedBytes.asStateFlow()
 
+    // Derived streaming client shares the parent ConnectionPool and EventListener.Factory
+    // (preserving pool eviction and data-usage counting) while using tighter timeouts so dead
+    // sockets after LTE <-> Wi-Fi/BT handoffs fail quickly instead of stalling 30s.
+    private val streamingOkHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(STREAM_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(STREAM_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val upstreamHttpFactory: OkHttpDataSource.Factory by lazy {
-        OkHttpDataSource.Factory(okHttpClient)
+        OkHttpDataSource.Factory(streamingOkHttpClient)
     }
 
     private val cacheDataSourceFactory: CacheDataSource.Factory by lazy {
@@ -396,6 +407,8 @@ class StreamCacheManager(
         const val DEFAULT_PRECACHE_MAX_BYTES = 8L * 1024L * 1024L
         private const val CACHE_FRAGMENT_BYTES = 2L * 1024L * 1024L
         private const val COPY_BUFFER_BYTES = 16 * 1024
+        private const val STREAM_CONNECT_TIMEOUT_SECONDS = 10L
+        private const val STREAM_READ_TIMEOUT_SECONDS = 15L
     }
 }
 

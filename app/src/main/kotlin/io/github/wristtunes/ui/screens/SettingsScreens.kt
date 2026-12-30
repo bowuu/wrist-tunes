@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.StarHalf
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
@@ -135,6 +136,7 @@ fun SettingsScreen(
     onOpenManual: () -> Unit,
     onOpenMusicLibrary: () -> Unit,
     onRefreshLibrary: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {},
     onOpenAbout: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -595,26 +597,45 @@ fun SettingsScreen(
 
                         updateState is UpdateState.Downloading -> {
                             val pct = (updateState.progress * 100f).toInt().coerceIn(0, 100)
+                            val downloadLabel = if (updateState.isAcquiringWifi) {
+                                "Connecting Wi-Fi…"
+                            } else {
+                                "Downloading… $pct%"
+                            }
+                            val versionText = if (!updateState.transportLabel.isNullOrBlank()) {
+                                "v${updateState.release.versionName} · ${updateState.transportLabel}"
+                            } else {
+                                "v${updateState.release.versionName}"
+                            }
                             Chip(
                                 onClick = {},
                                 enabled = false,
                                 modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Downloading… $pct%", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                label = { Text(downloadLabel, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                                 secondaryLabel = {
                                     Text(
-                                        text = "v${updateState.release.versionName}",
+                                        text = versionText,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
                                 icon = {
-                                    CircularProgressIndicator(
-                                        progress = updateState.progress.coerceIn(0f, 1f),
-                                        indicatorColor = WristTunesPalette.Primary,
-                                        trackColor = WristTunesPalette.SurfaceElevated,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    if (updateState.isAcquiringWifi) {
+                                        CircularProgressIndicator(
+                                            indicatorColor = WristTunesPalette.Primary,
+                                            trackColor = WristTunesPalette.SurfaceElevated,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    } else {
+                                        CircularProgressIndicator(
+                                            progress = updateState.progress.coerceIn(0f, 1f),
+                                            indicatorColor = WristTunesPalette.Primary,
+                                            trackColor = WristTunesPalette.SurfaceElevated,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 },
                                 colors = ChipDefaults.secondaryChipColors()
                             )
@@ -755,6 +776,19 @@ fun SettingsScreen(
                         colors = ToggleChipDefaults.toggleChipColors()
                     )
                 }
+            }
+
+            item {
+                Chip(
+                    onClick = onOpenDiagnostics,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Diagnostics & Data", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text("Status, data & events", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = { Icon(Icons.Rounded.Analytics, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
             }
 
             item {

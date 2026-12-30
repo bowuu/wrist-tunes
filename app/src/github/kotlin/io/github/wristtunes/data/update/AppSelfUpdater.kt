@@ -9,6 +9,8 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.net.toUri
 import io.github.wristtunes.BuildConfig
+import io.github.wristtunes.data.network.DataUsageEventListenerFactory
+import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.data.network.WifiNetworkBinder
 import io.github.wristtunes.data.network.WifiNetworkLease
 import io.github.wristtunes.data.settings.SettingsRepository
@@ -42,10 +44,18 @@ class AppSelfUpdater(
     private val httpClient: OkHttpClient,
     private val releaseChecker: GitHubReleaseChecker,
     private val settingsRepository: SettingsRepository,
-    private val allowInsecureHttp: Boolean = false
+    private val allowInsecureHttp: Boolean = false,
+    private val transportProvider: () -> NetworkTransport = { NetworkTransport.current(context.applicationContext) },
+    private val onBytesTransferred: (NetworkTransport, Long) -> Unit = { _, _ -> },
+    private val onDiagnosticEvent: (String) -> Unit = {},
+    private val onTransferComplete: () -> Unit = {}
 ) : AppUpdater {
     private val appContext = context.applicationContext
     private val wifiNetworkBinder = WifiNetworkBinder(appContext)
+    private val wifiEventListenerFactory = DataUsageEventListenerFactory.create(
+        fixedTransport = NetworkTransport.WIFI,
+        onBytesTransferred = onBytesTransferred
+    )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isBusy = AtomicBoolean(false)
     private var autoCheckJob: Job? = null
@@ -61,24 +71,87 @@ class AppSelfUpdater(
         if (!tryBeginCheck()) return
         autoCheckJob?.cancel()
         autoCheckJob = null
+        val transportLabel = UpdateDownloadTransportPolicy.labelFor(transportProvider()) ?: "default"
+        onDiagnosticEvent("Check ($transportLabel)")
         scope.launch {
+            try {
+                when (val result = releaseChecker.checkForUpdate(installedVersion)) {
+                    is ReleaseCheckResult.UpdateAvailable -> {
+                        settingsRepository.setCachedAvailableUpdate(result.update)
+                        settingsRepository.setLastUpdateCheckEpochMs(System.currentTimeMillis())
+                        lastFailedAutoCheckMs = 0L
+                        _state.value = UpdateState.UpdateAvailable(result.update)
+                        onDiagnosticEvent("Found v${result.update.versionName}")
+                    }
+                    is ReleaseCheckResult.UpToDate -> {
+                        settingsRepository.clearCachedAvailableUpdate()
+                        settingsRepository.setLastUpdateCheckEpochMs(System.currentTimeMillis())
+                        lastFailedAutoCheckMs = 0L
+                        _state.value = UpdateState.UpToDate(result.currentVersion)
+                    }
+                    is ReleaseCheckResult.Failed -> {
+                        _state.value = UpdateState.Error(result.message)
+                        onDiagnosticEvent("Check failed: ${result.message}")
+                    }
+                }
+            } finally {
+                onTransferComplete()
+            }
+        }
+    }
+
+    /**
+     * Metadata-only check executed by [UpdateCheckJobService] while charging on an unmetered
+     * network. Never downloads or installs APKs in the background.
+     */
+    internal suspend fun runBackgroundMetadataCheck(
+        installedVersion: String = BuildConfig.VERSION_NAME,
+        nowMs: () -> Long = { System.currentTimeMillis() }
+    ) {
+        val current = _state.value
+        if (current is UpdateState.Checking ||
+            current is UpdateState.Downloading ||
+            current is UpdateState.Committing
+        ) {
+            return
+        }
+        val settings = settingsRepository.settingsFlow.first()
+        val now = nowMs()
+        val transport = transportProvider()
+        if (!UpdateCheckPolicy.shouldAutoCheck(
+                autoCheckEnabled = settings.autoCheckUpdates,
+                hasValidatedInternet = transport != NetworkTransport.OFFLINE,
+                lastCheckEpochMs = settings.lastUpdateCheckEpochMs,
+                nowEpochMs = now
+            )
+        ) {
+            return
+        }
+        val transportLabel = UpdateDownloadTransportPolicy.labelFor(transport) ?: "Unmetered"
+        onDiagnosticEvent("Bg check ($transportLabel)")
+        try {
             when (val result = releaseChecker.checkForUpdate(installedVersion)) {
                 is ReleaseCheckResult.UpdateAvailable -> {
                     settingsRepository.setCachedAvailableUpdate(result.update)
-                    settingsRepository.setLastUpdateCheckEpochMs(System.currentTimeMillis())
+                    settingsRepository.setLastUpdateCheckEpochMs(now)
                     lastFailedAutoCheckMs = 0L
-                    _state.value = UpdateState.UpdateAvailable(result.update)
+                    if (_state.value is UpdateState.Idle || _state.value is UpdateState.UpToDate) {
+                        _state.value = UpdateState.UpdateAvailable(result.update)
+                    }
+                    onDiagnosticEvent("Bg found v${result.update.versionName}")
                 }
                 is ReleaseCheckResult.UpToDate -> {
                     settingsRepository.clearCachedAvailableUpdate()
-                    settingsRepository.setLastUpdateCheckEpochMs(System.currentTimeMillis())
+                    settingsRepository.setLastUpdateCheckEpochMs(now)
                     lastFailedAutoCheckMs = 0L
-                    _state.value = UpdateState.UpToDate(result.currentVersion)
                 }
                 is ReleaseCheckResult.Failed -> {
-                    _state.value = UpdateState.Error(result.message)
+                    lastFailedAutoCheckMs = now
+                    onDiagnosticEvent("Bg check failed")
                 }
             }
+        } finally {
+            onTransferComplete()
         }
     }
 
@@ -179,6 +252,10 @@ class AppSelfUpdater(
         autoCheckJob = null
     }
 
+    override fun syncBackgroundCheckSchedule(enabled: Boolean) {
+        UpdateCheckJobScheduler.sync(appContext, enabled)
+    }
+
     override fun startUpdate(release: AvailableUpdate) {
         if (!isBusy.compareAndSet(false, true)) return
 
@@ -203,15 +280,38 @@ class AppSelfUpdater(
             var wifiLease: WifiNetworkLease? = null
 
             try {
-                _state.value = UpdateState.Downloading(release, 0f)
+                val preTransport = transportProvider()
+                val startedOnActiveWifi = preTransport == NetworkTransport.WIFI
+                _state.value = UpdateState.Downloading(
+                    release = release,
+                    progress = 0f,
+                    isAcquiringWifi = !startedOnActiveWifi,
+                    transportLabel = if (startedOnActiveWifi) "Wi-Fi" else null
+                )
+                if (!startedOnActiveWifi) {
+                    onDiagnosticEvent("DL v${release.versionName} acquiring Wi-Fi")
+                }
 
                 val acquiredWifiLease = wifiNetworkBinder.acquire(
                     baseClient = httpClient,
                     timeoutMs = WifiNetworkBinder.DEFAULT_ACQUIRE_TIMEOUT_MS,
-                    requireValidated = true
+                    requireValidated = true,
+                    eventListenerFactory = wifiEventListenerFactory
                 )
                 wifiLease = acquiredWifiLease
                 val activeClient = acquiredWifiLease?.client ?: httpClient
+                val activeTransportLabel = if (acquiredWifiLease != null) {
+                    "Wi-Fi"
+                } else {
+                    UpdateDownloadTransportPolicy.labelFor(transportProvider())
+                }
+                _state.value = UpdateState.Downloading(
+                    release = release,
+                    progress = 0f,
+                    isAcquiringWifi = false,
+                    transportLabel = activeTransportLabel
+                )
+                onDiagnosticEvent("DL v${release.versionName} via ${activeTransportLabel ?: "default"}")
 
                 // Clear stale/orphaned sessions so interrupted updates never leak watch storage.
                 abandonStaleSessions(packageInstaller)
@@ -220,20 +320,37 @@ class AppSelfUpdater(
                     downloadIntoNewSession(
                         client = activeClient,
                         packageInstaller = packageInstaller,
-                        release = release
+                        release = release,
+                        transportLabel = activeTransportLabel
                     )
                 } catch (error: IOException) {
                     val activeLease = wifiLease
-                    if (activeLease != null && error !is HttpStatusException) {
-                        // Wi-Fi dropped or blocked mid-transfer; release it and retry once on default transport.
-                        activeLease.release()
+                    if (UpdateDownloadTransportPolicy.shouldRetryOnDefaultNetwork(
+                            isHttpStatusException = error is HttpStatusException,
+                            alreadyRetried = false,
+                            hadWifiLease = activeLease != null,
+                            startedOnActiveWifi = startedOnActiveWifi
+                        )
+                    ) {
+                        // Wi-Fi dropped or blocked mid-transfer (either pinned lease or active Wi-Fi);
+                        // evict stale pooled sockets, abandon the partial session, and retry once.
+                        activeLease?.release()
                         wifiLease = null
-                        _state.value = UpdateState.Downloading(release, 0f)
+                        httpClient.connectionPool.evictAll()
+                        val fallbackLabel = UpdateDownloadTransportPolicy.labelFor(transportProvider())
+                        _state.value = UpdateState.Downloading(
+                            release = release,
+                            progress = 0f,
+                            isAcquiringWifi = false,
+                            transportLabel = fallbackLabel
+                        )
+                        onDiagnosticEvent("DL fallback retry via ${fallbackLabel ?: "default"}")
                         abandonStaleSessions(packageInstaller)
                         downloadIntoNewSession(
                             client = httpClient,
                             packageInstaller = packageInstaller,
-                            release = release
+                            release = release,
+                            transportLabel = fallbackLabel
                         )
                     } else {
                         throw error
@@ -269,9 +386,11 @@ class AppSelfUpdater(
                 throw cancelled
             } catch (error: SecurityException) {
                 isBusy.set(false)
+                onDiagnosticEvent("DL verify failed")
                 _state.value = UpdateState.Error(error.message ?: "Update verification failed.")
             } catch (error: Exception) {
                 isBusy.set(false)
+                onDiagnosticEvent("DL failed: ${error.message ?: "error"}")
                 _state.value = UpdateState.Error(error.message ?: "Update download failed.")
             } finally {
                 if (!committed) {
@@ -282,6 +401,7 @@ class AppSelfUpdater(
                     }
                 }
                 wifiLease?.release()
+                onTransferComplete()
             }
         }
     }
@@ -289,7 +409,8 @@ class AppSelfUpdater(
     private fun downloadIntoNewSession(
         client: OkHttpClient,
         packageInstaller: PackageInstaller,
-        release: AvailableUpdate
+        release: AvailableUpdate,
+        transportLabel: String?
     ): Pair<Int, PackageInstaller.Session> {
         val expectedSha256 = release.sha256Url?.let { shaUrl ->
             fetchExpectedSha256(client, shaUrl)
@@ -346,7 +467,12 @@ class AppSelfUpdater(
                                 val pct = ((copied * 100L) / totalBytes).toInt().coerceIn(0, 100)
                                 if (pct != lastReportedPct && (pct == 100 || pct - lastReportedPct >= 2)) {
                                     lastReportedPct = pct
-                                    _state.value = UpdateState.Downloading(release, pct / 100f)
+                                    _state.value = UpdateState.Downloading(
+                                        release = release,
+                                        progress = pct / 100f,
+                                        isAcquiringWifi = false,
+                                        transportLabel = transportLabel
+                                    )
                                 }
                             }
                         }

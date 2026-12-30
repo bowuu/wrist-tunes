@@ -23,6 +23,8 @@ import io.github.wristtunes.data.model.ProgressRingStyle
 import io.github.wristtunes.data.model.RatingControlMode
 import io.github.wristtunes.data.model.SavedServer
 import io.github.wristtunes.data.model.StreamQuality
+import io.github.wristtunes.data.network.DataUsageSnapshot
+import io.github.wristtunes.data.network.DataUsageStorage
 import io.github.wristtunes.data.update.AvailableUpdate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -360,6 +362,41 @@ class SettingsRepository(
         }
     }
 
+    val dataUsageStorage: DataUsageStorage = object : DataUsageStorage {
+        override suspend fun load(): DataUsageSnapshot = readDataUsage()
+
+        override suspend fun addDeltasAndEnsureSince(
+            wifiDelta: Long,
+            cellularDelta: Long,
+            otherDelta: Long,
+            nowEpochMs: Long
+        ): DataUsageSnapshot = addDataUsageDeltas(wifiDelta, cellularDelta, otherDelta, nowEpochMs)
+
+        override suspend fun reset(nowEpochMs: Long): DataUsageSnapshot = resetDataUsage(nowEpochMs)
+    }
+
+    suspend fun readDataUsage(): DataUsageSnapshot =
+        readDataUsagePrefs(context.settingsDataStore.data.first())
+
+    suspend fun addDataUsageDeltas(
+        wifiDelta: Long,
+        cellularDelta: Long,
+        otherDelta: Long,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): DataUsageSnapshot {
+        val updated = context.settingsDataStore.edit { prefs ->
+            applyDataUsageDeltas(prefs, wifiDelta, cellularDelta, otherDelta, nowEpochMs)
+        }
+        return readDataUsagePrefs(updated)
+    }
+
+    suspend fun resetDataUsage(nowEpochMs: Long = System.currentTimeMillis()): DataUsageSnapshot {
+        val updated = context.settingsDataStore.edit { prefs ->
+            writeDataUsageReset(prefs, nowEpochMs)
+        }
+        return readDataUsagePrefs(updated)
+    }
+
     suspend fun updateLastPlayed(
         trackKey: String,
         title: String,
@@ -463,6 +500,45 @@ class SettingsRepository(
         private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_epoch_ms")
         private val KEY_CACHED_UPDATE_JSON = stringPreferencesKey("cached_available_update_json")
+        private val KEY_DATA_BYTES_WIFI = longPreferencesKey("data_bytes_wifi")
+        private val KEY_DATA_BYTES_CELLULAR = longPreferencesKey("data_bytes_cellular")
+        private val KEY_DATA_BYTES_OTHER = longPreferencesKey("data_bytes_other")
+        private val KEY_DATA_USAGE_SINCE_MS = longPreferencesKey("data_usage_since_ms")
+
+        internal fun readDataUsagePrefs(prefs: Preferences): DataUsageSnapshot = DataUsageSnapshot(
+            wifiBytes = (prefs[KEY_DATA_BYTES_WIFI] ?: 0L).coerceAtLeast(0L),
+            cellularBytes = (prefs[KEY_DATA_BYTES_CELLULAR] ?: 0L).coerceAtLeast(0L),
+            otherBytes = (prefs[KEY_DATA_BYTES_OTHER] ?: 0L).coerceAtLeast(0L),
+            sinceEpochMs = (prefs[KEY_DATA_USAGE_SINCE_MS] ?: 0L).coerceAtLeast(0L)
+        )
+
+        internal fun applyDataUsageDeltas(
+            prefs: MutablePreferences,
+            wifiDelta: Long,
+            cellularDelta: Long,
+            otherDelta: Long,
+            nowEpochMs: Long
+        ) {
+            if (wifiDelta > 0L) {
+                prefs[KEY_DATA_BYTES_WIFI] = (prefs[KEY_DATA_BYTES_WIFI] ?: 0L).coerceAtLeast(0L) + wifiDelta
+            }
+            if (cellularDelta > 0L) {
+                prefs[KEY_DATA_BYTES_CELLULAR] = (prefs[KEY_DATA_BYTES_CELLULAR] ?: 0L).coerceAtLeast(0L) + cellularDelta
+            }
+            if (otherDelta > 0L) {
+                prefs[KEY_DATA_BYTES_OTHER] = (prefs[KEY_DATA_BYTES_OTHER] ?: 0L).coerceAtLeast(0L) + otherDelta
+            }
+            if ((prefs[KEY_DATA_USAGE_SINCE_MS] ?: 0L) <= 0L) {
+                prefs[KEY_DATA_USAGE_SINCE_MS] = nowEpochMs.coerceAtLeast(0L)
+            }
+        }
+
+        internal fun writeDataUsageReset(prefs: MutablePreferences, nowEpochMs: Long) {
+            prefs[KEY_DATA_BYTES_WIFI] = 0L
+            prefs[KEY_DATA_BYTES_CELLULAR] = 0L
+            prefs[KEY_DATA_BYTES_OTHER] = 0L
+            prefs[KEY_DATA_USAGE_SINCE_MS] = nowEpochMs.coerceAtLeast(0L)
+        }
 
         internal fun writeActiveSection(
             prefs: MutablePreferences,

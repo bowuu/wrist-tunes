@@ -12,6 +12,10 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.AppSettings
+import io.github.wristtunes.data.network.NetworkTransport
+import io.github.wristtunes.data.update.AvailableUpdate
+import io.github.wristtunes.data.update.UpdateDownloadTransportPolicy
+import io.github.wristtunes.data.update.UpdateState
 import java.io.IOException
 import java.net.SocketTimeoutException
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
@@ -642,5 +646,141 @@ class PlaybackReliabilityAndFeaturesTest {
         assertFalse(SettingsRepository.readAudioOffloadEnabled(prefs))
         SettingsRepository.writeAudioOffloadEnabled(prefs, true)
         assertTrue(SettingsRepository.readAudioOffloadEnabled(prefs))
+    }
+
+    @Test
+    fun `shouldRetryLoadError short circuits private lan and dashed plex direct hosts only on cellular`() {
+        val ioErr = IOException("connection reset")
+        val lanIpUrl = "http://192.168.1.42:32400/library/parts/1/file.flac"
+        val rfc10Url = "http://10.0.0.15:32400/library/parts/1/file.flac"
+        val linkLocalUrl = "http://169.254.1.9:32400/library/parts/1/file.flac"
+        val dashedLanDirectUrl = "https://192-168-1-42.abcdef123456.plex.direct:32400/library/parts/1/file.flac"
+        val publicDirectUrl = "https://203-0-113-10.abcdef123456.plex.direct:32400/library/parts/1/file.flac"
+        val transcodeUrl = "https://203-0-113-10.abcdef123456.plex.direct:32400/music/:/transcode/universal/start.ogg?session=s1"
+
+        // On cellular-only LTE, private/link-local/dashed-LAN direct-play hosts fail immediately to failover.
+        for (lanUrl in listOf(lanIpUrl, rfc10Url, linkLocalUrl, dashedLanDirectUrl)) {
+            assertFalse(NetworkRetryBackoff.shouldRetryLoadError(ioErr, lanUrl, lanUrl, isCellularOnly = true))
+            assertTrue(NetworkRetryBackoff.shouldRetryLoadError(ioErr, lanUrl, lanUrl, isCellularOnly = false))
+        }
+        // Public direct-play host still retries on LTE; live universal transcode stays disabled everywhere.
+        assertTrue(NetworkRetryBackoff.shouldRetryLoadError(ioErr, publicDirectUrl, publicDirectUrl, isCellularOnly = true))
+        assertFalse(NetworkRetryBackoff.shouldRetryLoadError(ioErr, transcodeUrl, transcodeUrl, isCellularOnly = false))
+        assertFalse(NetworkRetryBackoff.shouldRetryLoadError(ioErr, transcodeUrl, transcodeUrl, isCellularOnly = true))
+    }
+
+    @Test
+    fun `relay direct retest policy enforces wifi or bt, relay state, and 60s cooldown`() {
+        assertFalse(
+            RelayDirectRetestPolicy.shouldTriggerRetest(
+                isWifiOrBluetooth = false,
+                isCurrentlyRelay = true,
+                lastRetestElapsedMs = -1L,
+                nowElapsedMs = 0L
+            )
+        )
+        assertFalse(
+            RelayDirectRetestPolicy.shouldTriggerRetest(
+                isWifiOrBluetooth = true,
+                isCurrentlyRelay = false,
+                lastRetestElapsedMs = -1L,
+                nowElapsedMs = 0L
+            )
+        )
+        assertTrue(
+            RelayDirectRetestPolicy.shouldTriggerRetest(
+                isWifiOrBluetooth = true,
+                isCurrentlyRelay = true,
+                lastRetestElapsedMs = -1L,
+                nowElapsedMs = 1_000L
+            )
+        )
+        assertFalse(
+            RelayDirectRetestPolicy.shouldTriggerRetest(
+                isWifiOrBluetooth = true,
+                isCurrentlyRelay = true,
+                lastRetestElapsedMs = 1_000L,
+                nowElapsedMs = 1_000L + RelayDirectRetestPolicy.COOLDOWN_MS - 1L
+            )
+        )
+        assertTrue(
+            RelayDirectRetestPolicy.shouldTriggerRetest(
+                isWifiOrBluetooth = true,
+                isCurrentlyRelay = true,
+                lastRetestElapsedMs = 1_000L,
+                nowElapsedMs = 1_000L + RelayDirectRetestPolicy.COOLDOWN_MS
+            )
+        )
+    }
+
+    @Test
+    fun `update downloading state and active wifi drop fallback retry policy behave accurately`() {
+        val release = AvailableUpdate(
+            tagName = "v0.9.11",
+            versionName = "0.9.11",
+            title = "WristTunes v0.9.11",
+            releaseNotes = "",
+            publishedAt = "2026-12-30T00:00:00Z",
+            apkName = "wrist-tunes-v0.9.11.apk",
+            apkUrl = "https://github.com/bowuu/wrist-tunes/releases/download/v0.9.11/wrist-tunes-v0.9.11.apk",
+            apkSizeBytes = 10_000L
+        )
+        val acquiring = UpdateState.Downloading(release = release, progress = 0f, isAcquiringWifi = true)
+        assertTrue(acquiring.isAcquiringWifi)
+        assertNull(acquiring.transportLabel)
+
+        val wifiDl = UpdateState.Downloading(
+            release = release,
+            progress = 0.42f,
+            isAcquiringWifi = false,
+            transportLabel = UpdateDownloadTransportPolicy.labelFor(NetworkTransport.WIFI)
+        )
+        assertFalse(wifiDl.isAcquiringWifi)
+        assertEquals("Wi-Fi", wifiDl.transportLabel)
+        assertEquals("LTE", UpdateDownloadTransportPolicy.labelFor(NetworkTransport.CELLULAR))
+        assertEquals("BT", UpdateDownloadTransportPolicy.labelFor(NetworkTransport.BLUETOOTH))
+        assertNull(UpdateDownloadTransportPolicy.labelFor(NetworkTransport.OFFLINE))
+
+        // Retry once on IOException when either a pinned lease OR active Wi-Fi dropped.
+        assertTrue(
+            UpdateDownloadTransportPolicy.shouldRetryOnDefaultNetwork(
+                isHttpStatusException = false,
+                alreadyRetried = false,
+                hadWifiLease = true,
+                startedOnActiveWifi = false
+            )
+        )
+        assertTrue(
+            UpdateDownloadTransportPolicy.shouldRetryOnDefaultNetwork(
+                isHttpStatusException = false,
+                alreadyRetried = false,
+                hadWifiLease = false,
+                startedOnActiveWifi = true
+            )
+        )
+        assertFalse(
+            UpdateDownloadTransportPolicy.shouldRetryOnDefaultNetwork(
+                isHttpStatusException = true,
+                alreadyRetried = false,
+                hadWifiLease = false,
+                startedOnActiveWifi = true
+            )
+        )
+        assertFalse(
+            UpdateDownloadTransportPolicy.shouldRetryOnDefaultNetwork(
+                isHttpStatusException = false,
+                alreadyRetried = true,
+                hadWifiLease = true,
+                startedOnActiveWifi = true
+            )
+        )
+        assertFalse(
+            UpdateDownloadTransportPolicy.shouldRetryOnDefaultNetwork(
+                isHttpStatusException = false,
+                alreadyRetried = false,
+                hadWifiLease = false,
+                startedOnActiveWifi = false
+            )
+        )
     }
 }

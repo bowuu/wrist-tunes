@@ -7,6 +7,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.ShuffleOrder
+import io.github.wristtunes.data.api.ConnectionHealth
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
@@ -246,15 +247,25 @@ internal object NetworkRetryBackoff {
     /**
      * Disables Media3 Loader auto-retries for live Plex universal transcode URLs so stream drops
      * surface immediately to `onPlayerError` for offset-aware recovery (`offset=` + fresh session)
-     * instead of silently resetting to 0:00 inside `ProgressiveMediaPeriod`.
+     * instead of silently resetting to 0:00 inside `ProgressiveMediaPeriod`, and short-circuits
+     * direct-play requests targeting private/LAN hosts (including dashed `*.plex.direct`) when
+     * on cellular-only LTE so failover triggers immediately.
      */
     fun shouldRetryLoadError(
         cause: Throwable?,
         requestUri: String?,
-        resolvedUri: String?
+        resolvedUri: String?,
+        isCellularOnly: Boolean = false
     ): Boolean {
         if ((!requestUri.isNullOrBlank() && MediaUrlBuilder.isUniversalTranscodeUrl(requestUri)) ||
             (!resolvedUri.isNullOrBlank() && MediaUrlBuilder.isUniversalTranscodeUrl(resolvedUri))
+        ) {
+            return false
+        }
+        if (isCellularOnly && (
+                (!requestUri.isNullOrBlank() && ConnectionHealth.isPrivateOrLinkLocalLanUrl(requestUri)) ||
+                    (!resolvedUri.isNullOrBlank() && ConnectionHealth.isPrivateOrLinkLocalLanUrl(resolvedUri))
+                )
         ) {
             return false
         }
@@ -274,6 +285,31 @@ internal object NetworkRetryBackoff {
     ): Boolean {
         if (!hasActiveNetwork) return false
         return hasValidatedInternet || (hasUsableTransport && isNotSuspended)
+    }
+}
+
+/**
+ * Guards automatic Relay-to-Direct background retests when returning onto Wi-Fi or Bluetooth proxy
+ * so bursty network callbacks never spin repeated probes.
+ */
+internal object RelayDirectRetestPolicy {
+    const val COOLDOWN_MS = 60_000L
+    const val DEBOUNCE_MS = 1_500L
+
+    fun shouldTriggerRetest(
+        isWifiOrBluetooth: Boolean,
+        isCurrentlyRelay: Boolean,
+        lastRetestElapsedMs: Long,
+        nowElapsedMs: Long
+    ): Boolean {
+        if (!isWifiOrBluetooth || !isCurrentlyRelay) return false
+        if (lastRetestElapsedMs >= 0L &&
+            nowElapsedMs >= lastRetestElapsedMs &&
+            nowElapsedMs - lastRetestElapsedMs < COOLDOWN_MS
+        ) {
+            return false
+        }
+        return true
     }
 }
 

@@ -21,5 +21,7 @@ interface AppUpdater {
 
     fun cancelPendingAutoCheck()
 
+    fun syncBackgroundCheckSchedule(enabled: Boolean) = Unit
+
     fun startUpdate(release: AvailableUpdate)
 }

@@ -446,6 +446,9 @@ class OfflineDownloadService : Service() {
         } finally {
             releaseWifiLease()
             controller.releaseWorker(runGeneration)
+            app.container.appScope.launch {
+                runCatching { app.container.dataUsageTracker.flush(force = true) }
+            }
             WristTunesSurfaceUpdater.requestTileUpdate(this@OfflineDownloadService)
             if (!controller.isCancelRequested(runGeneration)) {
                 val idToStop = latestStartId
@@ -516,7 +519,8 @@ class OfflineDownloadService : Service() {
             val acquired = wifiNetworkBinder.acquire(
                 baseClient = httpClient,
                 timeoutMs = WifiNetworkBinder.DEFAULT_ACQUIRE_TIMEOUT_MS,
-                requireValidated = false
+                requireValidated = false,
+                eventListenerFactory = app.container.wifiDataUsageEventListenerFactory
             )
             if (acquired != null) {
                 if (!currentCoroutineContext().isActive || controller.isCancelRequested(runGeneration)) {

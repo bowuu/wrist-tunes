@@ -32,6 +32,8 @@ import io.github.wristtunes.data.model.SavedServerConnection
 import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.model.TrackRatingHelper
 import io.github.wristtunes.data.model.TrackRatingState
+import io.github.wristtunes.data.network.DataUsageSnapshot
+import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.data.repository.PinPollState
@@ -40,6 +42,8 @@ import io.github.wristtunes.data.repository.ServerSelectionResult
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
 import io.github.wristtunes.data.update.VersionComparator
+import io.github.wristtunes.playback.AudioOffloadRuntimeState
+import io.github.wristtunes.playback.DiagnosticEvent
 import io.github.wristtunes.playback.PlaybackUiState
 import io.github.wristtunes.playback.QueueItemUi
 import io.github.wristtunes.playback.SleepTimerPreset
@@ -128,6 +132,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     val streamCacheUsedBytes: StateFlow<Long> = streamCacheManager.usedBytes
 
+    val activeTransport: StateFlow<NetworkTransport> = container.diagnosticsStore.activeTransport
+    val audioOffloadRuntimeState: StateFlow<AudioOffloadRuntimeState> =
+        container.diagnosticsStore.audioOffloadRuntimeState
+    val recentDiagnosticEvents: StateFlow<List<DiagnosticEvent>> =
+        container.diagnosticsStore.recentEvents
+    val dataUsage: StateFlow<DataUsageSnapshot> = container.dataUsageTracker.snapshot
+
     val offlineStorage: StateFlow<OfflineStorageUiState> = combine(
         offlineRepository.usedBytesFlow,
         offlineRepository.downloadedKeysFlow,
@@ -202,6 +213,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _retestingDirect = MutableStateFlow(false)
     val retestingDirect: StateFlow<Boolean> = _retestingDirect.asStateFlow()
+
+    private val _retestResultMessage = MutableStateFlow<String?>(null)
+    val retestResultMessage: StateFlow<String?> = _retestResultMessage.asStateFlow()
 
     val endpointHealth: StateFlow<EndpointHealth> = settings
         .map { current ->
@@ -284,9 +298,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun onAppForeground() {
         playbackController.connect()
         playbackController.setUiActive(true)
+        container.refreshDiagnosticsTransport()
         appUpdater.maybeAutoCheckOnForeground(hasValidatedInternet = ::hasValidatedInternet)
         opportunisticallyFlushPendingSync()
-        viewModelScope.launch { streamCacheManager.refreshUsedBytes() }
+        viewModelScope.launch {
+            container.ensureInitialized()
+            val autoEnabled = settingsRepository.settingsFlow.first().autoCheckUpdates
+            appUpdater.syncBackgroundCheckSchedule(autoEnabled)
+            streamCacheManager.refreshUsedBytes()
+        }
     }
 
     private fun isOnCellularNetwork(): Boolean {
@@ -338,6 +358,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun onAppBackground() {
         playbackController.setUiActive(false)
         appUpdater.cancelPendingAutoCheck()
+        container.appScope.launch {
+            runCatching { container.dataUsageTracker.flush(force = true) }
+        }
     }
 
     private fun hasValidatedInternet(): Boolean {
@@ -1949,10 +1972,29 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _retestingDirect.value = true
             val health = runCatching { authRepository.retestDirectConnections() }.getOrNull()
             _retestingDirect.value = false
-            _toastMessage.value = when {
+            val resultMessage = when {
                 health == null -> "Retest failed"
                 health.isRelay -> "Still on Relay — check port-forwarding"
                 else -> "Connected: ${health.type.label}"
+            }
+            _retestResultMessage.value = resultMessage
+            _toastMessage.value = resultMessage
+        }
+    }
+
+    fun refreshDiagnosticsSnapshot() {
+        container.refreshDiagnosticsTransport()
+        viewModelScope.launch {
+            container.ensureInitialized()
+            streamCacheManager.refreshUsedBytes()
+        }
+    }
+
+    fun resetDataUsage() {
+        container.appScope.launch {
+            runCatching { container.dataUsageTracker.resetDataUsage() }
+            withContext(Dispatchers.Main.immediate) {
+                _toastMessage.value = "Data counters reset"
             }
         }
     }
@@ -1969,7 +2011,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleAutoCheckUpdates() {
         viewModelScope.launch {
-            settingsRepository.setAutoCheckUpdates(!settings.value.autoCheckUpdates)
+            val nextEnabled = !settings.value.autoCheckUpdates
+            settingsRepository.setAutoCheckUpdates(nextEnabled)
+            appUpdater.syncBackgroundCheckSchedule(nextEnabled)
         }
     }
 }

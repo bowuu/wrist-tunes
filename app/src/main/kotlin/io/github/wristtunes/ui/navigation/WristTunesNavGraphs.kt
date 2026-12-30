@@ -19,6 +19,7 @@ import io.github.wristtunes.ui.screens.AboutScreen
 import io.github.wristtunes.ui.screens.AccentColorScreen
 import io.github.wristtunes.ui.screens.AlbumsScreen
 import io.github.wristtunes.ui.screens.ArtistsScreen
+import io.github.wristtunes.ui.screens.DiagnosticsScreen
 import io.github.wristtunes.ui.screens.DownloadQualityScreen
 import io.github.wristtunes.ui.screens.DownloadedScreen
 import io.github.wristtunes.ui.screens.HomeScreen
@@ -786,6 +787,7 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
             },
             onOpenMusicLibrary = { navController.navigate(Routes.MUSIC_LIBRARY) },
             onRefreshLibrary = { viewModel.refreshMusicSection() },
+            onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
             onOpenAbout = { navController.navigate(Routes.ABOUT) },
             onLogout = {
                 viewModel.logout {
@@ -884,6 +886,34 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
                     navController.popBackStack()
                 }
             }
+        )
+    }
+
+    composable(Routes.DIAGNOSTICS) {
+        val activeTransport by viewModel.activeTransport.collectAsStateWithLifecycle()
+        val endpointHealth by viewModel.endpointHealth.collectAsStateWithLifecycle()
+        val audioOffloadRuntimeState by viewModel.audioOffloadRuntimeState.collectAsStateWithLifecycle()
+        val isRetestingDirect by viewModel.retestingDirect.collectAsStateWithLifecycle()
+        val retestResultMessage by viewModel.retestResultMessage.collectAsStateWithLifecycle()
+        val dataUsage by viewModel.dataUsage.collectAsStateWithLifecycle()
+        val pendingScrobbleCount by viewModel.pendingScrobbleCount.collectAsStateWithLifecycle()
+        val pendingRatingCount by viewModel.pendingRatingCount.collectAsStateWithLifecycle()
+        val streamCacheBytes by viewModel.streamCacheUsedBytes.collectAsStateWithLifecycle()
+        val recentEvents by viewModel.recentDiagnosticEvents.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { viewModel.refreshDiagnosticsSnapshot() }
+        DiagnosticsScreen(
+            activeTransport = activeTransport,
+            endpointHealth = endpointHealth,
+            audioOffloadRuntimeState = audioOffloadRuntimeState,
+            isRetestingDirect = isRetestingDirect,
+            retestResultMessage = retestResultMessage,
+            dataUsage = dataUsage,
+            pendingScrobbleCount = pendingScrobbleCount,
+            pendingRatingCount = pendingRatingCount,
+            streamCacheBytes = streamCacheBytes,
+            recentEvents = recentEvents,
+            onRetestDirectConnections = { viewModel.retestDirectConnections() },
+            onResetDataUsage = { viewModel.resetDataUsage() }
         )
     }
 
