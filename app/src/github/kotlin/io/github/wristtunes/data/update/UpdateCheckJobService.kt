@@ -66,7 +66,11 @@ internal object UpdateCheckJobScheduler {
         val jobScheduler = appContext.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
             ?: return
         if (!enabled) {
-            runCatching { jobScheduler.cancel(JOB_ID) }
+            try {
+                jobScheduler.cancel(JOB_ID)
+            } catch (_: Exception) {
+                // Best-effort job cancellation.
+            }
             return
         }
         val alreadyScheduled = runCatching {
@@ -81,6 +85,10 @@ internal object UpdateCheckJobScheduler {
             .setPeriodic(PERIOD_MS, FLEX_MS)
             .setPersisted(false)
             .build()
-        runCatching { jobScheduler.schedule(jobInfo) }
+        try {
+            jobScheduler.schedule(jobInfo)
+        } catch (_: Exception) {
+            // Best-effort job scheduling.
+        }
     }
 }

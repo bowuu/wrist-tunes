@@ -714,6 +714,124 @@ class PlaybackReliabilityAndFeaturesTest {
     }
 
     @Test
+    fun `network handoff policy evicts and retries on genuine switches without thrashing same transport`() {
+        // Genuine transport switch on the same Network handle without offline gap (e.g. LTE -> Wi-Fi / BT).
+        assertTrue(
+            NetworkHandoffPolicy.shouldEvictConnectionPool(
+                networkSwitched = false,
+                prevTransport = NetworkTransport.CELLULAR,
+                newTransport = NetworkTransport.WIFI,
+                regainedInternet = false,
+                regainedRetryable = false
+            )
+        )
+        assertTrue(
+            NetworkHandoffPolicy.shouldEvictConnectionPool(
+                networkSwitched = false,
+                prevTransport = NetworkTransport.CELLULAR,
+                newTransport = NetworkTransport.BLUETOOTH,
+                regainedInternet = false,
+                regainedRetryable = false
+            )
+        )
+        assertTrue(
+            NetworkHandoffPolicy.shouldRetryPendingStream(
+                networkSwitched = false,
+                prevTransport = NetworkTransport.CELLULAR,
+                newTransport = NetworkTransport.WIFI,
+                regainedInternet = false,
+                regainedRetryable = false,
+                restoredFromOffline = false,
+                isRetryable = true
+            )
+        )
+        // Switching to a different Network handle always evicts and retries even for Wi-Fi -> Wi-Fi.
+        assertTrue(
+            NetworkHandoffPolicy.shouldEvictConnectionPool(
+                networkSwitched = true,
+                prevTransport = NetworkTransport.WIFI,
+                newTransport = NetworkTransport.WIFI,
+                regainedInternet = false,
+                regainedRetryable = false
+            )
+        )
+        assertTrue(
+            NetworkHandoffPolicy.shouldRetryPendingStream(
+                networkSwitched = true,
+                prevTransport = NetworkTransport.WIFI,
+                newTransport = NetworkTransport.WIFI,
+                regainedInternet = false,
+                regainedRetryable = false,
+                restoredFromOffline = false,
+                isRetryable = false
+            )
+        )
+        // Noisy same-transport capability ticks (signal strength / bandwidth) must NOT evict or retry.
+        assertFalse(
+            NetworkHandoffPolicy.shouldEvictConnectionPool(
+                networkSwitched = false,
+                prevTransport = NetworkTransport.WIFI,
+                newTransport = NetworkTransport.WIFI,
+                regainedInternet = false,
+                regainedRetryable = false
+            )
+        )
+        assertFalse(
+            NetworkHandoffPolicy.shouldRetryPendingStream(
+                networkSwitched = false,
+                prevTransport = NetworkTransport.CELLULAR,
+                newTransport = NetworkTransport.CELLULAR,
+                regainedInternet = false,
+                regainedRetryable = false,
+                restoredFromOffline = false,
+                isRetryable = true
+            )
+        )
+        // Dropping to OFFLINE does not trigger eviction or pending stream retry.
+        assertFalse(
+            NetworkHandoffPolicy.shouldEvictConnectionPool(
+                networkSwitched = false,
+                prevTransport = NetworkTransport.WIFI,
+                newTransport = NetworkTransport.OFFLINE,
+                regainedInternet = false,
+                regainedRetryable = false
+            )
+        )
+        assertFalse(
+            NetworkHandoffPolicy.shouldRetryPendingStream(
+                networkSwitched = false,
+                prevTransport = NetworkTransport.WIFI,
+                newTransport = NetworkTransport.OFFLINE,
+                regainedInternet = false,
+                regainedRetryable = false,
+                restoredFromOffline = false,
+                isRetryable = false
+            )
+        )
+        // Regaining validation/retryability on the same transport evicts and retries cleanly.
+        assertTrue(
+            NetworkHandoffPolicy.shouldEvictConnectionPool(
+                networkSwitched = false,
+                prevTransport = NetworkTransport.CELLULAR,
+                newTransport = NetworkTransport.CELLULAR,
+                regainedInternet = true,
+                regainedRetryable = false
+            )
+        )
+        assertTrue(
+            NetworkHandoffPolicy.shouldRetryPendingStream(
+                networkSwitched = false,
+                prevTransport = NetworkTransport.CELLULAR,
+                newTransport = NetworkTransport.CELLULAR,
+                regainedInternet = false,
+                regainedRetryable = true,
+                restoredFromOffline = false,
+                isRetryable = true
+            )
+        )
+    }
+
+    @Test
     fun `update downloading state and active wifi drop fallback retry policy behave accurately`() {
         val release = AvailableUpdate(
             tagName = "v0.9.11",

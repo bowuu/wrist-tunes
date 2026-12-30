@@ -331,7 +331,11 @@ class OfflineRepository(
     }
 
     private fun deleteQuietly(path: String) {
-        runCatching { File(path).delete() }
+        try {
+            File(path).delete()
+        } catch (_: Exception) {
+            // Ignore filesystem deletion failure during best-effort cleanup.
+        }
     }
 
     companion object {

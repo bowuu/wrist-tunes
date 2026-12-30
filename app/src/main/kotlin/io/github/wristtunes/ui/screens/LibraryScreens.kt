@@ -451,7 +451,13 @@ private fun AlphabetJumpDialog(
         val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
         val focusRequester = remember { FocusRequester() }
         LaunchedEffect(show) {
-            if (show) runCatching { focusRequester.requestFocus() }
+            if (show) {
+                try {
+                    focusRequester.requestFocus()
+                } catch (_: IllegalStateException) {
+                    // Focus target not attached yet.
+                }
+            }
         }
         Box(
             modifier = Modifier

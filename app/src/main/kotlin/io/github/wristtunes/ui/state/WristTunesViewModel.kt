@@ -351,7 +351,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private fun opportunisticallyFlushPendingSync() {
         if (!settings.value.hasServerCredentials || !hasValidatedInternet()) return
         viewModelScope.launch {
-            runCatching { syncQueueManager.flushPendingMutations() }
+            try {
+                syncQueueManager.flushPendingMutations()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Pending mutations stay queued for next online flush.
+            }
         }
     }
 
@@ -359,7 +365,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         playbackController.setUiActive(false)
         appUpdater.cancelPendingAutoCheck()
         container.appScope.launch {
-            runCatching { container.dataUsageTracker.flush(force = true) }
+            try {
+                container.dataUsageTracker.flush(force = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Next boundary flush retries accumulated deltas.
+            }
         }
     }
 
@@ -2033,7 +2045,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
 
     fun resetDataUsage() {
         container.appScope.launch {
-            runCatching { container.dataUsageTracker.resetDataUsage() }
+            try {
+                container.dataUsageTracker.resetDataUsage()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Ignore transient DataStore reset failure.
+            }
             withContext(Dispatchers.Main.immediate) {
                 _toastMessage.value = "Data counters reset"
             }

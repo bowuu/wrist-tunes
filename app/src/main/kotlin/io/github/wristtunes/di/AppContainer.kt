@@ -24,6 +24,7 @@ import io.github.wristtunes.playback.PlaybackController
 import io.github.wristtunes.playback.PlaybackDiagnosticsStore
 import io.github.wristtunes.playback.SleepTimerController
 import io.github.wristtunes.playback.StreamCacheManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -86,7 +87,13 @@ class AppContainer(context: Context) {
             if (!initialized) {
                 val initial = settingsRepository.ensureInitialized()
                 cachedAuth = buildCachedAuth(initial)
-                runCatching { dataUsageTracker.initialize() }
+                try {
+                    dataUsageTracker.initialize()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Counter starts fresh in memory if DataStore read fails transiently.
+                }
                 diagnosticsStore.updateAudioOffloadState(
                     state = if (initial.audioOffloadEnabled) {
                         AudioOffloadRuntimeState.ENABLED_WAITING
@@ -110,7 +117,13 @@ class AppContainer(context: Context) {
     init {
         dataUsageTracker.setAutoFlushHandler {
             appScope.launch {
-                runCatching { dataUsageTracker.flush(force = false) }
+                try {
+                    dataUsageTracker.flush(force = false)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Retried on next flush trigger.
+                }
             }
         }
         refreshDiagnosticsTransport()
@@ -201,7 +214,13 @@ class AppContainer(context: Context) {
         },
         onTransferComplete = {
             appScope.launch {
-                runCatching { dataUsageTracker.flush(force = true) }
+                try {
+                    dataUsageTracker.flush(force = true)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Retried on next flush trigger.
+                }
             }
         }
     )

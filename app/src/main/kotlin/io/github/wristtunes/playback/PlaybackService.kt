@@ -46,6 +46,7 @@ import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.data.offline.OfflineRepository
 import io.github.wristtunes.data.offline.ScrobbleCompletionTracker
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -127,6 +128,7 @@ class PlaybackService : MediaLibraryService() {
     private var lastObservedBaseUrl: String? = null
     @Volatile
     private var activeServerConnections: List<SavedServerConnection> = emptyList()
+    private val relayRetestLock = Any()
     private var relayRetestJob: Job? = null
     @Volatile
     private var lastRelayRetestElapsedMs: Long = -1L
@@ -142,6 +144,7 @@ class PlaybackService : MediaLibraryService() {
     private var directRetryOrigin: String? = null
     private var directRetryAttempts: Int = 0
     private var retriedOnNetwork: Network? = null
+    private var retriedOnTransport: NetworkTransport? = null
     private var lastFailoverNetwork: Network? = null
     private var lastQueueMediaIds: List<String> = emptyList()
     private val updatedUserRatings = HashMap<String, Float?>()
@@ -187,21 +190,40 @@ class PlaybackService : MediaLibraryService() {
             activeNetwork = network
             val caps = runCatching { connectivityManager.getNetworkCapabilities(network) }.getOrNull()
             val newTransport = NetworkTransport.fromNetworkCapabilities(caps)
+            val transportChanged = prevTransport != newTransport
             val isValidated = caps?.let {
                 it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             } ?: false
             val isRetryable = isRetryableCapabilities(caps)
+            val regainedInternet = isValidated && !lastNetworkWasValidated
+            val regainedRetryable = isRetryable && !lastNetworkWasRetryable
             lastNetworkTransport = newTransport
             lastNetworkWasValidated = isValidated
             lastNetworkWasRetryable = isRetryable
             diagnosticsStore.updateTransport(newTransport)
-            if (switched) {
+            val shouldEvict = NetworkHandoffPolicy.shouldEvictConnectionPool(
+                networkSwitched = switched,
+                prevTransport = prevTransport,
+                newTransport = newTransport,
+                regainedInternet = regainedInternet,
+                regainedRetryable = regainedRetryable
+            )
+            val shouldRetry = NetworkHandoffPolicy.shouldRetryPendingStream(
+                networkSwitched = switched,
+                prevTransport = prevTransport,
+                newTransport = newTransport,
+                regainedInternet = regainedInternet,
+                regainedRetryable = regainedRetryable,
+                restoredFromOffline = restoredFromOffline,
+                isRetryable = isRetryable
+            )
+            if (switched || (!restoredFromOffline && transportChanged && shouldEvict)) {
                 diagnosticsStore.record(
                     DiagnosticTag.NET,
                     "Switch ${prevTransport.label} -> ${newTransport.label}; evictAll"
                 )
-            } else if (restoredFromOffline || prevTransport != newTransport) {
+            } else if (restoredFromOffline || transportChanged) {
                 val suffix = if (isValidated) " (validated)" else ""
                 diagnosticsStore.record(
                     DiagnosticTag.NET,
@@ -209,7 +231,7 @@ class PlaybackService : MediaLibraryService() {
                 )
             }
             serviceScope.launch {
-                if (switched) {
+                if (shouldEvict) {
                     app.container.httpClient.connectionPool.evictAll()
                 }
                 if (switched || isValidated) {
@@ -219,8 +241,8 @@ class PlaybackService : MediaLibraryService() {
                 withContext(Dispatchers.Main.immediate) {
                     if (!::player.isInitialized) return@withContext
                     updateWakeModeFor(player.currentMediaItem)
-                    if (switched || isValidated || (restoredFromOffline && isRetryable)) {
-                        retryPendingStreamAfterNetworkSwitch(network)
+                    if (shouldRetry) {
+                        retryPendingStreamAfterNetworkSwitch(network, newTransport)
                     }
                 }
             }
@@ -242,28 +264,52 @@ class PlaybackService : MediaLibraryService() {
             lastNetworkWasValidated = isValidated
             lastNetworkWasRetryable = isRetryable
             diagnosticsStore.updateTransport(newTransport)
+            val shouldEvict = NetworkHandoffPolicy.shouldEvictConnectionPool(
+                networkSwitched = false,
+                prevTransport = prevTransport,
+                newTransport = newTransport,
+                regainedInternet = regainedInternet,
+                regainedRetryable = regainedRetryable
+            )
+            val shouldRetry = NetworkHandoffPolicy.shouldRetryPendingStream(
+                networkSwitched = false,
+                prevTransport = prevTransport,
+                newTransport = newTransport,
+                regainedInternet = regainedInternet,
+                regainedRetryable = regainedRetryable,
+                restoredFromOffline = false,
+                isRetryable = isRetryable
+            )
+            val loggedEvictOnSwitch = transportChanged && shouldEvict
             if (transportChanged) {
+                val suffix = if (loggedEvictOnSwitch) "; evictAll" else ""
                 diagnosticsStore.record(
                     DiagnosticTag.NET,
-                    "Switch ${prevTransport.label} -> ${newTransport.label}"
+                    "Switch ${prevTransport.label} -> ${newTransport.label}$suffix"
                 )
             }
             when {
-                regainedInternet -> diagnosticsStore.record(
-                    DiagnosticTag.NET,
-                    "VALIDATED gained (${newTransport.label}); evictAll"
-                )
+                regainedInternet -> {
+                    val suffix = if (loggedEvictOnSwitch) "" else "; evictAll"
+                    diagnosticsStore.record(
+                        DiagnosticTag.NET,
+                        "VALIDATED gained (${newTransport.label})$suffix"
+                    )
+                }
                 lostValidated -> diagnosticsStore.record(
                     DiagnosticTag.NET,
                     "VALIDATED lost (${newTransport.label})"
                 )
-                regainedRetryable -> diagnosticsStore.record(
-                    DiagnosticTag.NET,
-                    "Retryable gained (${newTransport.label}); evictAll"
-                )
+                regainedRetryable -> {
+                    val suffix = if (loggedEvictOnSwitch) "" else "; evictAll"
+                    diagnosticsStore.record(
+                        DiagnosticTag.NET,
+                        "Retryable gained (${newTransport.label})$suffix"
+                    )
+                }
             }
             serviceScope.launch {
-                if (regainedInternet || regainedRetryable) {
+                if (shouldEvict) {
                     app.container.httpClient.connectionPool.evictAll()
                 }
                 if (regainedInternet || (transportChanged && (newTransport == NetworkTransport.WIFI || newTransport == NetworkTransport.BLUETOOTH))) {
@@ -273,13 +319,14 @@ class PlaybackService : MediaLibraryService() {
                     opportunisticallyFlushOfflineSync()
                 }
                 withContext(Dispatchers.Main.immediate) {
-                    if (!isValidated) {
+                    if (!isValidated || transportChanged) {
                         retriedOnNetwork = null
+                        retriedOnTransport = null
                     }
                     if (::player.isInitialized) {
                         updateWakeModeFor(player.currentMediaItem)
-                        if (regainedInternet || regainedRetryable) {
-                            retryPendingStreamAfterNetworkSwitch(network)
+                        if (shouldRetry) {
+                            retryPendingStreamAfterNetworkSwitch(network, newTransport)
                         }
                     }
                 }
@@ -309,6 +356,7 @@ class PlaybackService : MediaLibraryService() {
             )
             serviceScope.launch(Dispatchers.Main.immediate) {
                 retriedOnNetwork = null
+                retriedOnTransport = null
                 if (::player.isInitialized) {
                     updateWakeModeFor(player.currentMediaItem)
                 }
@@ -370,7 +418,7 @@ class PlaybackService : MediaLibraryService() {
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setWakeMode(C.WAKE_MODE_NONE)
             .build()
 
         player.addAudioOffloadListener(object : ExoPlayer.AudioOffloadListener {
@@ -493,7 +541,9 @@ class PlaybackService : MediaLibraryService() {
                     cancelLookaheadPreCache()
                     stopOnlineTimelineReporting()
                     cancelScrobbleThresholdCheck()
-                    reportCurrentTimelineState("paused")
+                    if (player.playbackState == Player.STATE_READY) {
+                        reportCurrentTimelineState("paused")
+                    }
                     persistActiveQueueSnapshot(immediate = true)
                     flushDataUsageAsync()
                 }
@@ -673,7 +723,13 @@ class PlaybackService : MediaLibraryService() {
                             album = mediaItem.mediaMetadata.albumTitle?.toString().orEmpty(),
                             offlineOnly = offlineOnly
                         )
-                        runCatching { offlineRepository.recordRecentPlayed(recentTrack) }
+                        try {
+                            offlineRepository.recordRecentPlayed(recentTrack)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // Non-critical history write.
+                        }
                         WristTunesSurfaceUpdater.requestTileUpdate(this@PlaybackService)
                     }
                 }
@@ -1345,22 +1401,24 @@ class PlaybackService : MediaLibraryService() {
         directRetryOrigin = null
         directRetryAttempts = 0
         retriedOnNetwork = null
+        retriedOnTransport = null
         lastFailoverNetwork = null
     }
 
-    private fun retryPendingStreamAfterNetworkSwitch(newNetwork: Network) {
+    private fun retryPendingStreamAfterNetworkSwitch(newNetwork: Network, newTransport: NetworkTransport) {
         val targetMediaId = pendingNetworkRetryMediaId ?: return
         val current = player.currentMediaItem ?: return
         val currentError = player.playerError ?: return
         if (current.mediaId != targetMediaId ||
             StreamCacheKeys.isLocalScheme(current.localConfiguration?.uri?.scheme) ||
             !isPlaybackFailoverEligible(currentError) ||
-            retriedOnNetwork == newNetwork
+            (retriedOnNetwork == newNetwork && retriedOnTransport == newTransport)
         ) {
             return
         }
         cancelNetworkRetryJob()
         retriedOnNetwork = newNetwork
+        retriedOnTransport = newTransport
         val resumeMs = pendingNetworkRetryPositionMs.coerceAtLeast(currentEffectivePositionMs(player))
         replaceAndResumeWithOffsetAwareness(player.currentMediaItemIndex, resumeMs, current)
     }
@@ -1395,7 +1453,13 @@ class PlaybackService : MediaLibraryService() {
 
     private fun flushDataUsageAsync() {
         app.container.appScope.launch {
-            runCatching { dataUsageTracker.flush(force = true) }
+            try {
+                dataUsageTracker.flush(force = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Next boundary flush retries accumulated deltas.
+            }
         }
     }
 
@@ -1431,45 +1495,74 @@ class PlaybackService : MediaLibraryService() {
         val isCurrentlyRelay = activeBaseUrl.isNotBlank() &&
             ConnectionHealth.isRelayOrigin(activeBaseUrl, activeServerConnections)
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (relayRetestJob?.isActive == true) return
-        if (!RelayDirectRetestPolicy.shouldTriggerRetest(
-                isWifiOrBluetooth = isWifiOrBt,
-                isCurrentlyRelay = isCurrentlyRelay,
-                lastRetestElapsedMs = lastRelayRetestElapsedMs,
-                nowElapsedMs = nowElapsed
-            )
-        ) {
-            return
-        }
-        lastRelayRetestElapsedMs = nowElapsed
-        relayRetestJob = serviceScope.launch {
-            delay(RelayDirectRetestPolicy.DEBOUNCE_MS)
-            val currentCaps = runCatching {
-                connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork ?: network)
-            }.getOrNull()
-            val stillWifiOrBt = currentCaps != null &&
-                (currentCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    currentCaps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) &&
-                !(currentCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-                    !currentCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
-            if (!stillWifiOrBt) return@launch
-            val settings = runCatching { settingsRepository.settingsFlow.first() }.getOrNull() ?: return@launch
-            val health = ConnectionHealth.classify(
-                activeBaseUrl = settings.activeBaseUrl,
-                hasCredentials = settings.hasServerCredentials,
-                savedServers = settings.savedServers,
-                activeServerId = settings.activeServerId
-            )
-            if (!health.isRelay) return@launch
-            diagnosticsStore.record(DiagnosticTag.NET, "Retesting Direct (on ${NetworkTransport.fromNetworkCapabilities(currentCaps).label})")
-            runCatching { authRepository.retestDirectConnections() }
+        synchronized(relayRetestLock) {
+            if (relayRetestJob?.isActive == true) return
+            if (!RelayDirectRetestPolicy.shouldTriggerRetest(
+                    isWifiOrBluetooth = isWifiOrBt,
+                    isCurrentlyRelay = isCurrentlyRelay,
+                    lastRetestElapsedMs = lastRelayRetestElapsedMs,
+                    nowElapsedMs = nowElapsed
+                )
+            ) {
+                return
+            }
+            relayRetestJob = serviceScope.launch {
+                delay(RelayDirectRetestPolicy.DEBOUNCE_MS)
+                val currentCaps = runCatching {
+                    connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork ?: network)
+                }.getOrNull()
+                val stillWifiOrBt = currentCaps != null &&
+                    (currentCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        currentCaps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) &&
+                    !(currentCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                        !currentCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+                if (!stillWifiOrBt) return@launch
+                val settings = runCatching { settingsRepository.settingsFlow.first() }.getOrNull() ?: return@launch
+                val health = ConnectionHealth.classify(
+                    activeBaseUrl = settings.activeBaseUrl,
+                    hasCredentials = settings.hasServerCredentials,
+                    savedServers = settings.savedServers,
+                    activeServerId = settings.activeServerId
+                )
+                if (!health.isRelay) return@launch
+                val retestAllowed = synchronized(relayRetestLock) {
+                    val elapsed = SystemClock.elapsedRealtime()
+                    if (!RelayDirectRetestPolicy.shouldTriggerRetest(
+                            isWifiOrBluetooth = true,
+                            isCurrentlyRelay = true,
+                            lastRetestElapsedMs = lastRelayRetestElapsedMs,
+                            nowElapsedMs = elapsed
+                        )
+                    ) {
+                        false
+                    } else {
+                        lastRelayRetestElapsedMs = elapsed
+                        true
+                    }
+                }
+                if (!retestAllowed) return@launch
+                diagnosticsStore.record(DiagnosticTag.NET, "Retesting Direct (on ${NetworkTransport.fromNetworkCapabilities(currentCaps).label})")
+                try {
+                    authRepository.retestDirectConnections()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Best-effort probe; keep Relay active if Direct is unreachable.
+                }
+            }
         }
     }
 
     private suspend fun opportunisticallyFlushOfflineSync() {
         val settings = runCatching { settingsRepository.settingsFlow.first() }.getOrNull() ?: return
         if (!settings.hasServerCredentials || !hasValidatedInternet()) return
-        runCatching { syncQueueManager.flushPendingMutations() }
+        try {
+            syncQueueManager.flushPendingMutations()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Pending mutations remain queued for the next online flush.
+        }
     }
 
     private fun currentEffectivePositionMs(exoPlayer: ExoPlayer): Long {
@@ -1705,7 +1798,7 @@ class PlaybackService : MediaLibraryService() {
                 persistQueueJob?.cancel()
                 persistQueueJob = null
                 app.container.appScope.launch {
-                    runCatching {
+                    try {
                         offlineRepository.updateSavedPlaybackState(
                             currentIndex = state.currentIndex,
                             positionMs = state.positionMs,
@@ -1713,6 +1806,10 @@ class PlaybackService : MediaLibraryService() {
                             repeatMode = state.repeatMode,
                             offlineOnly = state.offlineOnly
                         )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Best-effort resumption state save.
                     }
                 }
             } else {
@@ -1721,7 +1818,7 @@ class PlaybackService : MediaLibraryService() {
                     delay(PERSIST_DEBOUNCE_MS)
                     val latest = withContext(Dispatchers.Main.immediate) { capturePlaybackStateWrite() }
                         ?: state
-                    runCatching {
+                    try {
                         offlineRepository.updateSavedPlaybackState(
                             currentIndex = latest.currentIndex,
                             positionMs = latest.positionMs,
@@ -1729,6 +1826,10 @@ class PlaybackService : MediaLibraryService() {
                             repeatMode = latest.repeatMode,
                             offlineOnly = latest.offlineOnly
                         )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Best-effort resumption state save.
                     }
                 }
             }
@@ -1742,7 +1843,13 @@ class PlaybackService : MediaLibraryService() {
             persistQueueJob?.cancel()
             persistQueueJob = null
             app.container.appScope.launch {
-                runCatching { offlineRepository.savePlaybackSnapshot(snapshot) }
+                try {
+                    offlineRepository.savePlaybackSnapshot(snapshot)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Best-effort resumption snapshot save.
+                }
             }
         } else {
             persistQueueJob?.cancel()
@@ -1756,7 +1863,13 @@ class PlaybackService : MediaLibraryService() {
                     }
                     captured
                 } ?: snapshot
-                runCatching { offlineRepository.savePlaybackSnapshot(latest) }
+                try {
+                    offlineRepository.savePlaybackSnapshot(latest)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Best-effort resumption snapshot save.
+                }
             }
         }
     }
@@ -1816,7 +1929,7 @@ class PlaybackService : MediaLibraryService() {
             ?: item.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L)
             ?: 0L).coerceAtLeast(0L)
         app.container.appScope.launch {
-            runCatching {
+            try {
                 authRepository.executeWithFailover { url, token ->
                     mediaServerApi.reportTimeline(
                         baseUrl = url,
@@ -1827,6 +1940,10 @@ class PlaybackService : MediaLibraryService() {
                         durationMs = durationMs
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Best-effort timeline ping.
             }
         }
     }
@@ -1894,8 +2011,12 @@ class PlaybackService : MediaLibraryService() {
         scrobbledMediaKey = ratingKey
         val online = isCurrentItemRemote() && hasValidatedInternet()
         app.container.appScope.launch {
-            runCatching {
+            try {
                 syncQueueManager.recordScrobble(ratingKey = ratingKey, isOnline = online)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Best-effort scrobble submission.
             }
         }
     }
@@ -1964,13 +2085,19 @@ class PlaybackService : MediaLibraryService() {
         }
         cancelNetworkRetryJob()
         if (networkCallbackRegistered) {
-            runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback)
+            } catch (_: Exception) {
+                // Callback may already be unregistered by platform teardown.
+            }
             networkCallbackRegistered = false
         }
         failoverJob?.cancel()
         failoverJob = null
-        relayRetestJob?.cancel()
-        relayRetestJob = null
+        synchronized(relayRetestLock) {
+            relayRetestJob?.cancel()
+            relayRetestJob = null
+        }
         cancelLookaheadPreCache()
         stopOnlineTimelineReporting()
         cancelScrobbleThresholdCheck()

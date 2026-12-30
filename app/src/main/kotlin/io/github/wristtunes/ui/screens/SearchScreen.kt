@@ -196,7 +196,11 @@ fun SearchScreen(
                                 )
                                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Search music")
                             }
-                            runCatching { voiceLauncher.launch(intent) }
+                            try {
+                                voiceLauncher.launch(intent)
+                            } catch (_: Exception) {
+                                // Speech recognizer unavailable on this device.
+                            }
                         },
                         colors = ButtonDefaults.secondaryButtonColors(),
                         modifier = Modifier.size(buttonSize)

@@ -69,7 +69,11 @@ class AudioRoutingGuard(private val context: Context) {
             val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching { context.startActivity(intent) }
+            try {
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                // No Bluetooth settings activity available on this device.
+            }
         }
     }
 

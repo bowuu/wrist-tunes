@@ -31,7 +31,11 @@ class GitHubReleaseCheckerTest {
 
     @After
     fun tearDown() {
-        runCatching { server.shutdown() }
+        try {
+            server.shutdown()
+        } catch (_: Exception) {
+            // MockWebServer may already be shut down by individual test cases.
+        }
     }
 
     @Test
@@ -120,6 +124,33 @@ class GitHubReleaseCheckerTest {
 
         assertTrue(checker.checkForUpdate("1.0.0") is ReleaseCheckResult.UpToDate)
         assertTrue(checker.checkForUpdate("1.0.0") is ReleaseCheckResult.UpToDate)
+    }
+
+    @Test
+    fun `detects upgrade from 0_9_13 to v1_0_0 and multi-digit patch segments`() = runTest {
+        val base = server.url("/downloads").toString()
+        val releaseJson = """
+            {
+              "tag_name": "v1.0.0",
+              "name": "WristTunes v1.0.0",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "wrist-tunes-v1.0.0.apk",
+                  "browser_download_url": "$base/wrist-tunes-v1.0.0.apk",
+                  "size": 7500000
+                }
+              ]
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(releaseJson))
+        val upgrade = checker.checkForUpdate(installedVersion = "0.9.13")
+        assertTrue(upgrade is ReleaseCheckResult.UpdateAvailable)
+        assertEquals("1.0.0", (upgrade as ReleaseCheckResult.UpdateAvailable).update.versionName)
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(releaseJson))
+        assertTrue(checker.checkForUpdate(installedVersion = "1.0.0") is ReleaseCheckResult.UpToDate)
     }
 
     @Test

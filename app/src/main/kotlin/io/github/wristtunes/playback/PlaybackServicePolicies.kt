@@ -9,6 +9,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.ShuffleOrder
 import io.github.wristtunes.data.api.ConnectionHealth
 import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.network.NetworkTransport
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import kotlin.random.Random
@@ -310,6 +311,40 @@ internal object RelayDirectRetestPolicy {
             return false
         }
         return true
+    }
+}
+
+/**
+ * Decides when ConnectivityManager updates represent genuine radio handoffs requiring pooled
+ * socket eviction or pending stream retries, while ignoring noisy same-transport capability ticks
+ * (signal-strength or bandwidth fluctuations).
+ */
+internal object NetworkHandoffPolicy {
+    fun shouldEvictConnectionPool(
+        networkSwitched: Boolean,
+        prevTransport: NetworkTransport,
+        newTransport: NetworkTransport,
+        regainedInternet: Boolean,
+        regainedRetryable: Boolean
+    ): Boolean {
+        if (networkSwitched || regainedInternet || regainedRetryable) return true
+        return prevTransport != newTransport && newTransport != NetworkTransport.OFFLINE
+    }
+
+    fun shouldRetryPendingStream(
+        networkSwitched: Boolean,
+        prevTransport: NetworkTransport,
+        newTransport: NetworkTransport,
+        regainedInternet: Boolean,
+        regainedRetryable: Boolean,
+        restoredFromOffline: Boolean,
+        isRetryable: Boolean
+    ): Boolean {
+        if (networkSwitched || regainedInternet || regainedRetryable) return true
+        if (restoredFromOffline && isRetryable) return true
+        return prevTransport != newTransport &&
+            newTransport != NetworkTransport.OFFLINE &&
+            isRetryable
     }
 }
 

@@ -398,10 +398,10 @@ class AppSelfUpdater(
                 _state.value = UpdateState.Error(error.message ?: "Update download failed.")
             } finally {
                 if (!committed) {
-                    runCatching { session?.abandon() }
-                    runCatching { session?.close() }
+                    closeQuietly { session?.abandon() }
+                    closeQuietly { session?.close() }
                     if (sessionId >= 0) {
-                        runCatching { packageInstaller.abandonSession(sessionId) }
+                        closeQuietly { packageInstaller.abandonSession(sessionId) }
                     }
                 }
                 wifiLease?.release()
@@ -504,9 +504,9 @@ class AppSelfUpdater(
 
             return sessionId to session
         } catch (error: Throwable) {
-            runCatching { session?.abandon() }
-            runCatching { session?.close() }
-            runCatching { packageInstaller.abandonSession(sessionId) }
+            closeQuietly { session?.abandon() }
+            closeQuietly { session?.close() }
+            closeQuietly { packageInstaller.abandonSession(sessionId) }
             throw error
         }
     }
@@ -573,10 +573,20 @@ class AppSelfUpdater(
     }
 
     private fun abandonStaleSessions(packageInstaller: PackageInstaller) {
-        runCatching {
+        try {
             packageInstaller.mySessions.forEach { info ->
-                runCatching { packageInstaller.abandonSession(info.sessionId) }
+                closeQuietly { packageInstaller.abandonSession(info.sessionId) }
             }
+        } catch (_: Exception) {
+            // Best-effort cleanup of stale installer sessions.
+        }
+    }
+
+    private inline fun closeQuietly(action: () -> Unit) {
+        try {
+            action()
+        } catch (_: Exception) {
+            // Session may already be closed or abandoned.
         }
     }
 

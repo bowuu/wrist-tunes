@@ -27,7 +27,7 @@ class PackageReplacedReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 // Clean up any orphaned WorkManager JobScheduler jobs / DB left over from <= v0.2.0.
-                runCatching {
+                try {
                     val jobScheduler = appContext.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
                     jobScheduler?.allPendingJobs
                         ?.filter { it.service.className.startsWith("androidx.work.") }
@@ -35,6 +35,8 @@ class PackageReplacedReceiver : BroadcastReceiver() {
                     appContext.noBackupFilesDir.listFiles()
                         ?.filter { it.name.startsWith("androidx.work.workdb") }
                         ?.forEach { it.delete() }
+                } catch (_: Exception) {
+                    // Best-effort legacy cleanup.
                 }
                 WristTunesSurfaceUpdater.requestAllUpdates(appContext, force = true)
                 val app = appContext as? WristTunesApp

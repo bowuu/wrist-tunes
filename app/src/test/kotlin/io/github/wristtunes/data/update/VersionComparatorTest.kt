@@ -8,11 +8,17 @@ class VersionComparatorTest {
 
     @Test
     fun `patch minor and major comparisons work numerically`() {
+        assertTrue(VersionComparator.isNewer("1.0.0", "0.9.13"))
+        assertTrue(VersionComparator.isNewer("v1.0.0", "0.9.13"))
+        assertTrue(VersionComparator.isNewer("1.0.10", "1.0.9"))
+        assertTrue(VersionComparator.isNewer("v1.0.10", "v1.0.9"))
         assertTrue(VersionComparator.isNewer("v1.0.1", "1.0.0"))
         assertTrue(VersionComparator.isNewer("v1.10.0", "1.2.9"))
         assertTrue(VersionComparator.isNewer("V2.0.0", "1.9.9"))
         assertTrue(VersionComparator.isNewer("1.0.1", "v1.0.0"))
+        assertFalse(VersionComparator.isNewer("1.0.0", "1.0.0"))
         assertFalse(VersionComparator.isNewer("1.0.0", "1.0.1"))
+        assertFalse(VersionComparator.isNewer("1.0.9", "1.0.10"))
         assertFalse(VersionComparator.isNewer("1.2.9", "1.10.0"))
     }
 

@@ -44,9 +44,11 @@ object WristTunesSurfaceUpdater {
 
     fun requestTileUpdate(context: Context, force: Boolean = false) {
         if (!force && !tileThrottler.tryAcquire(SystemClock.elapsedRealtime())) return
-        runCatching {
+        try {
             TileService.getUpdater(context.applicationContext)
                 .requestUpdate(WristTunesTileService::class.java)
+        } catch (_: Exception) {
+            // Tile updater may be unavailable when no tile is pinned.
         }
     }
 
@@ -74,7 +76,7 @@ object WristTunesSurfaceUpdater {
     }
 
     private fun dispatchComplicationUpdate(context: Context) {
-        runCatching {
+        try {
             val component = ComponentName(
                 context.applicationContext,
                 NowPlayingComplicationService::class.java
@@ -82,6 +84,8 @@ object WristTunesSurfaceUpdater {
             ComplicationDataSourceUpdateRequester
                 .create(context.applicationContext, component)
                 .requestUpdateAll()
+        } catch (_: Exception) {
+            // Complication requester may be unavailable on devices without active slots.
         }
     }
 

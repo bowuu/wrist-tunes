@@ -252,7 +252,11 @@ private fun NowPlayingPage(
 
     LaunchedEffect(isPageActive, hasActiveOverlay, isAmbient) {
         if (isPageActive && !hasActiveOverlay && !isAmbient) {
-            runCatching { focusRequester.requestFocus() }
+            try {
+                focusRequester.requestFocus()
+            } catch (_: IllegalStateException) {
+                // Focus target not attached yet.
+            }
         }
     }
 

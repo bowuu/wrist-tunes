@@ -313,7 +313,11 @@ fun TrackActionsDialog(
         val focusRequester = remember { FocusRequester() }
         LaunchedEffect(show) {
             if (show) {
-                runCatching { focusRequester.requestFocus() }
+                try {
+                    focusRequester.requestFocus()
+                } catch (_: IllegalStateException) {
+                    // Focus target not attached yet.
+                }
             }
         }
         Box(
@@ -848,7 +852,13 @@ fun SleepTimerDialog(
         val view = LocalView.current
         val isAmbient = rememberIsAmbient()
         LaunchedEffect(show) {
-            if (show) runCatching { focusRequester.requestFocus() }
+            if (show) {
+                try {
+                    focusRequester.requestFocus()
+                } catch (_: IllegalStateException) {
+                    // Focus target not attached yet.
+                }
+            }
         }
         Box(
             modifier = Modifier

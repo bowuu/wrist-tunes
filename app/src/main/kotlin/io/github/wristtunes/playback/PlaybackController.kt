@@ -312,11 +312,15 @@ class PlaybackController(
     fun connect() {
         if (controller != null) return
         scope.launch {
-            runCatching {
+            try {
                 val built = requireController()
                 syncStateFromPlayer(built)
                 syncQueueFromPlayer(built)
                 ensureTickerIfNeeded(built)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Service bind retries on next user action or foreground transition.
             }
         }
     }

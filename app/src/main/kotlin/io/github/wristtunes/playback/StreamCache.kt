@@ -296,7 +296,11 @@ class StreamCacheManager(
                     copied += read
                 }
             } finally {
-                runCatching { dataSource.close() }
+                try {
+                    dataSource.close()
+                } catch (_: Exception) {
+                    // Best-effort close on read-only cache source.
+                }
             }
             return copied
         }
@@ -309,11 +313,17 @@ class StreamCacheManager(
     }
 
     suspend fun clear(): Long = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val keys = cache.keys.toList()
             keys.forEach { key ->
-                runCatching { cache.removeResource(key) }
+                try {
+                    cache.removeResource(key)
+                } catch (_: Exception) {
+                    // Entry may have been evicted concurrently.
+                }
             }
+        } catch (_: Exception) {
+            // Cache may already be empty or unavailable.
         }
         refreshUsedBytes()
     }

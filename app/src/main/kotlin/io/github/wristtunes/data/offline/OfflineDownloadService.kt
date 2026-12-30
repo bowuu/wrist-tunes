@@ -447,7 +447,13 @@ class OfflineDownloadService : Service() {
             releaseWifiLease()
             controller.releaseWorker(runGeneration)
             app.container.appScope.launch {
-                runCatching { app.container.dataUsageTracker.flush(force = true) }
+                try {
+                    app.container.dataUsageTracker.flush(force = true)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Next boundary flush retries accumulated deltas.
+                }
             }
             WristTunesSurfaceUpdater.requestTileUpdate(this@OfflineDownloadService)
             if (!controller.isCancelRequested(runGeneration)) {

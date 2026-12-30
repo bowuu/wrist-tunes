@@ -273,7 +273,11 @@ fun ManualServerScreen(
                             imeAction = ImeAction.Next
                         ),
                         onKeyboardAction = {
-                            runCatching { tokenFocusRequester.requestFocus() }
+                            try {
+                                tokenFocusRequester.requestFocus()
+                            } catch (_: IllegalStateException) {
+                                // Target field not attached yet.
+                            }
                         }
                     )
                 }
