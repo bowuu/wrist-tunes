@@ -49,6 +49,12 @@ internal data class TrackActionSelection(
     val fromPlayer: Boolean = false
 )
 
+private fun resolveTrackActionArtwork(
+    track: MediaTrack,
+    artworkUrlProvider: (String?) -> String?
+): Any? = track.localThumbPath?.takeIf { it.isNotBlank() }?.let(::File)
+    ?: artworkUrlProvider(track.thumbPath)
+
 internal fun NavGraphBuilder.wristTunesAuthAndServerRoutes(
     navController: NavController,
     viewModel: WristTunesViewModel,
@@ -250,7 +256,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 onSelectActionTrack(
                     TrackActionSelection(
                         track = track,
-                        artworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath
+                        artworkModel = resolveTrackActionArtwork(track, viewModel::artworkUrl)
                     )
                 )
             },
@@ -326,7 +332,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 onSelectActionTrack(
                     TrackActionSelection(
                         track = track,
-                        artworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath,
+                        artworkModel = resolveTrackActionArtwork(track, viewModel::artworkUrl),
                         offlineMode = !hasServerCredentials
                     )
                 )
@@ -523,7 +529,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 onSelectActionTrack(
                     TrackActionSelection(
                         track = track,
-                        artworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath
+                        artworkModel = resolveTrackActionArtwork(track, viewModel::artworkUrl)
                     )
                 )
             },
@@ -595,7 +601,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 onSelectActionTrack(
                     TrackActionSelection(
                         track = track,
-                        artworkModel = viewModel.artworkUrl(track.thumbPath) ?: track.localThumbPath
+                        artworkModel = resolveTrackActionArtwork(track, viewModel::artworkUrl)
                     )
                 )
             },
@@ -678,7 +684,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             queueItems = queueItems,
             currentQueueIndex = currentQueueIndex,
             downloadedKeys = downloadedKeys,
-            isCurrentDownloaded = playbackState.ratingKey in downloadedKeys,
+            isCurrentDownloaded = playbackState.ratingKey in downloadedKeys || playbackState.isOfflineTrack,
             currentRatingState = TrackRatingState.fromUserRating(effectiveRating),
             sleepTimerState = sleepTimerState,
             audioRoutingGuard = viewModel.audioRoutingGuard,

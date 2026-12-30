@@ -1432,12 +1432,53 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 _toastMessage.value = "Unable to load playlist"
                 return@launch
             }
-            requestPlayTracks(
-                tracks = page.tracks,
-                startIndex = 0,
-                offlineOnly = false,
-                onStarted = onStarted
-            )
+            val hasMore = if (page.totalSize != null) {
+                page.tracks.size < page.totalSize
+            } else {
+                page.tracks.size >= MediaServerApi.DEFAULT_PLAYLIST_PAGE_SIZE
+            }
+            if (!hasMore) {
+                requestPlayTracks(
+                    tracks = page.tracks,
+                    startIndex = 0,
+                    offlineOnly = false,
+                    onStarted = onStarted
+                )
+                return@launch
+            }
+            runWithSpeakerGuard {
+                playlistExpandJob?.cancel()
+                playlistExpandJob = viewModelScope.launch {
+                    playbackController.playTracks(
+                        tracks = page.tracks,
+                        startIndex = 0,
+                        offlineOnly = false
+                    ).onSuccess { queueGen ->
+                        onStarted()
+                        val allTracks = runCatching {
+                            fetchAllPlaylistTracks(
+                                playlistKey = cleanKey,
+                                initial = page.tracks,
+                                totalHint = page.totalSize
+                            )
+                        }.getOrNull() ?: return@launch
+                        val remaining = PlaylistPaginationHelper.remainingTracksOutsideWindow(
+                            allTracks = allTracks,
+                            windowStart = 0,
+                            windowCount = page.tracks.size
+                        )
+                        if (remaining.isNotEmpty()) {
+                            playbackController.appendTracksIfQueueMatches(
+                                expectedGeneration = queueGen,
+                                tracks = remaining,
+                                offlineOnly = false
+                            )
+                        }
+                    }.onFailure { err ->
+                        _toastMessage.value = err.message ?: "Playback failed"
+                    }
+                }
+            }
         }
     }
 
