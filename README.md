@@ -6,25 +6,26 @@ A standalone, native Wear OS music client and offline sync player compatible wit
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
 <p align="center">
-  <img src="docs/screenshots/home.png" width="180" alt="Home screen with Now Playing pill" />
-  <img src="docs/screenshots/player.png" width="180" alt="Now Playing screen in Album Art mode with seekable coral progress ring" />
-  <img src="docs/screenshots/player_ambient.png" width="180" alt="Now Playing screen in Ambient Glow mode" />
+  <img src="docs/screenshots/home.png" width="160" alt="Home screen with Now Playing pill" />
+  <img src="docs/screenshots/player.png" width="160" alt="Now Playing screen in Album Art mode with Autumn Orange progress ring" />
+  <img src="docs/screenshots/player_ambient.png" width="160" alt="Now Playing screen in Ambient Glow mode" />
+  <img src="docs/screenshots/queue.png" width="160" alt="Up Next queue screen with quick controls and fast scrollbar" />
 </p>
 <p align="center">
-  <img src="docs/screenshots/queue.png" width="180" alt="Up Next queue screen with quick controls and fast scrollbar" />
-  <img src="docs/screenshots/settings.png" width="180" alt="Settings screen showing 192 kbps Opus" />
-  <img src="docs/screenshots/backgrounds.png" width="180" alt="Player Background picker with OLED Black, Ambient Glow, and Album Art" />
+  <img src="docs/screenshots/settings.png" width="160" alt="Settings screen showing 192 kbps Opus" />
+  <img src="docs/screenshots/backgrounds.png" width="160" alt="Player Background picker with OLED Black, Ambient Glow, and Album Art" />
+  <img src="docs/screenshots/diagnostics.png" width="160" alt="Diagnostics and Data screen showing connection status, data usage, and cache" />
 </p>
 
 ## Key Features
 
-- **Smart Direct Play & Opus Transcoding:** Streams/downloads raw native lossy tracks when within bitrate headroom and transcodes lossless/high-bitrate sources to `128`/`192 kbps` Opus (with MP3/direct fallback and optional attenuation-only loudness leveling).
+- **Smart Direct Play & Opus Transcoding:** Streams/downloads raw native lossy tracks when within bitrate headroom and transcodes lossless/high-bitrate sources to `128`/`192 kbps` Opus (with MP3/direct fallback, optional hardware audio offload toggle, and attenuation-only loudness leveling).
 - **True Airplane-Mode Offline Downloads:** Saves tracks, albums, and diff-synced playlists to app-private Room storage with Wi-Fi-only defaults, storage limits (`1 GB`–`Unlimited`), and large-LTE confirmation prompts.
-- **Walk Reliability & Sync Queue:** Rolling `64 MB` Media3 `SimpleCache` with lookahead pre-caching, automatic direct-over-Relay endpoint failover, cold-boot earbud resume, and offline favorite/scrobble mutation queueing.
+- **Walk Reliability, Sync Queue & Diagnostics:** Rolling `64 MB` Media3 `SimpleCache` with lookahead pre-caching, automatic direct-over-Relay endpoint failover, cold-boot earbud resume, offline favorite/scrobble mutation queueing, and a built-in **Diagnostics & Data** screen (connection mode, LTE/Wi-Fi data usage, cache usage, audio offload status, and recent event log).
 - **Quick Walk Tile & Watchface Complication:** Material 3 Launch Tile (`Resume`, `Shuffle Offline`, `Library Radio`, pinned playlists) and push-updated Now Playing watchface complication.
 - **Hardware & Audio Safety:** Rotating bezel/crown media volume with tick haptics and speaker-blast protection when no Bluetooth headset is paired.
-- **3 Player Background Modes & OLED UI:** Choose between zero-cost **OLED Black** (`#000000`), luminance-aware **Ambient Glow** (soft saturated blur), and crisp **Album Art** with bezel vignette. Includes `AUTUMN_ORANGE` default accent (+ 5 optional accents), chord-safe round padding (`192dp`–Watch 8), and a 2-page player pager (seekable circular play ring on **Now Playing**; **Up Next** queue with rotary booster, right-edge fast scrub, and quick controls). Tap **Title/Artist** for Track Actions, Radio, Sonic similarity, and album/artist navigation.
-- **Header-Only Auth & OTA Updates:** Sends `X-Plex-Token` strictly via HTTP headers (never query strings), links via 4-character `plex.tv/link` PIN or manual URL, and supports SHA-256-verified GitHub Releases self-updates over a separate unauthenticated client.
+- **3 Player Background Modes, Ring Styles & OLED UI:** Choose between zero-cost **OLED Black** (`#000000`), luminance-aware **Ambient Glow** (soft saturated blur), and crisp **Album Art** with bezel vignette, plus customizable seekable progress ring styles (**Classic Dot**, **Classic Flat**, **Minimal Ring**, **Wave Ring**) and **5-Star / Half-Star / Thumbs** rating controls. Includes **Autumn Orange** default accent (+ 5 optional accents), chord-safe round padding (`192dp`–Watch 8), and a 2-page player pager (**Now Playing** + **Up Next** queue with rotary booster, right-edge fast scrub, and quick controls). Tap **Title/Artist** for Track Actions, Radio, Sonic similarity, and album/artist navigation.
+- **Header-Only Auth & OTA Updates:** Sends `X-Plex-Token` strictly via HTTP headers (never query strings, including Media3 notification artwork), links via 4-character `plex.tv/link` PIN or manual URL, and supports SHA-256-verified GitHub Releases self-updates over a separate unauthenticated client.
 
 ## Install
 
