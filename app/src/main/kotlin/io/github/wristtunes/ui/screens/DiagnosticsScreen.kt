@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -31,22 +32,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
-import androidx.wear.compose.material.Button
-import androidx.wear.compose.material.ButtonDefaults
-import androidx.wear.compose.material.Chip
-import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.CircularProgressIndicator
-import androidx.wear.compose.material.Icon
-import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.Text
-import androidx.wear.compose.material.dialog.Alert
-import androidx.wear.compose.material.dialog.Dialog
-import com.google.android.horologist.compose.layout.ScalingLazyColumn
-import com.google.android.horologist.compose.layout.ScreenScaffold
-import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
-import com.google.android.horologist.compose.material.ListHeaderDefaults
-import com.google.android.horologist.compose.material.ResponsiveListHeader
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.EdgeButtonSize
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.api.EndpointType
@@ -77,7 +79,9 @@ fun DiagnosticsScreen(
     onRetestDirectConnections: () -> Unit,
     onResetDataUsage: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val overscrollEffect = rememberOverscrollEffect()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
     var confirmReset by remember { mutableStateOf(false) }
@@ -97,22 +101,61 @@ fun DiagnosticsScreen(
         "Since today"
     }
 
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+    ScreenScaffold(
+        scrollState = listState,
+        overscrollEffect = overscrollEffect,
+        edgeButton = {
+            EdgeButton(
+                onClick = {
+                    performWatchHaptic(view, isAmbient)
+                    onRetestDirectConnections()
+                },
+                enabled = !isRetestingDirect,
+                buttonSize = EdgeButtonSize.Medium
+            ) {
+                Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                    if (isRetestingDirect) {
+                        CircularProgressIndicator(
+                            colors = ProgressIndicatorDefaults.colors(
+                                indicatorColor = WristTunesPalette.OnPrimary,
+                                trackColor = WristTunesPalette.OnPrimary.copy(alpha = 0.25f)
+                            ),
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.NetworkCheck,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = SettingsSummaryFormatter.retestDirectLabel(isRetestingDirect),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    ) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Diagnostics & Data", maxLines = 2, textAlign = TextAlign.Center)
                 }
             }
 
-            item {
-                ResponsiveListHeader {
-                    Text("Connection")
-                }
-            }
-
-            item {
-                DiagnosticsSummaryCard {
+            item(key = "card_conn") {
+                DiagnosticsSummaryCard(modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)) {
                     DiagnosticsRow(
                         label = "Transport",
                         value = activeTransport.label,
@@ -140,82 +183,49 @@ fun DiagnosticsScreen(
                             else -> WristTunesPalette.OnSurface
                         }
                     )
+                    if (!retestResultMessage.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = retestResultMessage,
+                            style = MaterialTheme.typography.bodyExtraSmall,
+                            color = WristTunesPalette.Primary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
 
-            item {
-                Chip(
-                    onClick = {
-                        performWatchHaptic(view, isAmbient)
-                        onRetestDirectConnections()
-                    },
-                    enabled = !isRetestingDirect,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = {
-                        Text(
-                            text = SettingsSummaryFormatter.retestDirectLabel(isRetestingDirect),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    secondaryLabel = {
-                        Text(
-                            text = retestResultMessage ?: "Probe direct links",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    icon = {
-                        Box(
-                            modifier = Modifier.size(18.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isRetestingDirect) {
-                                CircularProgressIndicator(
-                                    indicatorColor = WristTunesPalette.Primary,
-                                    trackColor = WristTunesPalette.SurfaceElevated,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.NetworkCheck,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    },
-                    colors = ChipDefaults.secondaryChipColors()
-                )
-            }
-
-            item {
-                ResponsiveListHeader {
-                    Text("Data Usage")
+            item(key = "hdr_data") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
+                    Text("Data Usage", maxLines = 1)
                 }
             }
 
-            item {
-                DiagnosticsSummaryCard {
+            item(key = "card_data") {
+                DiagnosticsSummaryCard(modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)) {
                     DiagnosticsRow("Wi-Fi", FormatUtils.formatBytes(dataUsage.wifiBytes))
                     DiagnosticsRow("LTE", FormatUtils.formatBytes(dataUsage.cellularBytes))
                     DiagnosticsRow("BT / Other", FormatUtils.formatBytes(dataUsage.otherBytes))
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = sinceLabel,
-                        style = MaterialTheme.typography.caption3,
+                        style = MaterialTheme.typography.bodyExtraSmall,
                         color = WristTunesPalette.OnSurfaceMuted,
-                        textAlign = TextAlign.End,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
 
-            item {
-                Chip(
+            item(key = "reset_counters") {
+                FilledTonalButton(
                     onClick = { confirmReset = true },
-                    modifier = Modifier.fillMaxWidth(),
                     label = {
                         Text(
                             text = "Reset Counters",
@@ -230,19 +240,31 @@ fun DiagnosticsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    icon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
-            item {
-                ResponsiveListHeader {
-                    Text("App & Cache")
+            item(key = "hdr_cache") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
+                    Text("App & Cache", maxLines = 1)
                 }
             }
 
-            item {
-                DiagnosticsSummaryCard {
+            item(key = "card_cache") {
+                DiagnosticsSummaryCard(modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)) {
                     DiagnosticsRow(
                         label = "Sync Queue",
                         value = if (pendingTotal > 0) {
@@ -262,14 +284,17 @@ fun DiagnosticsScreen(
                 }
             }
 
-            item {
-                ResponsiveListHeader {
-                    Text("Recent Events")
+            item(key = "hdr_events") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
+                    Text("Recent Events", maxLines = 1)
                 }
             }
 
             if (recentEvents.isEmpty()) {
-                item {
+                item(key = "empty_events") {
                     EmptyStateItem("No events yet")
                 }
             } else {
@@ -279,60 +304,41 @@ fun DiagnosticsScreen(
                 ) { _, event ->
                     DiagnosticEventRow(
                         event = event,
-                        timeText = timeFormatter.format(Date(event.timestampMs))
+                        timeText = timeFormatter.format(Date(event.timestampMs)),
+                        modifier = Modifier.m3ContentModifier(this, transformationSpec, 3.dp)
                     )
                 }
             }
         }
     }
 
-    Dialog(showDialog = confirmReset, onDismissRequest = { confirmReset = false }) {
-        Alert(
-            title = { Text("Reset counters?", textAlign = TextAlign.Center) },
-            negativeButton = {
-                Button(
-                    onClick = { confirmReset = false },
-                    colors = ButtonDefaults.secondaryButtonColors()
-                ) {
-                    Text("No")
-                }
-            },
-            positiveButton = {
-                Button(
-                    onClick = {
-                        confirmReset = false
-                        onResetDataUsage()
-                    },
-                    colors = ButtonDefaults.primaryButtonColors()
-                ) {
-                    Text("Reset")
-                }
-            }
-        ) {
-            Text(
-                text = "Resets Wi-Fi, LTE, and BT totals.",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.caption2,
-                color = WristTunesPalette.OnSurfaceMuted
-            )
-        }
-    }
+    WatchConfirmAlertDialog(
+        show = confirmReset,
+        title = "Reset counters?",
+        message = "Resets Wi-Fi, LTE, and BT totals.",
+        onConfirm = {
+            confirmReset = false
+            onResetDataUsage()
+        },
+        onDismiss = { confirmReset = false }
+    )
 }
 
 @Composable
 private fun DiagnosticsSummaryCard(
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(14.dp))
+        modifier = modifier
+            .padding(horizontal = 4.dp)
+            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(20.dp))
             .border(
                 1.dp,
                 Color.White.copy(alpha = 0.08f),
-                RoundedCornerShape(14.dp)
+                RoundedCornerShape(20.dp)
             )
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         content()
@@ -352,14 +358,14 @@ private fun DiagnosticsRow(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.caption3,
+            style = MaterialTheme.typography.bodyExtraSmall,
             color = WristTunesPalette.OnSurfaceMuted,
             maxLines = 1
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.caption3,
+            style = MaterialTheme.typography.bodyExtraSmall,
             color = valueColor,
             textAlign = TextAlign.End,
             maxLines = 1,
@@ -372,7 +378,8 @@ private fun DiagnosticsRow(
 @Composable
 private fun DiagnosticEventRow(
     event: DiagnosticEvent,
-    timeText: String
+    timeText: String,
+    modifier: Modifier = Modifier
 ) {
     val badgeColor = when (event.tag) {
         DiagnosticTag.ERR -> WristTunesPalette.Error
@@ -384,10 +391,9 @@ private fun DiagnosticEventRow(
         DiagnosticTag.OTA -> WristTunesPalette.OnSurface
     }
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(WristTunesPalette.Surface, RoundedCornerShape(10.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+        modifier = modifier
+            .background(WristTunesPalette.Surface, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

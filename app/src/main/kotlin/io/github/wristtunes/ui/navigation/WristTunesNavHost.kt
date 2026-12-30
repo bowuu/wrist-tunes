@@ -41,10 +41,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import androidx.wear.compose.material.Icon
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
-import com.google.android.horologist.compose.layout.AppScaffold
 import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.tile.WristTunesTileService
 import io.github.wristtunes.ui.screens.LteDownloadConfirmDialog

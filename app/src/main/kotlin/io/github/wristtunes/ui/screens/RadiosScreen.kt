@@ -1,24 +1,29 @@
 package io.github.wristtunes.ui.screens
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.material.Chip
-import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.Icon
-import androidx.wear.compose.material.Text
-import com.google.android.horologist.compose.layout.ScalingLazyColumn
-import com.google.android.horologist.compose.layout.ScreenScaffold
-import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
-import com.google.android.horologist.compose.material.ListHeaderDefaults
-import com.google.android.horologist.compose.material.ResponsiveListHeader
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import io.github.wristtunes.data.model.MediaStation
 import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
@@ -31,19 +36,27 @@ fun RadiosScreen(
     onStationClick: (MediaStation) -> Unit,
     onStartLibraryShuffle: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Radios & Mixes", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
-            item {
-                Chip(
+            item(key = "library_radio") {
+                Button(
                     onClick = onStartLibraryShuffle,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     label = { Text("Library Radio", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -53,18 +66,24 @@ fun RadiosScreen(
                         )
                     },
                     icon = {
-                        Icon(
-                            imageVector = PlayerIcons.Shuffle,
-                            contentDescription = null
-                        )
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = PlayerIcons.Shuffle,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     },
-                    colors = ChipDefaults.primaryChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             when (state) {
-                UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem("Finding stations...") }
-                is UiLoadState.Error -> item {
+                UiLoadState.Idle, UiLoadState.Loading -> item(key = "loading") {
+                    LoadingStateItem("Finding stations...")
+                }
+                is UiLoadState.Error -> item(key = "error") {
                     ErrorStateItem(
                         message = state.message,
                         actionLabel = "Retry",
@@ -73,10 +92,8 @@ fun RadiosScreen(
                 }
                 is UiLoadState.Loaded -> {
                     if (state.data.isEmpty()) {
-                        item {
-                            EmptyStateItem(
-                                "No stations found. Try Library Radio."
-                            )
+                        item(key = "empty") {
+                            EmptyStateItem("No stations found. Try Library Radio.")
                         }
                     } else {
                         items(state.data, key = { it.key }) { station ->
@@ -84,9 +101,8 @@ fun RadiosScreen(
                                 station.title.contains("sonic", ignoreCase = true) ||
                                 station.title.contains("travel", ignoreCase = true) ||
                                 station.title.contains("deep", ignoreCase = true)
-                            Chip(
+                            FilledTonalButton(
                                 onClick = { onStationClick(station) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                                 label = {
                                     Text(
                                         text = station.title,
@@ -108,18 +124,22 @@ fun RadiosScreen(
                                         ArtworkThumb(
                                             model = artworkUrlProvider(station.thumbPath),
                                             contentDescription = null,
-                                            size = 36.dp,
+                                            size = 34.dp,
                                             fallbackIcon = if (isSonic) Icons.Rounded.AutoAwesome else Icons.Rounded.Radio
                                         )
                                     } else {
-                                        Icon(
-                                            imageVector = if (isSonic) Icons.Rounded.AutoAwesome else Icons.Rounded.Radio,
-                                            contentDescription = null,
-                                            tint = WristTunesPalette.Primary
-                                        )
+                                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isSonic) Icons.Rounded.AutoAwesome else Icons.Rounded.Radio,
+                                                contentDescription = null,
+                                                tint = WristTunesPalette.Primary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                     }
                                 },
-                                colors = ChipDefaults.secondaryChipColors()
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                             )
                         }
                     }

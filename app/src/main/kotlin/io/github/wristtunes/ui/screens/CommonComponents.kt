@@ -5,6 +5,7 @@ import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,12 +40,10 @@ import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -59,25 +58,31 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.AmbientMode
 import androidx.wear.compose.foundation.LocalAmbientModeManager
-import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
-import androidx.wear.compose.foundation.lazy.ScalingLazyListAnchorType
-import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
-import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
-import androidx.wear.compose.foundation.rotary.rotaryScrollable
-import androidx.wear.compose.material.Button
-import androidx.wear.compose.material.ButtonDefaults
-import androidx.wear.compose.material.Chip
-import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.CircularProgressIndicator
-import androidx.wear.compose.material.Icon
-import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.PositionIndicator
-import androidx.wear.compose.material.RadioButton
-import androidx.wear.compose.material.Text
-import androidx.wear.compose.material.ToggleChip
-import androidx.wear.compose.material.ToggleChipDefaults
-import androidx.wear.compose.material.dialog.Alert
-import androidx.wear.compose.material.dialog.Dialog
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogDefaults
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.ButtonGroup
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.Dialog
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.IconButtonDefaults
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.RadioButton
+import androidx.wear.compose.material3.RadioButtonDefaults
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.TransformationSpec
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
+import androidx.wear.compose.material3.lazy.transformedHeight
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import io.github.wristtunes.data.model.PlayerBackgroundMode
@@ -97,6 +102,77 @@ internal fun performWatchHaptic(view: View, isAmbient: Boolean) {
     if (!isAmbient) {
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }
+}
+
+internal fun Modifier.m3ItemModifier(
+    scope: TransformingLazyColumnItemScope,
+    transformationSpec: TransformationSpec,
+    minVerticalPadding: Dp
+): Modifier = with(scope) {
+    this@m3ItemModifier
+        .fillMaxWidth()
+        .transformedHeight(scope, transformationSpec)
+        .minimumVerticalContentPadding(minVerticalPadding)
+}
+
+internal fun Modifier.m3ContentModifier(
+    scope: TransformingLazyColumnItemScope,
+    transformationSpec: TransformationSpec,
+    minVerticalPadding: Dp = 4.dp
+): Modifier = with(scope) {
+    this@m3ContentModifier
+        .fillMaxWidth()
+        .transformedHeight(scope, transformationSpec)
+        .minimumVerticalContentPadding(minVerticalPadding)
+}
+
+@Composable
+internal fun WatchConfirmAlertDialog(
+    show: Boolean,
+    title: String,
+    message: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    icon: (@Composable () -> Unit)? = null,
+    destructive: Boolean = false
+) {
+    AlertDialog(
+        visible = show,
+        onDismissRequest = onDismiss,
+        icon = icon,
+        title = {
+            Text(
+                text = title,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall,
+                color = WristTunesPalette.OnSurfaceMuted
+            )
+        },
+        confirmButton = {
+            AlertDialogDefaults.ConfirmButton(
+                onClick = onConfirm,
+                colors = if (destructive) {
+                    IconButtonDefaults.filledIconButtonColors(
+                        containerColor = WristTunesPalette.Error,
+                        contentColor = WristTunesPalette.OnError
+                    )
+                } else {
+                    IconButtonDefaults.filledIconButtonColors()
+                }
+            )
+        },
+        dismissButton = {
+            AlertDialogDefaults.DismissButton(onClick = onDismiss)
+        }
+    )
 }
 
 @Composable
@@ -155,14 +231,16 @@ fun LoadingStateItem(label: String = "Loading...") {
         verticalArrangement = Arrangement.Center
     ) {
         CircularProgressIndicator(
-            indicatorColor = WristTunesPalette.Primary,
-            trackColor = WristTunesPalette.SurfaceElevated,
+            colors = ProgressIndicatorDefaults.colors(
+                indicatorColor = WristTunesPalette.Primary,
+                trackColor = WristTunesPalette.SurfaceElevated
+            ),
             modifier = Modifier.size(28.dp)
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.caption2,
+            style = MaterialTheme.typography.bodySmall,
             color = WristTunesPalette.OnSurfaceMuted
         )
     }
@@ -182,18 +260,23 @@ fun ErrorStateItem(
     ) {
         Text(
             text = message,
-            style = MaterialTheme.typography.caption1,
+            style = MaterialTheme.typography.bodySmall,
             color = WristTunesPalette.Error,
             textAlign = TextAlign.Center,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.height(8.dp))
-        Chip(
+        FilledTonalButton(
             onClick = onAction,
-            label = { Text(actionLabel) },
-            icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-            colors = ChipDefaults.secondaryChipColors()
+            label = { Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(ButtonDefaults.IconSize)
+                )
+            }
         )
     }
 }
@@ -202,7 +285,7 @@ fun ErrorStateItem(
 fun EmptyStateItem(message: String) {
     Text(
         text = message,
-        style = MaterialTheme.typography.caption1,
+        style = MaterialTheme.typography.bodySmall,
         color = WristTunesPalette.OnSurfaceMuted,
         textAlign = TextAlign.Center,
         modifier = Modifier
@@ -218,59 +301,73 @@ fun SpeakerGuardDialog(
     onPlayOnSpeaker: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(showDialog = show, onDismissRequest = onDismiss) {
-        Alert(
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Bluetooth,
-                    contentDescription = null,
-                    tint = WristTunesPalette.Primary
-                )
-            },
-            title = {
-                Text(
-                    text = "No Bluetooth Audio",
-                    textAlign = TextAlign.Center
-                )
-            },
-            message = {
-                Text(
-                    text = "Connect headphones to avoid speaker audio.",
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.caption2,
-                    color = WristTunesPalette.OnSurfaceMuted
-                )
+    val transformationSpec = rememberTransformationSpec()
+    AlertDialog(
+        visible = show,
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Bluetooth,
+                contentDescription = null,
+                tint = WristTunesPalette.Primary
+            )
+        },
+        title = {
+            Text(
+                text = "No Bluetooth Audio",
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Text(
+                text = "Connect headphones to avoid speaker audio.",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall,
+                color = WristTunesPalette.OnSurfaceMuted
+            )
+        },
+        edgeButton = {
+            AlertDialogDefaults.EdgeButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.filledTonalButtonColors()
+            ) {
+                Text("Cancel", maxLines = 1)
             }
-        ) {
-            item {
-                Chip(
-                    onClick = {
-                        onDismiss()
-                        onConnectBluetooth()
-                    },
-                    label = { Text("Connect BT", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    icon = { Icon(Icons.Rounded.Bluetooth, contentDescription = null) },
-                    colors = ChipDefaults.primaryChipColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            item {
-                Chip(
-                    onClick = onPlayOnSpeaker,
-                    label = { Text("Use Speaker", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    icon = { Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            item {
-                Button(
-                    onClick = onDismiss,
-                    colors = ButtonDefaults.secondaryButtonColors()
-                ) {
-                    Text("Cancel", style = MaterialTheme.typography.caption2)
-                }
-            }
+        },
+        transformationSpec = transformationSpec
+    ) {
+        item(key = "connect_bt") {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onConnectBluetooth()
+                },
+                label = { Text("Connect BT", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Bluetooth,
+                        contentDescription = null,
+                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                    )
+                },
+                transformation = SurfaceTransformation(transformationSpec),
+                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+            )
+        }
+        item(key = "use_speaker") {
+            FilledTonalButton(
+                onClick = onPlayOnSpeaker,
+                label = { Text("Use Speaker", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                icon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = null,
+                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                    )
+                },
+                transformation = SurfaceTransformation(transformationSpec),
+                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+            )
         }
     }
 }
@@ -305,21 +402,9 @@ fun TrackActionsDialog(
     onOpenSleepTimer: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
-    Dialog(showDialog = show, onDismissRequest = onDismiss) {
-        val listState = rememberScalingLazyListState(
-            initialCenterItemIndex = 0,
-            initialCenterItemScrollOffset = 0
-        )
-        val focusRequester = remember { FocusRequester() }
-        LaunchedEffect(show) {
-            if (show) {
-                try {
-                    focusRequester.requestFocus()
-                } catch (_: IllegalStateException) {
-                    // Focus target not attached yet.
-                }
-            }
-        }
+    Dialog(visible = show, onDismissRequest = onDismiss) {
+        val listState = rememberTransformingLazyColumnState()
+        val transformationSpec = rememberTransformationSpec()
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -332,248 +417,275 @@ fun TrackActionsDialog(
                 dimForOverlay = true
             )
 
-            ScalingLazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .rotaryScrollable(
-                        behavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
-                        focusRequester = focusRequester
-                    ),
-                autoCentering = null,
-                anchorType = ScalingLazyListAnchorType.ItemStart,
-                rotaryScrollableBehavior = null,
-                contentPadding = PaddingValues(top = 24.dp, bottom = 48.dp, start = 14.dp, end = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                item(key = "header") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        ArtworkThumb(
-                            model = artworkModel,
-                            contentDescription = null,
-                            size = 50.dp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = title.ifBlank { "Track Actions" },
-                            style = MaterialTheme.typography.title3,
-                            fontWeight = FontWeight.Bold,
-                            color = WristTunesPalette.OnBackground,
-                            textAlign = TextAlign.Center
-                        )
-                        if (artist.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
+            ScreenScaffold(
+                scrollState = listState,
+                contentPadding = PaddingValues(top = 24.dp, bottom = 44.dp, start = 12.dp, end = 12.dp)
+            ) { contentPadding ->
+                TransformingLazyColumn(
+                    state = listState,
+                    contentPadding = contentPadding,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    item(key = "header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumVerticalContentPadding(4.dp)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            ArtworkThumb(
+                                model = artworkModel,
+                                contentDescription = null,
+                                size = 50.dp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = artist,
-                                style = MaterialTheme.typography.caption1,
-                                color = WristTunesPalette.Primary,
-                                textAlign = TextAlign.Center
+                                text = title.ifBlank { "Track Actions" },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = WristTunesPalette.OnBackground,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-                        val metaLine = buildString {
-                            if (album.isNotBlank()) append(album)
-                            if (formatBadge.isNotBlank()) {
-                                if (isNotEmpty()) append(" · ")
-                                append(formatBadge)
-                            }
-                        }
-                        if (metaLine.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(1.dp))
-                            Text(
-                                text = metaLine,
-                                style = MaterialTheme.typography.caption3,
-                                color = WristTunesPalette.OnSurfaceMuted,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-                if (hasServerCredentials && hasAlbumKey && onGoToAlbum != null) {
-                    item(key = "go_to_album") {
-                        Chip(
-                            onClick = {
-                                onDismiss()
-                                onGoToAlbum()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Go to Album", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
-                            colors = ChipDefaults.secondaryChipColors()
-                        )
-                    }
-                }
-                if (hasServerCredentials && hasArtistKey && onGoToArtist != null) {
-                    item(key = "go_to_artist") {
-                        Chip(
-                            onClick = {
-                                onDismiss()
-                                onGoToArtist()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Go to Artist", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                            colors = ChipDefaults.secondaryChipColors()
-                        )
-                    }
-                }
-                if (ratingControlMode != RatingControlMode.HIDDEN) {
-                    item(key = "rating") {
-                        TrackRatingControlCard(
-                            currentRating = currentRating,
-                            ratingState = ratingState,
-                            mode = ratingControlMode,
-                            onSetRating = onSetRating
-                        )
-                    }
-                }
-                if (hasServerCredentials) {
-                    item(key = "radio") {
-                        Chip(
-                            onClick = {
-                                onDismiss()
-                                onStartTrackRadio()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Track Radio", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Radio,
-                                    contentDescription = null,
-                                    tint = WristTunesPalette.Primary
-                                )
-                            },
-                            colors = ChipDefaults.secondaryChipColors()
-                        )
-                    }
-                    item(key = "similar_tracks") {
-                        Chip(
-                            onClick = {
-                                onDismiss()
-                                onOpenSimilarTracks()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Sonically Similar", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = WristTunesPalette.Primary
-                                )
-                            },
-                            colors = ChipDefaults.secondaryChipColors()
-                        )
-                    }
-                    if (hasAlbumKey) {
-                        item(key = "similar_albums") {
-                            Chip(
-                                onClick = {
-                                    onDismiss()
-                                    onOpenSimilarAlbums()
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Similar Albums", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
-                                colors = ChipDefaults.secondaryChipColors()
-                            )
-                        }
-                    }
-                }
-                if (onOpenQueue != null) {
-                    item(key = "up_next_queue") {
-                        Chip(
-                            onClick = {
-                                onDismiss()
-                                onOpenQueue()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Up Next", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                    contentDescription = null,
-                                    tint = WristTunesPalette.Primary
-                                )
-                            },
-                            colors = ChipDefaults.secondaryChipColors()
-                        )
-                    }
-                }
-                if (onOpenSleepTimer != null) {
-                    item(key = "sleep_timer") {
-                        Chip(
-                            onClick = {
-                                onDismiss()
-                                onOpenSleepTimer()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = {
+                            if (artist.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Sleep Timer",
+                                    text = artist,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = WristTunesPalette.Primary,
+                                    textAlign = TextAlign.Center,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            },
-                            secondaryLabel = if (sleepTimerState.isActive) {
-                                {
+                            }
+                            val metaLine = buildString {
+                                if (album.isNotBlank()) append(album)
+                                if (formatBadge.isNotBlank()) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append(formatBadge)
+                                }
+                            }
+                            if (metaLine.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(1.dp))
+                                Text(
+                                    text = metaLine,
+                                    style = MaterialTheme.typography.bodyExtraSmall,
+                                    color = WristTunesPalette.OnSurfaceMuted,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    if (hasServerCredentials && hasAlbumKey && onGoToAlbum != null) {
+                        item(key = "go_to_album") {
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onGoToAlbum()
+                                },
+                                label = { Text("Go to Album", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Album,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                                    )
+                                },
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+                            )
+                        }
+                    }
+                    if (hasServerCredentials && hasArtistKey && onGoToArtist != null) {
+                        item(key = "go_to_artist") {
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onGoToArtist()
+                                },
+                                label = { Text("Go to Artist", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Person,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                                    )
+                                },
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+                            )
+                        }
+                    }
+                    if (ratingControlMode != RatingControlMode.HIDDEN) {
+                        item(key = "rating") {
+                            TrackRatingControlCard(
+                                currentRating = currentRating,
+                                ratingState = ratingState,
+                                mode = ratingControlMode,
+                                onSetRating = onSetRating,
+                                modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
+                            )
+                        }
+                    }
+                    if (hasServerCredentials) {
+                        item(key = "radio") {
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onStartTrackRadio()
+                                },
+                                label = { Text("Track Radio", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Radio,
+                                        contentDescription = null,
+                                        tint = WristTunesPalette.Primary,
+                                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                                    )
+                                },
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+                            )
+                        }
+                        item(key = "similar_tracks") {
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenSimilarTracks()
+                                },
+                                label = { Text("Sonically Similar", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = WristTunesPalette.Primary,
+                                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                                    )
+                                },
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+                            )
+                        }
+                        if (hasAlbumKey) {
+                            item(key = "similar_albums") {
+                                FilledTonalButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenSimilarAlbums()
+                                    },
+                                    label = { Text("Similar Albums", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Album,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(ButtonDefaults.IconSize)
+                                        )
+                                    },
+                                    transformation = SurfaceTransformation(transformationSpec),
+                                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+                                )
+                            }
+                        }
+                    }
+                    if (onOpenQueue != null) {
+                        item(key = "up_next_queue") {
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenQueue()
+                                },
+                                label = { Text("Up Next", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                        contentDescription = null,
+                                        tint = WristTunesPalette.Primary,
+                                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                                    )
+                                },
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+                            )
+                        }
+                    }
+                    if (onOpenSleepTimer != null) {
+                        item(key = "sleep_timer") {
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenSleepTimer()
+                                },
+                                label = {
                                     Text(
-                                        text = sleepTimerState.formattedBadge(),
+                                        text = "Sleep Timer",
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                }
-                            } else {
-                                null
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Bedtime,
-                                    contentDescription = null,
-                                    tint = if (sleepTimerState.isActive) {
-                                        WristTunesPalette.Primary
-                                    } else {
-                                        WristTunesPalette.OnSurface
+                                },
+                                secondaryLabel = if (sleepTimerState.isActive) {
+                                    {
+                                        Text(
+                                            text = sleepTimerState.formattedBadge(),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                )
-                            },
-                            colors = ChipDefaults.secondaryChipColors()
-                        )
+                                } else {
+                                    null
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bedtime,
+                                        contentDescription = null,
+                                        tint = if (sleepTimerState.isActive) {
+                                            WristTunesPalette.Primary
+                                        } else {
+                                            WristTunesPalette.OnSurface
+                                        },
+                                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                                    )
+                                },
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+                            )
+                        }
                     }
-                }
-                if (onDownloadOrDelete != null && (isOfflineMode || !isDownloaded)) {
-                    item(key = "download_or_delete") {
-                        Chip(
-                            onClick = {
-                                onDismiss()
-                                onDownloadOrDelete()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = {
-                                Text(
-                                    text = if (isOfflineMode) "Remove Offline" else "Download",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.OnSurface
-                                )
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (isOfflineMode) Icons.Rounded.Delete else Icons.Rounded.Download,
-                                    contentDescription = null,
-                                    tint = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.Primary
-                                )
-                            },
-                            colors = ChipDefaults.secondaryChipColors()
-                        )
+                    if (onDownloadOrDelete != null && (isOfflineMode || !isDownloaded)) {
+                        item(key = "download_or_delete") {
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onDownloadOrDelete()
+                                },
+                                label = {
+                                    Text(
+                                        text = if (isOfflineMode) "Remove Offline" else "Download",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.OnSurface
+                                    )
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (isOfflineMode) Icons.Rounded.Delete else Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        tint = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.Primary,
+                                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                                    )
+                                },
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+                            )
+                        }
                     }
                 }
             }
-            PositionIndicator(scalingLazyListState = listState)
         }
     }
 }
@@ -583,7 +695,8 @@ private fun TrackRatingControlCard(
     currentRating: Float?,
     ratingState: TrackRatingState,
     mode: RatingControlMode,
-    onSetRating: (Float?) -> Unit
+    onSetRating: (Float?) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val normalized = TrackRatingHelper.normalize(currentRating)
@@ -591,19 +704,17 @@ private fun TrackRatingControlCard(
     val accent = WristTunesPalette.Primary
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
             .background(WristTunesPalette.Surface)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
             .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.caption1,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelLarge,
             color = if (normalized != null) accent else WristTunesPalette.OnSurfaceMuted,
             textAlign = TextAlign.Center,
             maxLines = 1
@@ -697,18 +808,30 @@ private fun TrackRatingControlCard(
             }
 
             if (mode == RatingControlMode.FIVE_STAR_HALF) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                val canDecrement = normalized != null
+                val canIncrement = normalized == null || normalized < TrackRatingHelper.MAX_RATING
+                val minusInteraction = remember { MutableInteractionSource() }
+                val clearInteraction = remember { MutableInteractionSource() }
+                val plusInteraction = remember { MutableInteractionSource() }
+
+                ButtonGroup(
+                    modifier = Modifier.fillMaxWidth(),
+                    spacing = 4.dp,
+                    contentPadding = PaddingValues(horizontal = 2.dp)
                 ) {
-                    val canDecrement = normalized != null
-                    val canIncrement = normalized == null || normalized < TrackRatingHelper.MAX_RATING
                     Box(
                         modifier = Modifier
+                            .weight(1f)
+                            .animateWidth(minusInteraction)
                             .height(34.dp)
                             .clip(RoundedCornerShape(50))
                             .background(WristTunesPalette.SurfaceElevated)
-                            .clickable(enabled = canDecrement, role = Role.Button) {
+                            .clickable(
+                                interactionSource = minusInteraction,
+                                indication = null,
+                                enabled = canDecrement,
+                                role = Role.Button
+                            ) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 onSetRating(
                                     TrackRatingHelper.stepHalfStar(
@@ -716,28 +839,33 @@ private fun TrackRatingControlCard(
                                         -TrackRatingHelper.HALF_STAR_STEP
                                     )
                                 )
-                            }
-                            .padding(horizontal = 12.dp),
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "-0.5",
-                            style = MaterialTheme.typography.caption2,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelSmall,
                             color = if (canDecrement) {
                                 WristTunesPalette.OnSurface
                             } else {
                                 WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
-                            }
+                            },
+                            maxLines = 1
                         )
                     }
-
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .weight(0.7f)
+                            .animateWidth(clearInteraction)
+                            .height(34.dp)
                             .clip(CircleShape)
                             .background(WristTunesPalette.SurfaceElevated)
-                            .clickable(enabled = normalized != null, role = Role.Button) {
+                            .clickable(
+                                interactionSource = clearInteraction,
+                                indication = null,
+                                enabled = normalized != null,
+                                role = Role.Button
+                            ) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 onSetRating(null)
                             },
@@ -754,13 +882,19 @@ private fun TrackRatingControlCard(
                             modifier = Modifier.size(16.dp)
                         )
                     }
-
                     Box(
                         modifier = Modifier
+                            .weight(1f)
+                            .animateWidth(plusInteraction)
                             .height(34.dp)
                             .clip(RoundedCornerShape(50))
                             .background(WristTunesPalette.SurfaceElevated)
-                            .clickable(enabled = canIncrement, role = Role.Button) {
+                            .clickable(
+                                interactionSource = plusInteraction,
+                                indication = null,
+                                enabled = canIncrement,
+                                role = Role.Button
+                            ) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 onSetRating(
                                     TrackRatingHelper.stepHalfStar(
@@ -768,19 +902,18 @@ private fun TrackRatingControlCard(
                                         TrackRatingHelper.HALF_STAR_STEP
                                     )
                                 )
-                            }
-                            .padding(horizontal = 12.dp),
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "+0.5",
-                            style = MaterialTheme.typography.caption2,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelSmall,
                             color = if (canIncrement) {
                                 WristTunesPalette.OnSurface
                             } else {
                                 WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
-                            }
+                            },
+                            maxLines = 1
                         )
                     }
                 }
@@ -796,46 +929,20 @@ fun LteDownloadConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(showDialog = show, onDismissRequest = onDismiss) {
-        Alert(
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.CellTower,
-                    contentDescription = null,
-                    tint = WristTunesPalette.Secondary
-                )
-            },
-            title = {
-                Text(
-                    text = "Download $trackCount on LTE?",
-                    textAlign = TextAlign.Center
-                )
-            },
-            negativeButton = {
-                Button(
-                    onClick = onDismiss,
-                    colors = ButtonDefaults.secondaryButtonColors()
-                ) {
-                    Text("Cancel", style = MaterialTheme.typography.caption2)
-                }
-            },
-            positiveButton = {
-                Button(
-                    onClick = onConfirm,
-                    colors = ButtonDefaults.primaryButtonColors()
-                ) {
-                    Text("Download", style = MaterialTheme.typography.caption2)
-                }
-            }
-        ) {
-            Text(
-                text = "Uses cellular data and battery.",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.caption3,
-                color = WristTunesPalette.OnSurfaceMuted
+    WatchConfirmAlertDialog(
+        show = show,
+        title = "Download $trackCount on LTE?",
+        message = "Uses cellular data and battery.",
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.CellTower,
+                contentDescription = null,
+                tint = WristTunesPalette.Secondary
             )
-        }
-    }
+        },
+        onConfirm = onConfirm,
+        onDismiss = onDismiss
+    )
 }
 
 @Composable
@@ -846,76 +953,64 @@ fun SleepTimerDialog(
     onDismiss: () -> Unit
 ) {
     if (!show) return
-    Dialog(showDialog = show, onDismissRequest = onDismiss) {
-        val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
-        val focusRequester = remember { FocusRequester() }
+    Dialog(visible = show, onDismissRequest = onDismiss) {
+        val listState = rememberTransformingLazyColumnState()
+        val transformationSpec = rememberTransformationSpec()
         val view = LocalView.current
         val isAmbient = rememberIsAmbient()
-        LaunchedEffect(show) {
-            if (show) {
-                try {
-                    focusRequester.requestFocus()
-                } catch (_: IllegalStateException) {
-                    // Focus target not attached yet.
-                }
-            }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(WristTunesPalette.Background)
-        ) {
-            ScalingLazyColumn(
+
+        ScreenScaffold(
+            scrollState = listState,
+            contentPadding = PaddingValues(top = 24.dp, bottom = 36.dp, start = 12.dp, end = 12.dp)
+        ) { contentPadding ->
+            TransformingLazyColumn(
                 state = listState,
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxSize()
-                    .rotaryScrollable(
-                        behavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
-                        focusRequester = focusRequester
-                    ),
-                autoCentering = null,
-                anchorType = ScalingLazyListAnchorType.ItemStart,
-                rotaryScrollableBehavior = null,
-                contentPadding = PaddingValues(top = 26.dp, bottom = 40.dp, start = 14.dp, end = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .background(WristTunesPalette.Background)
             ) {
                 item(key = "hdr") {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "Sleep Timer",
-                            style = MaterialTheme.typography.title3,
-                            color = WristTunesPalette.Primary,
-                            textAlign = TextAlign.Center
-                        )
-                        if (state.isActive) {
+                    ListHeader(
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = state.formattedBadge(),
-                                style = MaterialTheme.typography.caption2,
-                                color = WristTunesPalette.OnSurfaceMuted,
+                                text = "Sleep Timer",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = WristTunesPalette.Primary,
                                 textAlign = TextAlign.Center
                             )
+                            if (state.isActive) {
+                                Text(
+                                    text = state.formattedBadge(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = WristTunesPalette.OnSurfaceMuted,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
                 SleepTimerPreset.entries.forEach { preset ->
                     item(key = preset.name) {
-                        ToggleChip(
-                            checked = state.preset == preset,
-                            onCheckedChange = {
+                        RadioButton(
+                            selected = state.preset == preset,
+                            onSelect = {
                                 performWatchHaptic(view, isAmbient)
                                 onSelectPreset(preset)
                                 onDismiss()
                             },
-                            modifier = Modifier.fillMaxWidth(),
                             label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            toggleControl = { RadioButton(selected = state.preset == preset) },
-                            colors = ToggleChipDefaults.toggleChipColors()
+                            transformation = SurfaceTransformation(transformationSpec),
+                            modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                         )
                     }
                 }
             }
-            PositionIndicator(scalingLazyListState = listState)
         }
     }
 }

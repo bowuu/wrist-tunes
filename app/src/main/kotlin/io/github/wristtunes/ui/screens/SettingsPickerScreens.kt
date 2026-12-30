@@ -3,6 +3,7 @@ package io.github.wristtunes.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,17 +30,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.RadioButton
-import androidx.wear.compose.material.Text
-import androidx.wear.compose.material.ToggleChip
-import androidx.wear.compose.material.ToggleChipDefaults
-import com.google.android.horologist.compose.layout.ScalingLazyColumn
-import com.google.android.horologist.compose.layout.ScreenScaffold
-import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
-import com.google.android.horologist.compose.material.ListHeaderDefaults
-import com.google.android.horologist.compose.material.ResponsiveListHeader
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.RadioButton
+import androidx.wear.compose.material3.RadioButtonDefaults
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.R
 import io.github.wristtunes.data.model.AccentColor
@@ -61,13 +63,22 @@ fun StreamQualityScreen(
     selected: StreamQuality,
     onSelect: (StreamQuality) -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Stream Quality", maxLines = 1)
                 }
             }
@@ -77,17 +88,16 @@ fun StreamQualityScreen(
                     StreamQuality.HIGH -> "Recommended"
                     StreamQuality.ORIGINAL -> "Direct source"
                 }
-                ToggleChip(
-                    checked = selected == preset,
-                    onCheckedChange = {
+                RadioButton(
+                    selected = selected == preset,
+                    onSelect = {
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    toggleControl = { RadioButton(selected = selected == preset) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
         }
@@ -99,13 +109,22 @@ fun DownloadQualityScreen(
     selected: DownloadQuality,
     onSelect: (DownloadQuality) -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Download Quality", maxLines = 1)
                 }
             }
@@ -115,17 +134,16 @@ fun DownloadQualityScreen(
                     DownloadQuality.HIGH -> "Recommended"
                     DownloadQuality.ORIGINAL -> "Source quality"
                 }
-                ToggleChip(
-                    checked = selected == preset,
-                    onCheckedChange = {
+                RadioButton(
+                    selected = selected == preset,
+                    onSelect = {
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    toggleControl = { RadioButton(selected = selected == preset) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
         }
@@ -137,32 +155,40 @@ fun StorageLimitScreen(
     selected: OfflineStorageLimit,
     onSelect: (OfflineStorageLimit) -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Storage Limit", maxLines = 1)
                 }
             }
             items(OfflineStorageLimit.entries, key = { it.name }) { preset ->
-                ToggleChip(
-                    checked = selected == preset,
-                    onCheckedChange = {
+                RadioButton(
+                    selected = selected == preset,
+                    onSelect = {
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = if (preset == OfflineStorageLimit.FOUR_GB) {
                         { Text("Default", maxLines = 1) }
                     } else {
                         null
                     },
-                    toggleControl = { RadioButton(selected = selected == preset) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
         }
@@ -174,41 +200,51 @@ fun AccentColorScreen(
     selected: AccentColor,
     onSelect: (AccentColor) -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Accent Color", maxLines = 1)
                 }
             }
             items(AccentColor.entries, key = { it.name }) { preset ->
-                ToggleChip(
-                    checked = selected == preset,
-                    onCheckedChange = {
+                RadioButton(
+                    selected = selected == preset,
+                    onSelect = {
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = if (preset == AccentColor.DEFAULT) {
                         { Text("Default", maxLines = 1) }
                     } else {
                         null
                     },
-                    appIcon = {
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(Color(preset.primaryArgb))
-                                .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
-                        )
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(preset.primaryArgb))
+                                    .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
+                            )
+                        }
                     },
-                    toggleControl = { RadioButton(selected = selected == preset) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
         }
@@ -220,30 +256,42 @@ fun PlayerBackgroundScreen(
     selected: PlayerBackgroundMode,
     onSelect: (PlayerBackgroundMode) -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
     val accent = WristTunesPalette.Primary
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Player Background", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             items(PlayerBackgroundMode.entries, key = { it.name }) { mode ->
-                ToggleChip(
-                    checked = selected == mode,
-                    onCheckedChange = {
+                RadioButton(
+                    selected = selected == mode,
+                    onSelect = {
                         performWatchHaptic(view, isAmbient)
                         onSelect(mode)
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text(mode.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    appIcon = { PlayerBackgroundSwatch(mode = mode, accent = accent) },
-                    toggleControl = { RadioButton(selected = selected == mode) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            PlayerBackgroundSwatch(mode = mode, accent = accent)
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
         }
@@ -312,30 +360,42 @@ fun ProgressRingStyleScreen(
     selected: ProgressRingStyle,
     onSelect: (ProgressRingStyle) -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
     val accent = WristTunesPalette.Primary
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Progress Ring", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             items(ProgressRingStyle.entries, key = { it.name }) { style ->
-                ToggleChip(
-                    checked = selected == style,
-                    onCheckedChange = {
+                RadioButton(
+                    selected = selected == style,
+                    onSelect = {
                         performWatchHaptic(view, isAmbient)
                         onSelect(style)
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text(style.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text(style.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    appIcon = { ProgressRingSwatch(style = style, accent = accent) },
-                    toggleControl = { RadioButton(selected = selected == style) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            ProgressRingSwatch(style = style, accent = accent)
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
         }
@@ -438,28 +498,36 @@ fun RatingControlModeScreen(
     selected: RatingControlMode,
     onSelect: (RatingControlMode) -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Rating Control", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             items(RatingControlMode.entries, key = { it.name }) { mode ->
-                ToggleChip(
-                    checked = selected == mode,
-                    onCheckedChange = {
+                RadioButton(
+                    selected = selected == mode,
+                    onSelect = {
                         performWatchHaptic(view, isAmbient)
                         onSelect(mode)
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = { Text(mode.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    toggleControl = { RadioButton(selected = selected == mode) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
         }
@@ -473,19 +541,28 @@ fun MusicLibraryPickerScreen(
     onRetry: () -> Unit,
     onSelect: (LibrarySection) -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Music Library", maxLines = 1)
                 }
             }
             when (state) {
-                UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem("Loading libraries…") }
-                is UiLoadState.Error -> item {
+                UiLoadState.Idle, UiLoadState.Loading -> item(key = "loading") { LoadingStateItem("Loading libraries…") }
+                is UiLoadState.Error -> item(key = "error") {
                     ErrorStateItem(
                         message = state.message,
                         actionLabel = "Retry",
@@ -494,17 +571,16 @@ fun MusicLibraryPickerScreen(
                 }
                 is UiLoadState.Loaded -> {
                     if (state.data.isEmpty()) {
-                        item { EmptyStateItem("No music libraries found.") }
+                        item(key = "empty") { EmptyStateItem("No music libraries found.") }
                     } else {
                         items(state.data, key = { it.id }) { section ->
                             val isSelected = section.id == activeSectionId
-                            ToggleChip(
-                                checked = isSelected,
-                                onCheckedChange = {
+                            RadioButton(
+                                selected = isSelected,
+                                onSelect = {
                                     performWatchHaptic(view, isAmbient)
                                     onSelect(section)
                                 },
-                                modifier = Modifier.fillMaxWidth(),
                                 label = {
                                     Text(
                                         text = section.title,
@@ -517,8 +593,8 @@ fun MusicLibraryPickerScreen(
                                 } else {
                                     null
                                 },
-                                toggleControl = { RadioButton(selected = isSelected) },
-                                colors = ToggleChipDefaults.toggleChipColors()
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                             )
                         }
                     }
@@ -530,43 +606,50 @@ fun MusicLibraryPickerScreen(
 
 @Composable
 fun AboutScreen() {
-    val columnState = rememberResponsiveColumnState()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("About", maxLines = 1)
                 }
             }
-            item {
+            item(key = "version") {
                 Text(
                     text = "WristTunes v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.title3,
+                    style = MaterialTheme.typography.titleMedium,
                     color = WristTunesPalette.Primary,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
                 )
             }
-            item {
+            item(key = "license") {
                 Text(
                     text = "Open-source audio client (MIT License).",
-                    style = MaterialTheme.typography.caption2,
+                    style = MaterialTheme.typography.bodySmall,
                     color = WristTunesPalette.OnSurface,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
                         .padding(horizontal = 12.dp)
                 )
             }
-            item {
-                Spacer(modifier = Modifier.height(6.dp))
+            item(key = "disclaimer") {
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = stringResource(R.string.disclaimer_text),
-                    style = MaterialTheme.typography.caption3,
+                    style = MaterialTheme.typography.bodyExtraSmall,
                     color = WristTunesPalette.OnSurfaceMuted,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
                         .padding(horizontal = 12.dp)
                 )
             }

@@ -1,22 +1,19 @@
 package io.github.wristtunes.ui.screens
 
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
@@ -37,38 +34,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.ScalingLazyColumn as FoundationScalingLazyColumn
-import androidx.wear.compose.foundation.lazy.ScalingLazyListAnchorType
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
-import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
-import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
-import androidx.wear.compose.foundation.rotary.rotaryScrollable
-import androidx.wear.compose.material.Button
-import androidx.wear.compose.material.ButtonDefaults
-import androidx.wear.compose.material.Chip
-import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.CircularProgressIndicator
-import androidx.wear.compose.material.CompactChip
-import androidx.wear.compose.material.Icon
-import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.PositionIndicator
-import androidx.wear.compose.material.Text
-import androidx.wear.compose.material.dialog.Dialog
-import com.google.android.horologist.compose.layout.ScalingLazyColumn
-import com.google.android.horologist.compose.layout.ScreenScaffold
-import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
-import com.google.android.horologist.compose.material.ListHeaderDefaults
-import com.google.android.horologist.compose.material.ResponsiveListHeader
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.ButtonGroup
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.CompactButton
+import androidx.wear.compose.material3.Dialog
+import androidx.wear.compose.material3.FilledIconButton
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.FilledTonalIconButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import io.github.wristtunes.data.model.MediaAlbum
 import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaPlaylist
@@ -86,7 +79,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PlaylistsScreen(
     state: UiLoadState<List<MediaPlaylist>>,
@@ -96,101 +88,100 @@ fun PlaylistsScreen(
     pinnedKeys: Set<String> = emptySet(),
     onTogglePin: (MediaPlaylist) -> Unit = {}
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val haptics = LocalHapticFeedback.current
     val sortedPlaylists = remember(state, pinnedKeys) {
         if (state is UiLoadState.Loaded) PlaylistSorter.sort(state.data, pinnedKeys) else emptyList()
     }
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Playlists")
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
+                    Text("Playlists", maxLines = 1)
                 }
             }
             when (state) {
-                UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem() }
-                is UiLoadState.Error -> item { ErrorStateItem(state.message, onAction = onRetry) }
+                UiLoadState.Idle, UiLoadState.Loading -> item(key = "loading") { LoadingStateItem() }
+                is UiLoadState.Error -> item(key = "error") { ErrorStateItem(state.message, onAction = onRetry) }
                 is UiLoadState.Loaded -> {
                     if (sortedPlaylists.isEmpty()) {
-                        item { EmptyStateItem("No audio playlists found.") }
+                        item(key = "empty") { EmptyStateItem("No audio playlists found.") }
                     } else {
                         items(sortedPlaylists, key = { it.ratingKey }) { playlist ->
                             val isPinned = playlist.ratingKey in pinnedKeys
-                            val borderMod = if (isPinned) {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = WristTunesPalette.Primary.copy(alpha = 0.42f),
-                                    shape = RoundedCornerShape(50)
-                                )
-                            } else {
-                                Modifier
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(
-                                        if (isPinned) WristTunesPalette.SurfaceElevated else WristTunesPalette.Surface
+                            FilledTonalButton(
+                                onClick = { onPlaylistClick(playlist) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onTogglePin(playlist)
+                                },
+                                colors = if (isPinned) {
+                                    ButtonDefaults.buttonColors(
+                                        containerColor = WristTunesPalette.SurfaceElevated,
+                                        contentColor = WristTunesPalette.OnSurface
                                     )
-                                    .then(borderMod)
-                                    .combinedClickable(
-                                        role = Role.Button,
-                                        onClick = { onPlaylistClick(playlist) },
-                                        onLongClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onTogglePin(playlist)
+                                } else {
+                                    ButtonDefaults.filledTonalButtonColors()
+                                },
+                                border = if (isPinned) {
+                                    BorderStroke(1.dp, WristTunesPalette.Primary.copy(alpha = 0.48f))
+                                } else {
+                                    null
+                                },
+                                icon = {
+                                    ArtworkThumb(
+                                        model = artworkUrlProvider(playlist.thumbPath),
+                                        contentDescription = null,
+                                        size = 38.dp,
+                                        fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                        containerColor = if (isPinned) {
+                                            Color.Black.copy(alpha = 0.48f)
+                                        } else {
+                                            WristTunesPalette.SurfaceElevated
+                                        },
+                                        fallbackIconTint = if (isPinned) {
+                                            WristTunesPalette.OnSurface.copy(alpha = 0.92f)
+                                        } else {
+                                            WristTunesPalette.OnSurfaceMuted
                                         }
                                     )
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ArtworkThumb(
-                                    model = artworkUrlProvider(playlist.thumbPath),
-                                    contentDescription = null,
-                                    size = 40.dp,
-                                    fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                    containerColor = if (isPinned) {
-                                        Color.Black.copy(alpha = 0.48f)
-                                    } else {
-                                        WristTunesPalette.SurfaceElevated
-                                    },
-                                    fallbackIconTint = if (isPinned) {
-                                        WristTunesPalette.OnSurface.copy(alpha = 0.92f)
-                                    } else {
-                                        WristTunesPalette.OnSurfaceMuted
-                                    }
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                },
+                                label = {
                                     Text(
                                         text = playlist.title,
-                                        style = MaterialTheme.typography.button,
-                                        color = WristTunesPalette.OnSurface,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                },
+                                secondaryLabel = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         if (isPinned) {
                                             Icon(
                                                 imageVector = Icons.Rounded.PushPin,
                                                 contentDescription = "Pinned",
                                                 tint = WristTunesPalette.Primary,
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(13.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Spacer(modifier = Modifier.width(3.dp))
                                         }
                                         Text(
                                             text = FormatUtils.formatTrackCount(playlist.trackCount),
-                                            style = MaterialTheme.typography.caption2,
-                                            color = WristTunesPalette.OnSurfaceMuted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }
-                            }
+                                },
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+                            )
                         }
                     }
                 }
@@ -209,7 +200,8 @@ fun AlbumsScreen(
     onShuffleCollection: ((List<MediaAlbum>) -> Unit)? = null,
     onPlayCollection: ((List<MediaAlbum>) -> Unit)? = null
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val scope = rememberCoroutineScope()
     var showJumpDialog by remember { mutableStateOf(false) }
     val hasActionRow = onShuffleCollection != null || onPlayCollection != null
@@ -222,51 +214,72 @@ fun AlbumsScreen(
             AlphabetIndexer.buildTargets(loaded.map { it.title }, headerOffset = offset)
         }
     }
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text(headerTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             when (state) {
-                UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem() }
-                is UiLoadState.Error -> item { ErrorStateItem(state.message, onAction = onRetry) }
+                UiLoadState.Idle, UiLoadState.Loading -> item(key = "loading") { LoadingStateItem() }
+                is UiLoadState.Error -> item(key = "error") { ErrorStateItem(state.message, onAction = onRetry) }
                 is UiLoadState.Loaded -> {
                     if (state.data.isEmpty()) {
-                        item { EmptyStateItem("No albums found.") }
+                        item(key = "empty") { EmptyStateItem("No albums found.") }
                     } else {
                         if (hasActionRow) {
-                            item {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                    verticalAlignment = Alignment.CenterVertically
+                            item(key = "album_actions") {
+                                val shuffleInteraction = remember { MutableInteractionSource() }
+                                val playInteraction = remember { MutableInteractionSource() }
+                                ButtonGroup(
+                                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
+                                        .padding(vertical = 2.dp),
+                                    spacing = 6.dp,
+                                    contentPadding = PaddingValues(horizontal = 4.dp)
                                 ) {
                                     if (onShuffleCollection != null) {
-                                        Chip(
+                                        FilledIconButton(
                                             onClick = { onShuffleCollection(state.data) },
-                                            label = {
-                                                Text("Shuffle", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            },
-                                            icon = {
+                                            interactionSource = shuffleInteraction,
+                                            modifier = Modifier
+                                                .weight(1.35f)
+                                                .animateWidth(shuffleInteraction)
+                                                .height(44.dp)
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
                                                 Icon(
                                                     imageVector = PlayerIcons.Shuffle,
                                                     contentDescription = "Shuffle",
                                                     modifier = Modifier.size(18.dp)
                                                 )
-                                            },
-                                            colors = ChipDefaults.primaryChipColors(),
-                                            modifier = Modifier.heightIn(min = 42.dp)
-                                        )
+                                                Text(
+                                                    text = "Shuffle",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                     if (onPlayCollection != null) {
-                                        Button(
+                                        FilledTonalIconButton(
                                             onClick = { onPlayCollection(state.data) },
-                                            colors = ButtonDefaults.secondaryButtonColors(),
-                                            modifier = Modifier.size(42.dp)
+                                            interactionSource = playInteraction,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .animateWidth(playInteraction)
+                                                .height(44.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.PlayArrow,
@@ -280,25 +293,29 @@ fun AlbumsScreen(
                         }
                         if (albumJumpTargets.isNotEmpty()) {
                             item(key = "album_jump_az") {
-                                CompactChip(
-                                    onClick = { showJumpDialog = true },
-                                    label = { Text("Jump A–Z", maxLines = 1) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SortByAlpha,
-                                            contentDescription = "Jump to letter",
-                                            tint = WristTunesPalette.Primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    colors = ChipDefaults.secondaryChipColors()
-                                )
+                                Box(
+                                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CompactButton(
+                                        onClick = { showJumpDialog = true },
+                                        colors = ButtonDefaults.filledTonalButtonColors(),
+                                        label = { Text("Jump A–Z", maxLines = 1) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SortByAlpha,
+                                                contentDescription = "Jump to letter",
+                                                tint = WristTunesPalette.Primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         }
                         items(state.data, key = { it.ratingKey }) { album ->
-                            Chip(
+                            FilledTonalButton(
                                 onClick = { onAlbumClick(album) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                                 label = {
                                     Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 },
@@ -313,11 +330,12 @@ fun AlbumsScreen(
                                     ArtworkThumb(
                                         model = artworkUrlProvider(album.thumbPath),
                                         contentDescription = null,
-                                        size = 40.dp,
+                                        size = 38.dp,
                                         fallbackIcon = Icons.Rounded.Album
                                     )
                                 },
-                                colors = ChipDefaults.secondaryChipColors()
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                             )
                         }
                     }
@@ -330,7 +348,7 @@ fun AlbumsScreen(
         targets = albumJumpTargets,
         onSelect = { target ->
             showJumpDialog = false
-            scope.launch { columnState.state.scrollToItem(target.itemIndex) }
+            scope.launch { listState.scrollToItem(target.itemIndex) }
         },
         onDismiss = { showJumpDialog = false }
     )
@@ -344,7 +362,8 @@ fun ArtistsScreen(
     onArtistClick: (MediaArtist) -> Unit,
     onShuffleAllLibrary: () -> Unit = {}
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val scope = rememberCoroutineScope()
     var showJumpDialog by remember { mutableStateOf(false) }
     val jumpTargets = remember(state) {
@@ -355,17 +374,23 @@ fun ArtistsScreen(
             AlphabetIndexer.buildTargets(loaded.map { it.title }, headerOffset = 3)
         }
     }
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Artists")
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
+                    Text("Artists", maxLines = 1)
                 }
             }
             item(key = "shuffle_all_library") {
-                Chip(
+                Button(
                     onClick = onShuffleAllLibrary,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                     label = {
                         Text("Shuffle All", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
@@ -373,42 +398,50 @@ fun ArtistsScreen(
                         Text("Full library mix", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
-                        Icon(
-                            imageVector = PlayerIcons.Shuffle,
-                            contentDescription = "Shuffle all library tracks"
-                        )
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = PlayerIcons.Shuffle,
+                                contentDescription = "Shuffle all library tracks",
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     },
-                    colors = ChipDefaults.primaryChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
             if (jumpTargets.isNotEmpty()) {
                 item(key = "artist_jump_az") {
-                    CompactChip(
-                        onClick = { showJumpDialog = true },
-                        label = { Text("Jump A–Z", maxLines = 1) },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.SortByAlpha,
-                                contentDescription = "Jump to letter",
-                                tint = WristTunesPalette.Primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        colors = ChipDefaults.secondaryChipColors()
-                    )
+                    Box(
+                        modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CompactButton(
+                            onClick = { showJumpDialog = true },
+                            colors = ButtonDefaults.filledTonalButtonColors(),
+                            label = { Text("Jump A–Z", maxLines = 1) },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.SortByAlpha,
+                                    contentDescription = "Jump to letter",
+                                    tint = WristTunesPalette.Primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
                 }
             }
             when (state) {
-                UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem() }
-                is UiLoadState.Error -> item { ErrorStateItem(state.message, onAction = onRetry) }
+                UiLoadState.Idle, UiLoadState.Loading -> item(key = "loading") { LoadingStateItem() }
+                is UiLoadState.Error -> item(key = "error") { ErrorStateItem(state.message, onAction = onRetry) }
                 is UiLoadState.Loaded -> {
                     if (state.data.isEmpty()) {
-                        item { EmptyStateItem("No artists found.") }
+                        item(key = "empty") { EmptyStateItem("No artists found.") }
                     } else {
                         items(state.data, key = { it.ratingKey }) { artist ->
-                            Chip(
+                            FilledTonalButton(
                                 onClick = { onArtistClick(artist) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                                 label = {
                                     Text(artist.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 },
@@ -416,11 +449,12 @@ fun ArtistsScreen(
                                     ArtworkThumb(
                                         model = artworkUrlProvider(artist.thumbPath),
                                         contentDescription = null,
-                                        size = 40.dp,
+                                        size = 38.dp,
                                         fallbackIcon = Icons.Rounded.Person
                                     )
                                 },
-                                colors = ChipDefaults.secondaryChipColors()
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                             )
                         }
                     }
@@ -433,7 +467,7 @@ fun ArtistsScreen(
         targets = jumpTargets,
         onSelect = { target ->
             showJumpDialog = false
-            scope.launch { columnState.state.scrollToItem(target.itemIndex) }
+            scope.launch { listState.scrollToItem(target.itemIndex) }
         },
         onDismiss = { showJumpDialog = false }
     )
@@ -447,51 +481,38 @@ private fun AlphabetJumpDialog(
     onDismiss: () -> Unit
 ) {
     if (!show || targets.isEmpty()) return
-    Dialog(showDialog = show, onDismissRequest = onDismiss) {
-        val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
-        val focusRequester = remember { FocusRequester() }
-        LaunchedEffect(show) {
-            if (show) {
-                try {
-                    focusRequester.requestFocus()
-                } catch (_: IllegalStateException) {
-                    // Focus target not attached yet.
-                }
-            }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(WristTunesPalette.Background)
-        ) {
-            FoundationScalingLazyColumn(
+    Dialog(visible = show, onDismissRequest = onDismiss) {
+        val listState = rememberTransformingLazyColumnState()
+        val transformationSpec = rememberTransformationSpec()
+        ScreenScaffold(
+            scrollState = listState,
+            contentPadding = PaddingValues(top = 24.dp, bottom = 36.dp, start = 16.dp, end = 16.dp)
+        ) { contentPadding ->
+            TransformingLazyColumn(
                 state = listState,
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxSize()
-                    .rotaryScrollable(
-                        behavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
-                        focusRequester = focusRequester
-                    ),
-                autoCentering = null,
-                anchorType = ScalingLazyListAnchorType.ItemStart,
-                rotaryScrollableBehavior = null,
-                contentPadding = PaddingValues(top = 24.dp, bottom = 36.dp, start = 16.dp, end = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .background(WristTunesPalette.Background)
             ) {
                 item(key = "hdr") {
-                    Text(
-                        text = "Jump to Letter",
-                        style = MaterialTheme.typography.title3,
-                        color = WristTunesPalette.Primary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
+                    ListHeader(
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                    ) {
+                        Text(
+                            text = "Jump to Letter",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = WristTunesPalette.Primary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
                 items(targets, key = { it.label }) { target ->
-                    Chip(
+                    FilledTonalButton(
                         onClick = { onSelect(target) },
-                        modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
                                 text = target.label,
@@ -499,11 +520,11 @@ private fun AlphabetJumpDialog(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         },
-                        colors = ChipDefaults.secondaryChipColors()
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }
-            PositionIndicator(scalingLazyListState = listState)
         }
     }
 }
@@ -531,16 +552,17 @@ fun TrackListScreen(
     isPinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
 
-    LaunchedEffect(columnState, state, pagination.hasMore, pagination.isLoadingMore, pagination.loadMoreError) {
+    LaunchedEffect(listState, state, pagination.hasMore, pagination.isLoadingMore, pagination.loadMoreError) {
         val loadedCount = (state as? UiLoadState.Loaded)?.data?.size ?: return@LaunchedEffect
         if (!pagination.hasMore || pagination.isLoadingMore || pagination.loadMoreError != null) {
             return@LaunchedEffect
         }
         snapshotFlow {
-            val layout = columnState.state.layoutInfo
-            layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val layout = listState.layoutInfo
+            layout.visibleItems.lastOrNull()?.index ?: 0
         }
             .distinctUntilChanged()
             .collect { lastVisible ->
@@ -551,38 +573,49 @@ fun TrackListScreen(
             }
     }
 
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
+                    Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
             }
 
             when (state) {
-                UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem() }
-                is UiLoadState.Error -> item { ErrorStateItem(state.message, onAction = onRetry) }
+                UiLoadState.Idle, UiLoadState.Loading -> item(key = "loading") { LoadingStateItem() }
+                is UiLoadState.Error -> item(key = "error") { ErrorStateItem(state.message, onAction = onRetry) }
                 is UiLoadState.Loaded -> {
                     val tracks = state.data
                     if (tracks.isEmpty()) {
-                        item { EmptyStateItem("No tracks found.") }
+                        item(key = "empty") { EmptyStateItem("No tracks found.") }
                     } else {
-                        item {
+                        item(key = "track_actions") {
                             val showDownloadAction = !isOfflineMode && onDownloadAll != null
                             val allLoadedDownloaded = isCollectionSynced ||
                                 (tracks.isNotEmpty() && tracks.all { it.ratingKey in downloadedKeys || it.isOfflineAvailable })
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                verticalAlignment = Alignment.CenterVertically
+                            val shuffleInteraction = remember { MutableInteractionSource() }
+                            val playInteraction = remember { MutableInteractionSource() }
+                            val downloadInteraction = remember { MutableInteractionSource() }
+                            ButtonGroup(
+                                modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
+                                    .padding(vertical = 2.dp),
+                                spacing = 6.dp,
+                                contentPadding = PaddingValues(horizontal = 4.dp)
                             ) {
-                                // Prominent primary-accented Shuffle button.
-                                Button(
+                                FilledIconButton(
                                     onClick = { onShufflePlay(tracks) },
-                                    colors = ButtonDefaults.primaryButtonColors(),
-                                    modifier = Modifier.size(46.dp)
+                                    interactionSource = shuffleInteraction,
+                                    modifier = Modifier
+                                        .weight(1.15f)
+                                        .animateWidth(shuffleInteraction)
+                                        .height(46.dp)
                                 ) {
                                     Icon(
                                         imageVector = PlayerIcons.Shuffle,
@@ -590,32 +623,30 @@ fun TrackListScreen(
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
-                                Button(
+                                FilledTonalIconButton(
                                     onClick = { onPlayTrack(tracks, 0) },
-                                    colors = ButtonDefaults.secondaryButtonColors(),
-                                    modifier = Modifier.size(42.dp)
+                                    interactionSource = playInteraction,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .animateWidth(playInteraction)
+                                        .height(46.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = "Play All",
+                                        tint = WristTunesPalette.OnSurface,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
                                 if (showDownloadAction) {
                                     Box(
-                                        modifier = Modifier.size(48.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .animateWidth(downloadInteraction)
+                                            .height(46.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        if (downloadState.isDownloading) {
-                                            CircularProgressIndicator(
-                                                progress = downloadState.activeProgress.coerceIn(0f, 1f),
-                                                indicatorColor = WristTunesPalette.Primary,
-                                                trackColor = WristTunesPalette.SurfaceElevated,
-                                                strokeWidth = 2.dp,
-                                                modifier = Modifier.size(46.dp)
-                                            )
-                                        }
-                                        Button(
+                                        FilledTonalIconButton(
                                             onClick = {
                                                 if (allLoadedDownloaded && onSyncChanges != null) {
                                                     onSyncChanges(tracks)
@@ -623,8 +654,8 @@ fun TrackListScreen(
                                                     onDownloadAll(tracks)
                                                 }
                                             },
-                                            colors = ButtonDefaults.secondaryButtonColors(),
-                                            modifier = Modifier.size(if (downloadState.isDownloading) 38.dp else 42.dp)
+                                            interactionSource = downloadInteraction,
+                                            modifier = Modifier.fillMaxSize()
                                         ) {
                                             Icon(
                                                 imageVector = if (allLoadedDownloaded) {
@@ -642,7 +673,18 @@ fun TrackListScreen(
                                                 } else {
                                                     WristTunesPalette.OnSurface
                                                 },
-                                                modifier = Modifier.size(19.dp)
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        if (downloadState.isDownloading) {
+                                            CircularProgressIndicator(
+                                                progress = { downloadState.activeProgress.coerceIn(0f, 1f) },
+                                                colors = ProgressIndicatorDefaults.colors(
+                                                    indicatorColor = WristTunesPalette.Primary,
+                                                    trackColor = WristTunesPalette.SurfaceElevated
+                                                ),
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(46.dp)
                                             )
                                         }
                                     }
@@ -652,39 +694,43 @@ fun TrackListScreen(
 
                         if (onTogglePin != null) {
                             item(key = "pin_toggle") {
-                                CompactChip(
-                                    onClick = onTogglePin,
-                                    label = {
-                                        Text(
-                                            text = if (isPinned) "Pinned" else "Pin to top",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PushPin,
-                                            contentDescription = if (isPinned) "Unpin playlist" else "Pin playlist",
-                                            tint = if (isPinned) WristTunesPalette.Primary else WristTunesPalette.OnSurfaceMuted,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    },
-                                    colors = ChipDefaults.secondaryChipColors()
-                                )
+                                Box(
+                                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CompactButton(
+                                        onClick = onTogglePin,
+                                        colors = ButtonDefaults.filledTonalButtonColors(),
+                                        label = {
+                                            Text(
+                                                text = if (isPinned) "Pinned" else "Pin to top",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PushPin,
+                                                contentDescription = if (isPinned) "Unpin playlist" else "Pin playlist",
+                                                tint = if (isPinned) WristTunesPalette.Primary else WristTunesPalette.OnSurfaceMuted,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         }
 
                         if (pagination.totalCount != null && pagination.totalCount > tracks.size) {
-                            item {
+                            item(key = "pagination_hint") {
                                 Text(
                                     text = "${FormatUtils.formatCount(tracks.size)}/${FormatUtils.formatCount(pagination.totalCount)} · Hold track",
-                                    style = MaterialTheme.typography.caption3,
+                                    style = MaterialTheme.typography.bodyExtraSmall,
                                     color = WristTunesPalette.OnSurfaceMuted,
                                     textAlign = TextAlign.Center,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
+                                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
                                         .padding(horizontal = 12.dp, vertical = 2.dp)
                                 )
                             }
@@ -714,7 +760,9 @@ fun TrackListScreen(
                                     { onTrackLongClick(track) }
                                 } else {
                                     null
-                                }
+                                },
+                                transformation = SurfaceTransformation(transformationSpec),
+                                modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                             )
                         }
 
@@ -738,7 +786,6 @@ fun TrackListScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrackRow(
     track: MediaTrack,
@@ -746,44 +793,36 @@ private fun TrackRow(
     isSaved: Boolean,
     isOfflineMode: Boolean,
     onPlayClick: () -> Unit,
+    transformation: SurfaceTransformation,
+    modifier: Modifier = Modifier,
     ratingState: TrackRatingState = TrackRatingState.UNRATED,
     onLongPress: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
     val duration = FormatUtils.formatDuration(track.durationMs)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(50))
-            .background(WristTunesPalette.Surface)
-            .combinedClickable(
-                role = Role.Button,
-                onClick = onPlayClick,
-                onLongClick = onLongPress?.let { handler ->
-                    {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        handler()
-                    }
-                }
+    FilledTonalButton(
+        onClick = onPlayClick,
+        onLongClick = onLongPress?.let { handler ->
+            {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                handler()
+            }
+        },
+        icon = {
+            ArtworkThumb(
+                model = thumbModel,
+                contentDescription = null,
+                size = 30.dp
             )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ArtworkThumb(
-            model = thumbModel,
-            contentDescription = null,
-            size = 28.dp
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        },
+        label = {
             Text(
                 text = track.title,
-                style = MaterialTheme.typography.button,
-                color = WristTunesPalette.OnSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        },
+        secondaryLabel = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (ratingState) {
                     TrackRatingState.LIKED -> {
@@ -810,18 +849,18 @@ private fun TrackRow(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = "Offline",
                         tint = WristTunesPalette.Primary,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(11.dp)
                     )
                     Spacer(modifier = Modifier.width(3.dp))
                 }
                 Text(
                     text = "${track.artist} · $duration",
-                    style = MaterialTheme.typography.caption2,
-                    color = WristTunesPalette.OnSurfaceMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-    }
+        },
+        transformation = transformation,
+        modifier = modifier
+    )
 }

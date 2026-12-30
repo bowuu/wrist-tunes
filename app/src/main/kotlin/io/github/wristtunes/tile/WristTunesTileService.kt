@@ -22,7 +22,8 @@ import androidx.wear.protolayout.types.LayoutColor
 import androidx.wear.protolayout.types.layoutString
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders
-import com.google.android.horologist.tiles.SuspendingTileService
+import androidx.wear.tiles.TileService
+import com.google.common.util.concurrent.ListenableFuture
 import io.github.wristtunes.MainActivity
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.complication.NowPlayingSnapshot
@@ -31,7 +32,12 @@ import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.playback.PlaybackService
 import io.github.wristtunes.playback.PlaybackUiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.guava.future
 
 data class TilePlaylistItem(
     val playlistKey: String,
@@ -116,19 +122,27 @@ internal object TileHeaderTitleResolver {
  * - Row 1: `[Shuffle]` (zero-network offline shuffle) & `[Radio]` (1-tap Library Radio)
  * - Row 2: Up to 2 top pinned playlists (falling back to recent downloaded playlists or Downloaded hub)
  */
-class WristTunesTileService : SuspendingTileService() {
+class WristTunesTileService : TileService() {
 
     private val app by lazy { application as WristTunesApp }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    override suspend fun resourcesRequest(
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onTileResourcesRequest(
         requestParams: RequestBuilders.ResourcesRequest
-    ): ResourceBuilders.Resources = ResourceBuilders.Resources.Builder()
-        .setVersion(RESOURCES_VERSION)
-        .build()
+    ): ListenableFuture<ResourceBuilders.Resources> = serviceScope.future(Dispatchers.Default) {
+        ResourceBuilders.Resources.Builder()
+            .setVersion(RESOURCES_VERSION)
+            .build()
+    }
 
-    override suspend fun tileRequest(
+    override fun onTileRequest(
         requestParams: RequestBuilders.TileRequest
-    ): TileBuilders.Tile {
+    ): ListenableFuture<TileBuilders.Tile> = serviceScope.future(Dispatchers.IO) {
         // Check the synchronous in-memory snapshot first so passive tile refreshes avoid
         // unnecessary playback-state reads and never trigger PlaybackService startup.
         val snapshot = NowPlayingSnapshotHolder.get()
@@ -158,14 +172,14 @@ class WristTunesTileService : SuspendingTileService() {
         }
 
         val root = buildTileLayout(
-            context = this,
+            context = this@WristTunesTileService,
             deviceParams = requestParams.deviceConfiguration,
             headerLabel = headerLabel,
             topPlaylists = topPlaylists,
             accentColor = settings.accentColor
         )
 
-        return TileBuilders.Tile.Builder()
+        TileBuilders.Tile.Builder()
             .setResourcesVersion(RESOURCES_VERSION)
             .setFreshnessIntervalMillis(FRESHNESS_MS)
             .setTileTimeline(
@@ -198,12 +212,13 @@ class WristTunesTileService : SuspendingTileService() {
             onPrimaryContainer = LayoutColor(accentColor.onContainerArgb.toInt()),
             secondary = LayoutColor(accentColor.primaryArgb.toInt()),
             onSecondary = LayoutColor(accentColor.onPrimaryArgb.toInt()),
-            secondaryContainer = LayoutColor(0xFF1F2A33.toInt()),
-            onSecondaryContainer = LayoutColor(0xFFF8FAFC.toInt()),
-            surfaceContainer = LayoutColor(0xFF161D24.toInt()),
-            surfaceContainerHigh = LayoutColor(0xFF1F2A33.toInt()),
-            onSurface = LayoutColor(0xFFF8FAFC.toInt()),
-            onSurfaceVariant = LayoutColor(0xFF94A3B8.toInt()),
+            secondaryContainer = LayoutColor(0xFF212933.toInt()),
+            onSecondaryContainer = LayoutColor(0xFFF3F6FA.toInt()),
+            surfaceContainerLow = LayoutColor(0xFF10151A.toInt()),
+            surfaceContainer = LayoutColor(0xFF171D24.toInt()),
+            surfaceContainerHigh = LayoutColor(0xFF212933.toInt()),
+            onSurface = LayoutColor(0xFFF3F6FA.toInt()),
+            onSurfaceVariant = LayoutColor(0xFF9EAAB8.toInt()),
             background = LayoutColor(0xFF000000.toInt()),
             onBackground = LayoutColor(0xFFF8FAFC.toInt())
         )
@@ -224,12 +239,13 @@ class WristTunesTileService : SuspendingTileService() {
                     )
                 },
                 mainSlot = {
+                    val primaryRowHeightDp = if (deviceParams.screenHeightDp >= 210) 50f else 44f
                     LayoutElementBuilders.Column.Builder()
                         .setWidth(DimensionBuilders.expand())
                         .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
                         .addContent(
                             buttonGroup(
-                                height = DimensionBuilders.dp(48f),
+                                height = DimensionBuilders.dp(primaryRowHeightDp),
                                 spacing = 6f
                             ) {
                                 buttonGroupItem {
@@ -240,7 +256,7 @@ class WristTunesTileService : SuspendingTileService() {
                                             id = "shuffle_offline",
                                             action = TILE_ACTION_SHUFFLE_OFFLINE
                                         ),
-                                        filledPrimary = true
+                                        style = TileButtonStyle.PRIMARY
                                     )
                                 }
                                 buttonGroupItem {
@@ -251,7 +267,7 @@ class WristTunesTileService : SuspendingTileService() {
                                             id = "library_radio",
                                             action = TILE_ACTION_LIBRARY_RADIO
                                         ),
-                                        filledPrimary = false
+                                        style = TileButtonStyle.TONAL_ACCENT
                                     )
                                 }
                             }
@@ -309,7 +325,7 @@ class WristTunesTileService : SuspendingTileService() {
                             id = "open_downloaded",
                             action = TILE_ACTION_DOWNLOADED
                         ),
-                        filledPrimary = false
+                        style = TileButtonStyle.SURFACE
                     )
                 }
             }
@@ -329,49 +345,45 @@ class WristTunesTileService : SuspendingTileService() {
                             action = TILE_ACTION_PLAY_PLAYLIST,
                             playlistKey = playlist.playlistKey
                         ),
-                        filledPrimary = false
+                        style = TileButtonStyle.SURFACE
                     )
                 }
             }
         }
     }
 
+    private enum class TileButtonStyle { PRIMARY, TONAL_ACCENT, SURFACE }
+
     private fun MaterialScope.tileActionButton(
         label: String,
         clickable: ModifiersBuilders.Clickable,
-        filledPrimary: Boolean
-    ): LayoutElementBuilders.LayoutElement = textButton(
-        onClick = clickable,
-        width = DimensionBuilders.expand(),
-        height = DimensionBuilders.expand(),
-        colors = if (filledPrimary) {
-            ButtonColors(
-                containerColor = colorScheme.primary,
-                labelColor = colorScheme.onPrimary,
-                iconColor = colorScheme.onPrimary,
-                secondaryLabelColor = colorScheme.onPrimary
-            )
-        } else {
-            ButtonColors(
-                containerColor = colorScheme.surfaceContainerHigh,
-                labelColor = colorScheme.onSurface,
-                iconColor = colorScheme.onSurface,
-                secondaryLabelColor = colorScheme.onSurfaceVariant
-            )
-        },
-        labelContent = {
-            text(
-                text = label.layoutString,
-                typography = Typography.LABEL_SMALL,
-                color = if (filledPrimary) {
-                    colorScheme.onPrimary
-                } else {
-                    colorScheme.onSurface
-                },
-                maxLines = 1
-            )
+        style: TileButtonStyle
+    ): LayoutElementBuilders.LayoutElement {
+        val (container, content) = when (style) {
+            TileButtonStyle.PRIMARY -> colorScheme.primary to colorScheme.onPrimary
+            TileButtonStyle.TONAL_ACCENT -> colorScheme.primaryContainer to colorScheme.onPrimaryContainer
+            TileButtonStyle.SURFACE -> colorScheme.surfaceContainerHigh to colorScheme.onSurface
         }
-    )
+        return textButton(
+            onClick = clickable,
+            width = DimensionBuilders.expand(),
+            height = DimensionBuilders.expand(),
+            colors = ButtonColors(
+                containerColor = container,
+                labelColor = content,
+                iconColor = content,
+                secondaryLabelColor = content
+            ),
+            labelContent = {
+                text(
+                    text = label.layoutString,
+                    typography = Typography.LABEL_SMALL,
+                    color = content,
+                    maxLines = 1
+                )
+            }
+        )
+    }
 
     private fun launchClickable(
         context: Context,
@@ -407,7 +419,7 @@ class WristTunesTileService : SuspendingTileService() {
     }
 
     companion object {
-        private const val RESOURCES_VERSION = "3"
+        private const val RESOURCES_VERSION = "4"
         private const val FRESHNESS_MS = 15 * 60 * 1000L
 
         const val EXTRA_TILE_ACTION = "extra_tile_action"

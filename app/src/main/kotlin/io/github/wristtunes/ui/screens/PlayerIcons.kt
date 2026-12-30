@@ -22,7 +22,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.material.Icon
+import androidx.wear.compose.material3.Icon
 import io.github.wristtunes.data.model.RatingControlMode
 import io.github.wristtunes.data.model.TrackRatingState
 import kotlin.math.PI
@@ -30,13 +30,13 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Custom rounded-loop Repeat and smooth S-curve Shuffle vector icons matching Playkeys.
+ * Custom rounded-loop Repeat and smooth S-curve Shuffle vector icons.
  */
 object PlayerIcons {
 
     val Repeat: ImageVector by lazy {
         ImageVector.Builder(
-            name = "PlaykeysRepeat",
+            name = "WristTunesRepeat",
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,
             viewportWidth = 24f,
@@ -76,7 +76,7 @@ object PlayerIcons {
 
     val RepeatOne: ImageVector by lazy {
         ImageVector.Builder(
-            name = "PlaykeysRepeatOne",
+            name = "WristTunesRepeatOne",
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,
             viewportWidth = 24f,
@@ -127,7 +127,7 @@ object PlayerIcons {
 
     val Shuffle: ImageVector by lazy {
         ImageVector.Builder(
-            name = "PlaykeysShuffle",
+            name = "WristTunesShuffle",
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,
             viewportWidth = 24f,

@@ -2,16 +2,17 @@ package io.github.wristtunes.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -36,22 +37,23 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.material.Button
-import androidx.wear.compose.material.ButtonDefaults
-import androidx.wear.compose.material.Chip
-import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.CircularProgressIndicator
-import androidx.wear.compose.material.Icon
-import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.Text
-import androidx.wear.compose.material.dialog.Alert
-import androidx.wear.compose.material.dialog.Dialog
-import com.google.android.horologist.compose.layout.ScalingLazyColumn
-import com.google.android.horologist.compose.layout.ScreenScaffold
-import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
-import com.google.android.horologist.compose.material.ListHeaderDefaults
-import com.google.android.horologist.compose.material.ResponsiveListHeader
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.EdgeButton
+import androidx.wear.compose.material3.EdgeButtonSize
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.ui.state.OfflineStorageUiState
@@ -72,25 +74,57 @@ fun DownloadedScreen(
     onDeleteCollection: (String) -> Unit,
     onDeleteAll: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val overscrollEffect = rememberOverscrollEffect()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
     val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
     var confirmClearAll by remember { mutableStateOf(false) }
     var pendingDeleteCollection by remember { mutableStateOf<OfflineCollectionEntity?>(null) }
 
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Downloaded")
+    ScreenScaffold(
+        scrollState = listState,
+        overscrollEffect = overscrollEffect,
+        edgeButton = if (collections.isNotEmpty()) {
+            {
+                EdgeButton(
+                    onClick = {
+                        performWatchHaptic(view, isAmbient)
+                        onPlayAllOffline()
+                    },
+                    buttonSize = EdgeButtonSize.Medium
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Play All", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        } else {
+            {}
+        }
+    ) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
+                    Text("Downloaded", maxLines = 1)
                 }
             }
 
-            item {
+            item(key = "storage_summary") {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -102,13 +136,17 @@ fun DownloadedScreen(
                             }
                             append(" · ${FormatUtils.formatBytes(storage.availableBytes)} free")
                         },
-                        style = MaterialTheme.typography.caption2,
+                        style = MaterialTheme.typography.bodySmall,
                         color = WristTunesPalette.Primary,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Plays offline",
-                        style = MaterialTheme.typography.caption3,
+                        text = if (storage.trackCount > 0) {
+                            "${FormatUtils.formatTrackCount(storage.trackCount)} · Plays offline"
+                        } else {
+                            "Plays offline"
+                        },
+                        style = MaterialTheme.typography.bodyExtraSmall,
                         color = WristTunesPalette.OnSurfaceMuted,
                         textAlign = TextAlign.Center,
                         maxLines = 1
@@ -119,9 +157,8 @@ fun DownloadedScreen(
             if (downloadState.isDownloading) {
                 item(key = "active_sync") {
                     val syncCopy = OfflineSyncPillFormatter.format(downloadState)
-                    Chip(
+                    FilledTonalButton(
                         onClick = onCancelDownloads,
-                        modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
                                 text = syncCopy.title,
@@ -138,53 +175,37 @@ fun DownloadedScreen(
                         },
                         icon = {
                             Box(
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 CircularProgressIndicator(
-                                    progress = syncCopy.progress,
-                                    indicatorColor = WristTunesPalette.Secondary,
-                                    trackColor = WristTunesPalette.SurfaceElevated,
+                                    progress = { syncCopy.progress },
+                                    colors = ProgressIndicatorDefaults.colors(
+                                        indicatorColor = WristTunesPalette.Secondary,
+                                        trackColor = WristTunesPalette.SurfaceElevated
+                                    ),
                                     strokeWidth = 2.dp,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.size(24.dp)
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Cancel downloads",
                                     tint = WristTunesPalette.Secondary,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                             }
                         },
-                        colors = ChipDefaults.secondaryChipColors()
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }
 
             if (collections.isEmpty()) {
-                item {
-                    EmptyStateItem(
-                        "No downloads yet. Save a playlist or album."
-                    )
+                item(key = "empty") {
+                    EmptyStateItem("No downloads yet. Save a playlist or album.")
                 }
             } else {
-                item {
-                    Chip(
-                        onClick = onPlayAllOffline,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Play All Offline", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        secondaryLabel = {
-                            Text(
-                                text = FormatUtils.formatTrackCount(storage.trackCount),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        icon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
-                        colors = ChipDefaults.primaryChipColors()
-                    )
-                }
-
                 items(collections, key = { it.collectionKey }) { item ->
                     val fallbackIcon = when (item.type) {
                         "album" -> Icons.Rounded.Album
@@ -204,17 +225,17 @@ fun DownloadedScreen(
                     } else {
                         "${item.subtitle} · ${item.trackCount}"
                     }
-                    val actionTouchSize = if (isCompactRound) 32.dp else 36.dp
-                    val actionCircleSize = if (isCompactRound) 28.dp else 32.dp
+                    val actionTouchSize = if (isCompactRound) 30.dp else 32.dp
+                    val actionCircleSize = if (isCompactRound) 26.dp else 28.dp
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Chip(
+                        FilledTonalButton(
                             onClick = { onOpenCollection(item) },
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            contentPadding = PaddingValues(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                             label = {
                                 Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
@@ -229,14 +250,13 @@ fun DownloadedScreen(
                                 ArtworkThumb(
                                     model = localThumb,
                                     contentDescription = null,
-                                    size = 28.dp,
+                                    size = 24.dp,
                                     fallbackIcon = fallbackIcon
                                 )
-                            },
-                            colors = ChipDefaults.secondaryChipColors()
+                            }
                         )
                         if (canSync && (item.type == "playlist" || item.type == "album")) {
-                            Spacer(modifier = Modifier.width(3.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
                             Box(
                                 modifier = Modifier
                                     .size(actionTouchSize)
@@ -292,20 +312,22 @@ fun DownloadedScreen(
                     }
                 }
 
-                item {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Chip(
+                item(key = "delete_all") {
+                    FilledTonalButton(
                         onClick = { confirmClearAll = true },
-                        modifier = Modifier.fillMaxWidth(),
                         label = { Text("Delete All", maxLines = 1, color = WristTunesPalette.Error) },
                         icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteForever,
-                                contentDescription = null,
-                                tint = WristTunesPalette.Error
-                            )
+                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteForever,
+                                    contentDescription = null,
+                                    tint = WristTunesPalette.Error,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         },
-                        colors = ChipDefaults.secondaryChipColors()
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }
@@ -313,75 +335,28 @@ fun DownloadedScreen(
     }
 
     val toDelete = pendingDeleteCollection
-    Dialog(showDialog = toDelete != null, onDismissRequest = { pendingDeleteCollection = null }) {
-        Alert(
-            title = {
-                Text(
-                    text = "Remove ${toDelete?.title.orEmpty()}?",
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            negativeButton = {
-                Button(
-                    onClick = { pendingDeleteCollection = null },
-                    colors = ButtonDefaults.secondaryButtonColors()
-                ) {
-                    Text("No")
-                }
-            },
-            positiveButton = {
-                Button(
-                    onClick = {
-                        val key = toDelete?.collectionKey
-                        pendingDeleteCollection = null
-                        if (key != null) onDeleteCollection(key)
-                    },
-                    colors = ButtonDefaults.buttonColors(backgroundColor = WristTunesPalette.Error)
-                ) {
-                    Text("Remove", color = WristTunesPalette.OnError)
-                }
-            }
-        ) {
-            Text(
-                text = "Removes unshared offline tracks.",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.caption2,
-                color = WristTunesPalette.OnSurfaceMuted
-            )
-        }
-    }
+    WatchConfirmAlertDialog(
+        show = toDelete != null,
+        title = "Remove ${toDelete?.title.orEmpty()}?",
+        message = "Removes unshared offline tracks.",
+        destructive = true,
+        onConfirm = {
+            val key = toDelete?.collectionKey
+            pendingDeleteCollection = null
+            if (key != null) onDeleteCollection(key)
+        },
+        onDismiss = { pendingDeleteCollection = null }
+    )
 
-    Dialog(showDialog = confirmClearAll, onDismissRequest = { confirmClearAll = false }) {
-        Alert(
-            title = { Text("Delete all downloads?", textAlign = TextAlign.Center) },
-            negativeButton = {
-                Button(
-                    onClick = { confirmClearAll = false },
-                    colors = ButtonDefaults.secondaryButtonColors()
-                ) {
-                    Text("No")
-                }
-            },
-            positiveButton = {
-                Button(
-                    onClick = {
-                        confirmClearAll = false
-                        onDeleteAll()
-                    },
-                    colors = ButtonDefaults.buttonColors(backgroundColor = WristTunesPalette.Error)
-                ) {
-                    Text("Yes", color = WristTunesPalette.OnError)
-                }
-            }
-        ) {
-            Text(
-                text = "Removes all offline tracks.",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.caption2,
-                color = WristTunesPalette.OnSurfaceMuted
-            )
-        }
-    }
+    WatchConfirmAlertDialog(
+        show = confirmClearAll,
+        title = "Delete all downloads?",
+        message = "Removes all offline tracks.",
+        destructive = true,
+        onConfirm = {
+            confirmClearAll = false
+            onDeleteAll()
+        },
+        onDismiss = { confirmClearAll = false }
+    )
 }

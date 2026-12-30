@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,17 +28,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.material.Chip
-import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.CircularProgressIndicator
-import androidx.wear.compose.material.Icon
-import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.Text
-import com.google.android.horologist.compose.layout.ScalingLazyColumn
-import com.google.android.horologist.compose.layout.ScreenScaffold
-import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
-import com.google.android.horologist.compose.material.ListHeaderDefaults
-import com.google.android.horologist.compose.material.ResponsiveListHeader
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import io.github.wristtunes.R
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.offline.DownloadQueueState
@@ -67,12 +70,20 @@ fun HomeScreen(
     onOpenAuth: () -> Unit,
     onCancelDownloads: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
 
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "home_header") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -85,18 +96,18 @@ fun HomeScreen(
                         )
                         Text(
                             text = "WristTunes",
-                            style = MaterialTheme.typography.title3,
-                            color = WristTunesPalette.Primary
+                            style = MaterialTheme.typography.titleMedium,
+                            color = WristTunesPalette.Primary,
+                            maxLines = 1
                         )
                     }
                 }
             }
 
             if (playbackState.hasActiveItem) {
-                item {
-                    Chip(
+                item(key = "now_playing") {
+                    Button(
                         onClick = onOpenPlayer,
-                        modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
                                 text = playbackState.title,
@@ -120,7 +131,7 @@ fun HomeScreen(
                         icon = {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(32.dp)
                                     .clip(RoundedCornerShape(8.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -128,29 +139,17 @@ fun HomeScreen(
                                     ArtworkThumb(
                                         model = playbackState.artworkModel,
                                         contentDescription = null,
-                                        size = 34.dp,
+                                        size = 32.dp,
                                         fallbackIcon = if (playbackState.isPlaying) {
                                             Icons.Rounded.GraphicEq
                                         } else {
                                             Icons.Rounded.Pause
                                         }
                                     )
-                                }
-                                if (playbackState.artworkModel == null) {
-                                    Icon(
-                                        imageVector = if (playbackState.isPlaying) {
-                                            Icons.Rounded.GraphicEq
-                                        } else {
-                                            Icons.Rounded.Pause
-                                        },
-                                        contentDescription = "Now Playing",
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                } else {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
-                                            .size(15.dp)
+                                            .size(14.dp)
                                             .clip(CircleShape)
                                             .background(WristTunesPalette.Primary),
                                         contentAlignment = Alignment.Center
@@ -163,23 +162,33 @@ fun HomeScreen(
                                             },
                                             contentDescription = if (playbackState.isPlaying) "Playing" else "Paused",
                                             tint = WristTunesPalette.OnPrimary,
-                                            modifier = Modifier.size(10.dp)
+                                            modifier = Modifier.size(9.dp)
                                         )
                                     }
+                                } else {
+                                    Icon(
+                                        imageVector = if (playbackState.isPlaying) {
+                                            Icons.Rounded.GraphicEq
+                                        } else {
+                                            Icons.Rounded.Pause
+                                        },
+                                        contentDescription = "Now Playing",
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
                             }
                         },
-                        colors = ChipDefaults.primaryChipColors()
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }
 
             if (downloadState.isDownloading) {
-                item {
+                item(key = "active_sync") {
                     val syncCopy = OfflineSyncPillFormatter.format(downloadState)
-                    Chip(
+                    FilledTonalButton(
                         onClick = onCancelDownloads,
-                        modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
                                 text = syncCopy.title,
@@ -196,57 +205,63 @@ fun HomeScreen(
                         },
                         icon = {
                             Box(
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 CircularProgressIndicator(
-                                    progress = syncCopy.progress,
-                                    indicatorColor = WristTunesPalette.Secondary,
-                                    trackColor = WristTunesPalette.SurfaceElevated,
+                                    progress = { syncCopy.progress },
+                                    colors = ProgressIndicatorDefaults.colors(
+                                        indicatorColor = WristTunesPalette.Secondary,
+                                        trackColor = WristTunesPalette.SurfaceElevated
+                                    ),
                                     strokeWidth = 2.dp,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.size(24.dp)
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Cancel downloads",
                                     tint = WristTunesPalette.Secondary,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                             }
                         },
-                        colors = ChipDefaults.secondaryChipColors()
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }
 
             // Downloaded is ALWAYS accessible first and works 100% offline.
-            item {
-                Chip(
+            item(key = "downloaded") {
+                FilledTonalButton(
                     onClick = onOpenDownloaded,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Downloaded", maxLines = 1) },
+                    label = { Text("Downloaded", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = if (offlineTrackCount > 0) "$offlineTrackCount offline" else "Offline ready",
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.DownloadDone,
-                            contentDescription = null,
-                            tint = WristTunesPalette.Primary
-                        )
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.DownloadDone,
+                                contentDescription = null,
+                                tint = WristTunesPalette.Primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     },
-                    colors = ChipDefaults.secondaryChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             if (!settings.hasServerCredentials) {
-                item {
-                    Chip(
+                item(key = "connect_server") {
+                    FilledTonalButton(
                         onClick = onOpenAuth,
-                        modifier = Modifier.fillMaxWidth(),
                         label = { Text("Connect Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
                             Text(
@@ -256,22 +271,25 @@ fun HomeScreen(
                             )
                         },
                         icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Link,
-                                contentDescription = null,
-                                tint = WristTunesPalette.Secondary
-                            )
+                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Link,
+                                    contentDescription = null,
+                                    tint = WristTunesPalette.Secondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         },
-                        colors = ChipDefaults.secondaryChipColors()
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }
 
-            item {
-                Chip(
+            item(key = "search") {
+                FilledTonalButton(
                     onClick = onOpenSearch,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Search", maxLines = 1) },
+                    label = { Text("Search", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = if (settings.hasServerCredentials) "Library & voice" else "Offline tracks",
@@ -280,20 +298,23 @@ fun HomeScreen(
                         )
                     },
                     icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = WristTunesPalette.Primary
-                        )
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = WristTunesPalette.Primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     },
-                    colors = ChipDefaults.secondaryChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
-            item {
-                Chip(
+            item(key = "radios") {
+                FilledTonalButton(
                     onClick = onOpenRadios,
-                    modifier = Modifier.fillMaxWidth(),
                     enabled = settings.hasServerCredentials,
                     label = { Text("Radios & Mixes", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
@@ -304,64 +325,99 @@ fun HomeScreen(
                         )
                     },
                     icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Radio,
-                            contentDescription = null,
-                            tint = WristTunesPalette.Secondary
-                        )
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Radio,
+                                contentDescription = null,
+                                tint = WristTunesPalette.Secondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     },
-                    colors = ChipDefaults.secondaryChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
-            item {
-                Chip(
+            item(key = "playlists") {
+                FilledTonalButton(
                     onClick = onOpenPlaylists,
-                    modifier = Modifier.fillMaxWidth(),
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Playlists", maxLines = 1) },
-                    icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    label = { Text("Playlists", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
-            item {
-                Chip(
+            item(key = "recently_played") {
+                FilledTonalButton(
                     onClick = onOpenRecentlyPlayed,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Recently Played", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    icon = { Icon(Icons.Rounded.History, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
-            item {
-                Chip(
+            item(key = "recently_added") {
+                FilledTonalButton(
                     onClick = onOpenRecentlyAdded,
-                    modifier = Modifier.fillMaxWidth(),
                     enabled = settings.hasServerCredentials,
                     label = { Text("Recently Added", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Album,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
-            item {
-                Chip(
+            item(key = "artists") {
+                FilledTonalButton(
                     onClick = onOpenArtists,
-                    modifier = Modifier.fillMaxWidth(),
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Artists", maxLines = 1) },
-                    icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    label = { Text("Artists", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
-            item {
-                Chip(
+            item(key = "settings") {
+                FilledTonalButton(
                     onClick = onOpenSettings,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Settings", maxLines = 1) },
+                    label = { Text("Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = if (settings.hasServerCredentials) {
@@ -369,19 +425,28 @@ fun HomeScreen(
                             } else {
                                 "Offline mode"
                             },
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
-                    icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             if (availableUpdate != null) {
-                item {
-                    Chip(
+                item(key = "update_available") {
+                    FilledTonalButton(
                         onClick = onOpenUpdates,
-                        modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
                                 text = "Update v${availableUpdate.versionName}",
@@ -397,13 +462,17 @@ fun HomeScreen(
                             )
                         },
                         icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.SystemUpdate,
-                                contentDescription = null,
-                                tint = WristTunesPalette.Primary
-                            )
+                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = WristTunesPalette.Primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         },
-                        colors = ChipDefaults.secondaryChipColors()
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }

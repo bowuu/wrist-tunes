@@ -73,9 +73,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.material.CircularProgressIndicator
-import androidx.wear.compose.material.Icon
-import androidx.wear.compose.material.Text
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.Text
 import io.github.wristtunes.data.model.ProgressRingStyle
 import io.github.wristtunes.playback.PlaybackPositionState
 import io.github.wristtunes.ui.theme.WristTunesPalette
@@ -463,8 +464,10 @@ internal fun PlayerCircularPlayButton(
                 arcStrokeWidth
             }
             CircularProgressIndicator(
-                indicatorColor = primaryColor,
-                trackColor = Color.Transparent,
+                colors = ProgressIndicatorDefaults.colors(
+                    indicatorColor = primaryColor,
+                    trackColor = Color.Transparent
+                ),
                 strokeWidth = indicatorStroke,
                 modifier = Modifier.size(ringOuterDiameter)
             )

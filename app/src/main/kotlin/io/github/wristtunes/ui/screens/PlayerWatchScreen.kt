@@ -1,6 +1,9 @@
 package io.github.wristtunes.ui.screens
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BluetoothAudio
@@ -29,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,13 +64,15 @@ import androidx.wear.compose.foundation.AmbientMode
 import androidx.wear.compose.foundation.LocalAmbientModeManager
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
-import androidx.wear.compose.material.HorizontalPageIndicator
-import androidx.wear.compose.material.Icon
-import androidx.wear.compose.material.PageIndicatorState
-import androidx.wear.compose.material.Text
-import com.google.android.horologist.audio.AudioOutput
-import com.google.android.horologist.audio.ui.VolumePositionIndicator
-import com.google.android.horologist.audio.ui.VolumeUiState
+import androidx.wear.compose.material3.AnimatedPage
+import androidx.wear.compose.material3.HorizontalPageIndicator
+import androidx.wear.compose.material3.HorizontalPagerScaffold
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.LevelIndicator
+import androidx.wear.compose.material3.LevelIndicatorDefaults
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.TimeText
 import io.github.wristtunes.data.model.PlayerBackgroundMode
 import io.github.wristtunes.data.model.ProgressRingStyle
 import io.github.wristtunes.data.model.RatingControlMode
@@ -75,8 +82,10 @@ import io.github.wristtunes.playback.PlaybackPositionState
 import io.github.wristtunes.playback.PlaybackUiState
 import io.github.wristtunes.playback.QueueItemUi
 import io.github.wristtunes.playback.SleepTimerState
+import io.github.wristtunes.playback.WatchAudioOutput
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -124,85 +133,77 @@ fun PlayerWatchScreen(
         onNowPlayingVisibleChanged(isUiActive && !isAmbient && pagerState.currentPage == 0)
     }
 
-    val pageIndicatorState = remember(pagerState) {
-        object : PageIndicatorState {
-            override val selectedPage: Int
-                get() = pagerState.currentPage
-            override val pageOffset: Float
-                get() = pagerState.currentPageOffsetFraction
-            override val pageCount: Int
-                get() = pagerState.pageCount
+    HorizontalPagerScaffold(
+        pagerState = pagerState,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        pageIndicator = {
+            if (!isAmbient) {
+                HorizontalPageIndicator(
+                    pagerState = pagerState,
+                    selectedColor = WristTunesPalette.Primary,
+                    unselectedColor = Color.White.copy(alpha = 0.28f)
+                )
+            }
         }
-    }
-
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    ) {
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = !isAmbient,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            if (page == 0) {
-                NowPlayingPage(
-                    playbackState = playbackState,
-                    positionState = positionState,
-                    currentRatingState = currentRatingState,
-                    isPageActive = isUiActive && pagerState.currentPage == 0,
-                    isUiActive = isUiActive,
-                    isAuthReady = isAuthReady,
-                    hasActiveOverlay = hasActiveOverlay,
-                    isAmbient = isAmbient,
-                    isLowBitAmbient = isLowBitAmbient,
-                    backgroundMode = backgroundMode,
-                    progressRingStyle = progressRingStyle,
-                    ratingControlMode = ratingControlMode,
-                    audioRoutingGuard = audioRoutingGuard,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onSeekTo = onSeekTo,
-                    onSkipPrevious = onSkipPrevious,
-                    onSkipNext = onSkipNext,
-                    onOpenOutputPicker = onOpenOutputPicker,
-                    onCycleRating = onCycleRating,
-                    onOpenQueuePage = { scope.launch { pagerState.animateScrollToPage(1) } },
-                    onOpenTrackActions = onOpenTrackActions
-                )
-            } else {
-                UpNextQueuePage(
-                    queueItems = queueItems,
-                    currentQueueIndex = currentQueueIndex,
-                    downloadedKeys = downloadedKeys,
-                    isPageActive = isUiActive && pagerState.currentPage == 1,
-                    hasActiveOverlay = hasActiveOverlay,
-                    isAmbient = isAmbient,
-                    isLowBitAmbient = isLowBitAmbient,
-                    onJumpToIndex = { index ->
-                        onJumpToQueueIndex(index)
-                        scope.launch { pagerState.animateScrollToPage(0) }
-                    },
-                    onRemoveIndex = onRemoveQueueIndex,
-                    hasActiveItem = playbackState.hasActiveItem,
-                    shuffleEnabled = playbackState.shuffleEnabled,
-                    repeatMode = playbackState.repeatMode,
-                    isCurrentDownloaded = isCurrentDownloaded || playbackState.isOfflineTrack,
-                    sleepTimerState = sleepTimerState,
-                    onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat,
-                    onOpenSleepTimer = onOpenSleepTimer,
-                    onDownloadCurrent = onDownloadCurrent
-                )
+            AnimatedPage(pageIndex = page, pagerState = pagerState) {
+                if (page == 0) {
+                    NowPlayingPage(
+                        playbackState = playbackState,
+                        positionState = positionState,
+                        currentRatingState = currentRatingState,
+                        isPageActive = isUiActive && pagerState.currentPage == 0,
+                        isUiActive = isUiActive,
+                        isAuthReady = isAuthReady,
+                        hasActiveOverlay = hasActiveOverlay,
+                        isAmbient = isAmbient,
+                        isLowBitAmbient = isLowBitAmbient,
+                        backgroundMode = backgroundMode,
+                        progressRingStyle = progressRingStyle,
+                        ratingControlMode = ratingControlMode,
+                        audioRoutingGuard = audioRoutingGuard,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSeekTo = onSeekTo,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onOpenOutputPicker = onOpenOutputPicker,
+                        onCycleRating = onCycleRating,
+                        onOpenQueuePage = { scope.launch { pagerState.animateScrollToPage(1) } },
+                        onOpenTrackActions = onOpenTrackActions
+                    )
+                } else {
+                    UpNextQueuePage(
+                        queueItems = queueItems,
+                        currentQueueIndex = currentQueueIndex,
+                        downloadedKeys = downloadedKeys,
+                        isPageActive = isUiActive && pagerState.currentPage == 1,
+                        hasActiveOverlay = hasActiveOverlay,
+                        isAmbient = isAmbient,
+                        isLowBitAmbient = isLowBitAmbient,
+                        onJumpToIndex = { index ->
+                            onJumpToQueueIndex(index)
+                            scope.launch { pagerState.animateScrollToPage(0) }
+                        },
+                        onRemoveIndex = onRemoveQueueIndex,
+                        hasActiveItem = playbackState.hasActiveItem,
+                        shuffleEnabled = playbackState.shuffleEnabled,
+                        repeatMode = playbackState.repeatMode,
+                        isCurrentDownloaded = isCurrentDownloaded || playbackState.isOfflineTrack,
+                        sleepTimerState = sleepTimerState,
+                        onToggleShuffle = onToggleShuffle,
+                        onCycleRepeat = onCycleRepeat,
+                        onOpenSleepTimer = onOpenSleepTimer,
+                        onDownloadCurrent = onDownloadCurrent
+                    )
+                }
             }
-        }
-
-        if (!isAmbient) {
-            HorizontalPageIndicator(
-                pageIndicatorState = pageIndicatorState,
-                selectedColor = WristTunesPalette.Primary,
-                unselectedColor = Color.White.copy(alpha = 0.28f),
-                indicatorSize = 4.dp,
-                spacing = 4.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 4.dp)
-            )
         }
     }
 }
@@ -238,15 +239,32 @@ private fun NowPlayingPage(
     val audioOutput by audioRoutingGuard.audioOutput.collectAsStateWithLifecycle()
     var rotaryAccumulator by remember { mutableFloatStateOf(0f) }
     var seekPreviewState by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    var showVolumeIndicator by remember { mutableStateOf(false) }
+    var volumeEventNonce by remember { mutableIntStateOf(0) }
+    val fixedScrollState = rememberScrollState()
     val animateMarquee = !isAmbient && isPageActive && playbackState.isPlaying && seekPreviewState == null
     val ambientPrimaryText = if (isLowBitAmbient) Color.White else Color(0xFFBFC7D1)
     val ambientSecondaryText = if (isLowBitAmbient) Color.White else Color(0xFF7B8594)
     val ambientIconTint = if (isLowBitAmbient) Color.White else Color(0xFF9AA3B0)
     val ambientDimIconTint = if (isLowBitAmbient) Color.White else Color(0xFF47505C)
 
+    LaunchedEffect(audioRoutingGuard) {
+        audioRoutingGuard.volumeChangedEvents.collect {
+            showVolumeIndicator = true
+            volumeEventNonce++
+        }
+    }
+    LaunchedEffect(volumeEventNonce) {
+        if (volumeEventNonce > 0) {
+            delay(1_800L)
+            showVolumeIndicator = false
+        }
+    }
+
     LaunchedEffect(isAmbient) {
         if (isAmbient) {
             seekPreviewState = null
+            showVolumeIndicator = false
         }
     }
 
@@ -260,7 +278,35 @@ private fun NowPlayingPage(
         }
     }
 
-    BoxWithConstraints(
+    ScreenScaffold(
+        scrollState = fixedScrollState,
+        timeText = { TimeText(backgroundColor = Color.Transparent) },
+        scrollIndicator = {
+            if (!isAmbient) {
+                val maxVol = volumeState.max.coerceAtLeast(1)
+                val minVol = volumeState.min.coerceIn(0, maxVol - 1)
+                val curVol = volumeState.current.coerceIn(minVol, maxVol)
+                val fraction = ((curVol - minVol).toFloat() / (maxVol - minVol).coerceAtLeast(1).toFloat())
+                    .coerceIn(0f, 1f)
+                AnimatedVisibility(
+                    visible = showVolumeIndicator,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                ) {
+                    LevelIndicator(
+                        value = { fraction },
+                        colors = LevelIndicatorDefaults.colors(
+                            indicatorColor = WristTunesPalette.Primary,
+                            trackColor = Color.White.copy(alpha = 0.22f)
+                        ),
+                        enabled = true
+                    )
+                }
+            }
+        }
+    ) {
+        BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .then(if (isAmbient) Modifier.background(Color.Black) else Modifier)
@@ -345,7 +391,7 @@ private fun NowPlayingPage(
             isMediumWatch -> 22.dp
             else -> 18.dp
         }
-        val bottomPadding = if (isLargeWatch || isMediumWatch) 5.dp else 4.dp
+        val bottomPadding = if (isLargeWatch || isMediumWatch) 10.dp else 8.dp
         val transportTopGap = if (isLargeWatch || isMediumWatch) 6.dp else 4.dp
         val titleFontSize = if (isLargeWatch || isMediumWatch) 16.sp else 15.sp
         val titleLineHeight = if (isLargeWatch || isMediumWatch) 19.sp else 18.sp
@@ -591,20 +637,19 @@ private fun NowPlayingPage(
                 .height(actionTouchSize),
             contentAlignment = Alignment.Center
         ) {
-            val isExternalOutput = audioOutput is AudioOutput.BluetoothHeadset ||
-                audioOutput.type == AudioOutput.TYPE_HEADPHONES
-            val (outputIcon, outputTint, outputDesc) = when {
-                audioOutput is AudioOutput.BluetoothHeadset -> Triple(
+            val isExternalOutput = audioOutput !is WatchAudioOutput.Speaker
+            val (outputIcon, outputTint, outputDesc) = when (audioOutput) {
+                is WatchAudioOutput.BluetoothHeadset -> Triple(
                     Icons.Rounded.BluetoothAudio,
                     if (isAmbient) ambientIconTint else WristTunesPalette.Primary,
                     "Audio output: Bluetooth"
                 )
-                audioOutput.type == AudioOutput.TYPE_HEADPHONES -> Triple(
+                WatchAudioOutput.Headphones -> Triple(
                     Icons.Rounded.Headphones,
                     if (isAmbient) ambientIconTint else WristTunesPalette.Primary,
                     "Audio output: Headphones"
                 )
-                else -> Triple(
+                WatchAudioOutput.Speaker -> Triple(
                     Icons.Rounded.Watch,
                     if (isAmbient) ambientDimIconTint else Color.White.copy(alpha = 0.80f),
                     "Audio output: Watch"
@@ -691,17 +736,7 @@ private fun NowPlayingPage(
                 }
             }
         }
-
-        // Edge-hugging Horologist rotary volume feedback arc.
-        if (!isAmbient) {
-            val maxVol = volumeState.max.coerceAtLeast(1)
-            val minVol = volumeState.min.coerceIn(0, maxVol - 1)
-            val curVol = volumeState.current.coerceIn(minVol, maxVol)
-            VolumePositionIndicator(
-                volumeUiState = { VolumeUiState(current = curVol, max = maxVol, min = minVol) },
-                displayIndicatorEvents = audioRoutingGuard.volumeChangedEvents
-            )
-        }
+    }
     }
 }
 

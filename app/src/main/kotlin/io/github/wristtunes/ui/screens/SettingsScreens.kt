@@ -52,24 +52,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.wear.compose.material.Button
-import androidx.wear.compose.material.ButtonDefaults
-import androidx.wear.compose.material.Chip
-import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.CircularProgressIndicator
-import androidx.wear.compose.material.Icon
-import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.Switch
-import androidx.wear.compose.material.Text
-import androidx.wear.compose.material.ToggleChip
-import androidx.wear.compose.material.ToggleChipDefaults
-import androidx.wear.compose.material.dialog.Alert
-import androidx.wear.compose.material.dialog.Dialog
-import com.google.android.horologist.compose.layout.ScalingLazyColumn
-import com.google.android.horologist.compose.layout.ScreenScaffold
-import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
-import com.google.android.horologist.compose.material.ListHeaderDefaults
-import com.google.android.horologist.compose.material.ResponsiveListHeader
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.CircularProgressIndicator
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.SwitchButton
+import androidx.wear.compose.material3.SwitchButtonDefaults
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.model.AppSettings
@@ -104,30 +103,37 @@ fun SettingsScreen(
     onOpenServer: () -> Unit,
     onOpenAbout: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
 
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             item(key = "hdr") {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Settings", maxLines = 1)
                 }
             }
 
             if (endpointHealth.isRelay) {
                 item(key = "relay_alert") {
-                    RelayAlertCard()
+                    RelayAlertCard(modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp))
                 }
                 item(key = "relay_retest") {
-                    Chip(
+                    FilledTonalButton(
                         onClick = {
                             performWatchHaptic(view, isAmbient)
                             onRetestDirectConnections()
                         },
                         enabled = !isRetestingDirect,
-                        modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
                                 text = SettingsSummaryFormatter.relayRetestLabel(isRetestingDirect),
@@ -142,8 +148,10 @@ fun SettingsScreen(
                             ) {
                                 if (isRetestingDirect) {
                                     CircularProgressIndicator(
-                                        indicatorColor = WristTunesPalette.Secondary,
-                                        trackColor = WristTunesPalette.SurfaceElevated,
+                                        colors = ProgressIndicatorDefaults.colors(
+                                            indicatorColor = WristTunesPalette.Secondary,
+                                            trackColor = WristTunesPalette.SurfaceElevated
+                                        ),
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -157,15 +165,15 @@ fun SettingsScreen(
                                 }
                             }
                         },
-                        colors = ChipDefaults.secondaryChipColors()
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }
 
             item(key = "hub_playback") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenPlayback,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Playback", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -174,15 +182,23 @@ fun SettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "hub_appearance") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenAppearance,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Appearance", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -205,14 +221,14 @@ fun SettingsScreen(
                             )
                         }
                     },
-                    colors = ChipDefaults.secondaryChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "hub_storage") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenStorage,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Storage", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -221,15 +237,23 @@ fun SettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    icon = { Icon(Icons.Rounded.Storage, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storage,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "hub_diagnostics") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenDiagnostics,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Diagnostics", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -238,8 +262,17 @@ fun SettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    icon = { Icon(Icons.Rounded.Analytics, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Analytics,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
@@ -251,18 +284,19 @@ fun SettingsScreen(
                         installedVersion = BuildConfig.VERSION_NAME,
                         forHub = true
                     )
-                    UpdateStatusChip(
+                    UpdateStatusButton(
                         copy = copy,
                         enabled = true,
-                        onClick = onOpenUpdates
+                        onClick = onOpenUpdates,
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }
 
             item(key = "hub_server") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenServer,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -271,23 +305,37 @@ fun SettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    icon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Dns,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "version_footer") {
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.caption3,
-                    color = WristTunesPalette.OnSurfaceMuted,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable(role = Role.Button, onClick = onOpenAbout)
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                )
+                Box(
+                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodyExtraSmall,
+                        color = WristTunesPalette.OnSurfaceMuted,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(role = Role.Button, onClick = onOpenAbout)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
     }
@@ -304,52 +352,75 @@ fun PlaybackSettingsScreen(
     onToggleRequireBluetooth: () -> Unit,
     onOpenSleepTimer: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
 
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             item(key = "hdr") {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Playback", maxLines = 1)
                 }
             }
 
             item(key = "stream_quality") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenStreamQuality,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Stream Quality", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(settings.streamQuality.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
-                    icon = { Icon(Icons.Rounded.CellTower, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.CellTower,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "download_quality") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenDownloadQuality,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Download Quality", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(settings.downloadQuality.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
-                    icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "loudness") {
-                ToggleChip(
+                SwitchButton(
                     checked = settings.loudnessLevelingEnabled,
                     onCheckedChange = {
                         performWatchHaptic(view, isAmbient)
                         onToggleLoudnessLeveling()
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Loudness", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -358,42 +429,56 @@ fun PlaybackSettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    appIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
-                    toggleControl = { Switch(checked = settings.loudnessLevelingEnabled) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, SwitchButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
 
             item(key = "audio_offload") {
-                ToggleChip(
+                SwitchButton(
                     checked = settings.audioOffloadEnabled,
                     onCheckedChange = {
                         performWatchHaptic(view, isAmbient)
                         onToggleAudioOffload()
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Audio Offload", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = "DSP battery saver",
+                            text = "Battery saver",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    appIcon = { Icon(Icons.Rounded.BatterySaver, contentDescription = null) },
-                    toggleControl = { Switch(checked = settings.audioOffloadEnabled) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.BatterySaver,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, SwitchButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
 
             item(key = "bluetooth_only") {
-                ToggleChip(
+                SwitchButton(
                     checked = settings.requireBluetoothForPlayback,
                     onCheckedChange = {
                         performWatchHaptic(view, isAmbient)
                         onToggleRequireBluetooth()
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Bluetooth Only", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -402,32 +487,43 @@ fun PlaybackSettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    appIcon = { Icon(Icons.Rounded.Bluetooth, contentDescription = null) },
-                    toggleControl = { Switch(checked = settings.requireBluetoothForPlayback) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bluetooth,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, SwitchButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
 
             item(key = "sleep_timer") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenSleepTimer,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Sleep Timer", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(sleepTimerState.formattedBadge(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Bedtime,
-                            contentDescription = null,
-                            tint = if (sleepTimerState.isActive) {
-                                WristTunesPalette.Primary
-                            } else {
-                                WristTunesPalette.OnSurface
-                            }
-                        )
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bedtime,
+                                contentDescription = null,
+                                tint = if (sleepTimerState.isActive) {
+                                    WristTunesPalette.Primary
+                                } else {
+                                    WristTunesPalette.OnSurface
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     },
-                    colors = ChipDefaults.secondaryChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
         }
@@ -442,19 +538,27 @@ fun AppearanceSettingsScreen(
     onOpenProgressRing: () -> Unit,
     onOpenRatingControl: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             item(key = "hdr") {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Appearance", maxLines = 1)
                 }
             }
 
             item(key = "accent_color") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenAccentColor,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Accent Color", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(settings.accentColor.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -473,27 +577,35 @@ fun AppearanceSettingsScreen(
                             )
                         }
                     },
-                    colors = ChipDefaults.secondaryChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "player_background") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenPlayerBackground,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Player Background", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(settings.playerBackgroundMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
-                    icon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Wallpaper,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "progress_ring") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenProgressRing,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Progress Ring", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(settings.progressRingStyle.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -509,25 +621,29 @@ fun AppearanceSettingsScreen(
                             )
                         }
                     },
-                    colors = ChipDefaults.secondaryChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "rating_control") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenRatingControl,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Rating Control", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(settings.ratingControlMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.StarHalf,
-                            contentDescription = null
-                        )
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.StarHalf,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     },
-                    colors = ChipDefaults.secondaryChipColors()
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
         }
@@ -545,15 +661,23 @@ fun StorageSettingsScreen(
     onToggleDownloadOnWifiOnly: () -> Unit,
     onToggleWarnLargeLteDownloads: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
     var confirmClearCache by remember { mutableStateOf(false) }
 
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             item(key = "hdr") {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Storage & Offline", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -564,22 +688,29 @@ fun StorageSettingsScreen(
                 } else {
                     "${FormatUtils.formatBytes(storage.usedBytes)} · No limit"
                 }
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenStorageLimit,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Storage Limit", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(limitText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
-                    icon = { Icon(Icons.Rounded.Storage, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storage,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "manage_downloads") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenManageDownloads,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Downloads", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -588,15 +719,23 @@ fun StorageSettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    icon = { Icon(Icons.Rounded.DownloadDone, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.DownloadDone,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "clear_cache") {
-                Chip(
+                FilledTonalButton(
                     onClick = { confirmClearCache = true },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Clear Cache", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -605,19 +744,27 @@ fun StorageSettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    icon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.CleaningServices,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "wifi_only") {
-                ToggleChip(
+                SwitchButton(
                     checked = settings.downloadOnWifiOnly,
                     onCheckedChange = {
                         performWatchHaptic(view, isAmbient)
                         onToggleDownloadOnWifiOnly()
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Wi-Fi Only", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -626,20 +773,27 @@ fun StorageSettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    appIcon = { Icon(Icons.Rounded.Wifi, contentDescription = null) },
-                    toggleControl = { Switch(checked = settings.downloadOnWifiOnly) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Wifi,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, SwitchButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
 
             item(key = "lte_prompt") {
-                ToggleChip(
+                SwitchButton(
                     checked = settings.warnLargeLteDownloads,
                     onCheckedChange = {
                         performWatchHaptic(view, isAmbient)
                         onToggleWarnLargeLteDownloads()
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("LTE Prompt", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -648,45 +802,32 @@ fun StorageSettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    appIcon = { Icon(Icons.Rounded.CellTower, contentDescription = null) },
-                    toggleControl = { Switch(checked = settings.warnLargeLteDownloads) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.CellTower,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, SwitchButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
         }
     }
 
-    Dialog(showDialog = confirmClearCache, onDismissRequest = { confirmClearCache = false }) {
-        Alert(
-            title = { Text("Clear stream cache?", textAlign = TextAlign.Center) },
-            negativeButton = {
-                Button(
-                    onClick = { confirmClearCache = false },
-                    colors = ButtonDefaults.secondaryButtonColors()
-                ) {
-                    Text("No")
-                }
-            },
-            positiveButton = {
-                Button(
-                    onClick = {
-                        confirmClearCache = false
-                        onClearStreamCache()
-                    },
-                    colors = ButtonDefaults.primaryButtonColors()
-                ) {
-                    Text("Clear")
-                }
-            }
-        ) {
-            Text(
-                text = "Clears ${FormatUtils.formatBytes(streamCacheBytes)}. Downloads stay saved.",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.caption2,
-                color = WristTunesPalette.OnSurfaceMuted
-            )
-        }
-    }
+    WatchConfirmAlertDialog(
+        show = confirmClearCache,
+        title = "Clear stream cache?",
+        message = "Clears ${FormatUtils.formatBytes(streamCacheBytes)}. Downloads stay saved.",
+        onConfirm = {
+            confirmClearCache = false
+            onClearStreamCache()
+        },
+        onDismiss = { confirmClearCache = false }
+    )
 }
 
 @Composable
@@ -698,7 +839,8 @@ fun AppUpdatesScreen(
     onInstallUpdate: (AvailableUpdate) -> Unit,
     onToggleAutoCheckUpdates: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
     val copy = UpdatePillFormatter.format(
@@ -717,16 +859,23 @@ fun AppUpdatesScreen(
             .orEmpty()
     }
 
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             item(key = "hdr") {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("App Updates", maxLines = 1)
                 }
             }
 
             item(key = "update_action") {
-                UpdateStatusChip(
+                UpdateStatusButton(
                     copy = copy,
                     enabled = !copy.isBusy && updateState !is UpdateState.AwaitingUserConfirmation,
                     onClick = {
@@ -736,7 +885,9 @@ fun AppUpdatesScreen(
                         } else {
                             onCheckForUpdates()
                         }
-                    }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
@@ -745,7 +896,8 @@ fun AppUpdatesScreen(
                     UpdateHelperCard(
                         title = "Allow Self-Updates",
                         body = "Run once via ADB:",
-                        command = "adb shell appops set io.github.wristtunes REQUEST_INSTALL_PACKAGES allow"
+                        command = "adb shell appops set io.github.wristtunes REQUEST_INSTALL_PACKAGES allow",
+                        modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
                     )
                 }
             }
@@ -756,18 +908,18 @@ fun AppUpdatesScreen(
                         UpdateHelperCard(
                             title = "Key Mismatch",
                             body = "Uninstall once, then install:",
-                            command = "adb install -r wrist-tunes-vX.Y.Z.apk"
+                            command = "adb install -r wrist-tunes-vX.Y.Z.apk",
+                            modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
                         )
                     } else {
                         Text(
                             text = updateState.message,
-                            style = MaterialTheme.typography.caption2,
+                            style = MaterialTheme.typography.bodySmall,
                             color = WristTunesPalette.Error,
                             textAlign = TextAlign.Center,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
+                            modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -775,51 +927,57 @@ fun AppUpdatesScreen(
             }
 
             item(key = "auto_check") {
-                ToggleChip(
+                SwitchButton(
                     checked = autoCheckUpdates,
                     onCheckedChange = {
                         performWatchHaptic(view, isAmbient)
                         onToggleAutoCheckUpdates()
                     },
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Auto-Check", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (autoCheckUpdates) "On charger + Wi-Fi" else "Manual only",
+                            text = if (autoCheckUpdates) "Charger + Wi-Fi" else "Manual only",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    appIcon = { Icon(Icons.Rounded.Update, contentDescription = null) },
-                    toggleControl = { Switch(checked = autoCheckUpdates) },
-                    colors = ToggleChipDefaults.toggleChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Update,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, SwitchButtonDefaults.ContentPadding.calculateTopPadding())
                 )
             }
 
             if (availableUpdate != null && notesPreview.isNotBlank()) {
                 item(key = "notes") {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(12.dp))
+                        modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
+                            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(16.dp))
                             .border(
                                 1.dp,
                                 Color.White.copy(alpha = 0.08f),
-                                RoundedCornerShape(12.dp)
+                                RoundedCornerShape(16.dp)
                             )
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             text = "v${availableUpdate.versionName} Notes",
-                            style = MaterialTheme.typography.caption2,
+                            style = MaterialTheme.typography.labelLarge,
                             color = WristTunesPalette.Primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = notesPreview,
-                            style = MaterialTheme.typography.caption3,
+                            style = MaterialTheme.typography.bodyExtraSmall,
                             color = WristTunesPalette.OnSurfaceMuted,
                             maxLines = 6,
                             overflow = TextOverflow.Ellipsis
@@ -842,21 +1000,28 @@ fun ServerSettingsScreen(
     onOpenAbout: () -> Unit,
     onLogout: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
     var confirmLogout by remember { mutableStateOf(false) }
 
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             item(key = "hdr") {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text("Server & Account", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
             item(key = "media_server") {
-                Chip(
+                FilledTonalButton(
                     onClick = if (settings.savedServers.isNotEmpty()) onOpenServers else onOpenAuth,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Media Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
@@ -865,29 +1030,45 @@ fun ServerSettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    icon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Dns,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             item(key = "manual_server") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenManual,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("Manual Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text("URL & token", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
-                    icon = { Icon(Icons.Rounded.Key, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             if (settings.hasServerCredentials) {
                 item(key = "music_library") {
-                    Chip(
+                    FilledTonalButton(
                         onClick = onOpenMusicLibrary,
-                        modifier = Modifier.fillMaxWidth(),
                         label = { Text("Music Library", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
                             Text(
@@ -896,29 +1077,45 @@ fun ServerSettingsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
-                        icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
-                        colors = ChipDefaults.secondaryChipColors()
+                        icon = {
+                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LibraryMusic,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        },
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
 
                 item(key = "refresh_library") {
-                    Chip(
+                    FilledTonalButton(
                         onClick = onRefreshLibrary,
-                        modifier = Modifier.fillMaxWidth(),
                         label = { Text("Refresh Library", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
                             Text("Reload sections", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         },
-                        icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                        colors = ChipDefaults.secondaryChipColors()
+                        icon = {
+                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        },
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }
 
             item(key = "about") {
-                Chip(
+                FilledTonalButton(
                     onClick = onOpenAbout,
-                    modifier = Modifier.fillMaxWidth(),
                     label = { Text("About", maxLines = 1) },
                     secondaryLabel = {
                         Text(
@@ -927,147 +1124,156 @@ fun ServerSettingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    icon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
+                    icon = {
+                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                 )
             }
 
             if (settings.hasServerCredentials) {
                 item(key = "log_out") {
-                    Chip(
+                    FilledTonalButton(
                         onClick = { confirmLogout = true },
-                        modifier = Modifier.fillMaxWidth(),
                         label = { Text("Log Out", maxLines = 1, color = WristTunesPalette.Error) },
                         icon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                contentDescription = null,
-                                tint = WristTunesPalette.Error
-                            )
+                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                    contentDescription = null,
+                                    tint = WristTunesPalette.Error,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         },
-                        colors = ChipDefaults.secondaryChipColors()
+                        transformation = SurfaceTransformation(transformationSpec),
+                        modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                     )
                 }
             }
         }
     }
 
-    Dialog(showDialog = confirmLogout, onDismissRequest = { confirmLogout = false }) {
-        Alert(
-            title = { Text("Log out?", textAlign = TextAlign.Center) },
-            negativeButton = {
-                Button(
-                    onClick = { confirmLogout = false },
-                    colors = ButtonDefaults.secondaryButtonColors()
-                ) {
-                    Text("No")
-                }
-            },
-            positiveButton = {
-                Button(
-                    onClick = {
-                        confirmLogout = false
-                        onLogout()
-                    },
-                    colors = ButtonDefaults.buttonColors(backgroundColor = WristTunesPalette.Error)
-                ) {
-                    Text("Out", color = WristTunesPalette.OnError)
-                }
-            }
-        ) {
-            Text(
-                text = "Clears server login. Downloads stay saved.",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.caption2,
-                color = WristTunesPalette.OnSurfaceMuted
-            )
-        }
-    }
-}
-
-@Composable
-private fun UpdateStatusChip(
-    copy: UpdatePillCopy,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    Chip(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        label = {
-            Text(
-                text = copy.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+    WatchConfirmAlertDialog(
+        show = confirmLogout,
+        title = "Log out?",
+        message = "Clears server login. Downloads stay saved.",
+        destructive = true,
+        onConfirm = {
+            confirmLogout = false
+            onLogout()
         },
-        secondaryLabel = {
-            Text(
-                text = copy.subtitle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
-        icon = {
-            Box(
-                modifier = Modifier.size(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                when {
-                    copy.showDeterminateProgress -> CircularProgressIndicator(
-                        progress = copy.progress.coerceIn(0f, 1f),
-                        indicatorColor = WristTunesPalette.Primary,
-                        trackColor = WristTunesPalette.SurfaceElevated,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-
-                    copy.isBusy -> CircularProgressIndicator(
-                        indicatorColor = WristTunesPalette.Primary,
-                        trackColor = WristTunesPalette.SurfaceElevated,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-
-                    else -> Icon(
-                        imageVector = if (copy.isError) Icons.Rounded.Warning else Icons.Rounded.SystemUpdate,
-                        contentDescription = null,
-                        tint = when {
-                            copy.isPrimary -> WristTunesPalette.OnPrimary
-                            copy.isError -> WristTunesPalette.Error
-                            else -> WristTunesPalette.OnSurface
-                        },
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-        },
-        colors = if (copy.isPrimary) {
-            ChipDefaults.primaryChipColors()
-        } else {
-            ChipDefaults.secondaryChipColors()
-        }
+        onDismiss = { confirmLogout = false }
     )
 }
 
 @Composable
-private fun RelayAlertCard() {
+private fun UpdateStatusButton(
+    copy: UpdatePillCopy,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    transformation: SurfaceTransformation,
+    modifier: Modifier = Modifier
+) {
+    val labelContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        Text(
+            text = copy.title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+    val secondaryContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        Text(
+            text = copy.subtitle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+    val iconContent: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                copy.showDeterminateProgress -> CircularProgressIndicator(
+                    progress = { copy.progress.coerceIn(0f, 1f) },
+                    colors = ProgressIndicatorDefaults.colors(
+                        indicatorColor = WristTunesPalette.Primary,
+                        trackColor = WristTunesPalette.SurfaceElevated
+                    ),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp)
+                )
+
+                copy.isBusy -> CircularProgressIndicator(
+                    colors = ProgressIndicatorDefaults.colors(
+                        indicatorColor = WristTunesPalette.Primary,
+                        trackColor = WristTunesPalette.SurfaceElevated
+                    ),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp)
+                )
+
+                else -> Icon(
+                    imageVector = if (copy.isError) Icons.Rounded.Warning else Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = when {
+                        copy.isPrimary -> WristTunesPalette.OnPrimary
+                        copy.isError -> WristTunesPalette.Error
+                        else -> WristTunesPalette.Primary
+                    },
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+
+    if (copy.isPrimary) {
+        Button(
+            onClick = onClick,
+            enabled = enabled,
+            label = labelContent,
+            secondaryLabel = secondaryContent,
+            icon = iconContent,
+            transformation = transformation,
+            modifier = modifier
+        )
+    } else {
+        FilledTonalButton(
+            onClick = onClick,
+            enabled = enabled,
+            label = labelContent,
+            secondaryLabel = secondaryContent,
+            icon = iconContent,
+            transformation = transformation,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
+private fun RelayAlertCard(modifier: Modifier = Modifier) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(12.dp))
+        modifier = modifier
+            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(16.dp))
             .border(
                 1.dp,
                 WristTunesPalette.Primary.copy(alpha = 0.55f),
-                RoundedCornerShape(12.dp)
+                RoundedCornerShape(16.dp)
             )
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = "Relay Active",
-            style = MaterialTheme.typography.caption1,
+            style = MaterialTheme.typography.labelLarge,
             color = WristTunesPalette.Primary,
             textAlign = TextAlign.Center,
             maxLines = 1,
@@ -1076,7 +1282,7 @@ private fun RelayAlertCard() {
         Spacer(modifier = Modifier.height(1.dp))
         Text(
             text = "2 Mbps limit · Check forwarding",
-            style = MaterialTheme.typography.caption3,
+            style = MaterialTheme.typography.bodyExtraSmall,
             color = WristTunesPalette.OnSurfaceMuted,
             textAlign = TextAlign.Center,
             maxLines = 1,
@@ -1089,22 +1295,22 @@ private fun RelayAlertCard() {
 private fun UpdateHelperCard(
     title: String,
     body: String,
-    command: String
+    command: String,
+    modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(12.dp))
+        modifier = modifier
+            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(16.dp))
             .border(
                 1.dp,
                 WristTunesPalette.Primary.copy(alpha = 0.5f),
-                RoundedCornerShape(12.dp)
+                RoundedCornerShape(16.dp)
             )
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.caption1,
+            style = MaterialTheme.typography.labelLarge,
             color = WristTunesPalette.Primary,
             textAlign = TextAlign.Center,
             maxLines = 1,
@@ -1114,7 +1320,7 @@ private fun UpdateHelperCard(
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = body,
-            style = MaterialTheme.typography.caption3,
+            style = MaterialTheme.typography.bodyExtraSmall,
             color = WristTunesPalette.OnSurfaceMuted,
             textAlign = TextAlign.Center,
             maxLines = 2,

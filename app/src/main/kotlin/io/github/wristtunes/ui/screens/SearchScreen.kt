@@ -7,10 +7,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,20 +46,23 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.itemsIndexed
-import androidx.wear.compose.material.Button
-import androidx.wear.compose.material.ButtonDefaults
-import androidx.wear.compose.material.Chip
-import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.Icon
-import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.Text
-import com.google.android.horologist.compose.layout.ScalingLazyColumn
-import com.google.android.horologist.compose.layout.ScreenScaffold
-import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
-import com.google.android.horologist.compose.material.ListHeaderDefaults
-import com.google.android.horologist.compose.material.ResponsiveListHeader
+import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.ButtonGroup
+import androidx.wear.compose.material3.FilledIconButton
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.FilledTonalIconButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.SurfaceTransformation
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import io.github.wristtunes.data.api.SearchResults
 import io.github.wristtunes.data.model.MediaAlbum
 import io.github.wristtunes.data.model.MediaArtist
@@ -79,8 +84,9 @@ fun SearchScreen(
     onArtistClick: (MediaArtist) -> Unit,
     onAlbumClick: (MediaAlbum) -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
-    val buttonSize = if (LocalConfiguration.current.screenWidthDp >= 210) 48.dp else 44.dp
+    val listState = rememberTransformingLazyColumnState()
+    val transformationSpec = rememberTransformationSpec()
+    val buttonHeight = if (LocalConfiguration.current.screenWidthDp >= 210) 46.dp else 42.dp
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val voiceLauncher = rememberLauncherForActivityResult(
@@ -98,15 +104,22 @@ fun SearchScreen(
         }
     }
 
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            state = listState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item(key = "hdr") {
+                ListHeader(
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                ) {
                     Text(if (isOfflineMode) "Search Offline" else "Search", maxLines = 1)
                 }
             }
 
-            item {
+            item(key = "search_input") {
                 val searchFieldState = rememberTextFieldState(initialText = query)
                 val latestQuery by rememberUpdatedState(query)
                 val latestOnQueryChange by rememberUpdatedState(onQueryChange)
@@ -138,25 +151,25 @@ fun SearchScreen(
                         color = WristTunesPalette.OnSurface,
                         fontSize = 13.sp
                     ),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp),
                     decorator = { innerTextField ->
                         Box(
                             contentAlignment = Alignment.CenterStart,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(14.dp))
+                                .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(16.dp))
                                 .border(
                                     1.dp,
                                     WristTunesPalette.Primary.copy(alpha = 0.5f),
-                                    RoundedCornerShape(14.dp)
+                                    RoundedCornerShape(16.dp)
                                 )
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             if (searchFieldState.text.isEmpty()) {
                                 Text(
                                     text = "Track, artist, album",
-                                    style = MaterialTheme.typography.caption2,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = WristTunesPalette.OnSurfaceMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -168,18 +181,23 @@ fun SearchScreen(
                 )
             }
 
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
+            item(key = "search_actions") {
+                val searchInteraction = remember { MutableInteractionSource() }
+                val voiceInteraction = remember { MutableInteractionSource() }
+                val clearInteraction = remember { MutableInteractionSource() }
+                ButtonGroup(
+                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
                         .padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
+                    spacing = 6.dp,
+                    contentPadding = PaddingValues(horizontal = 4.dp)
                 ) {
-                    Button(
+                    FilledIconButton(
                         onClick = { onSubmitSearch(query) },
-                        colors = ButtonDefaults.primaryButtonColors(),
-                        modifier = Modifier.size(buttonSize)
+                        interactionSource = searchInteraction,
+                        modifier = Modifier
+                            .weight(1f)
+                            .animateWidth(searchInteraction)
+                            .height(buttonHeight)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
@@ -187,7 +205,7 @@ fun SearchScreen(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    Button(
+                    FilledTonalIconButton(
                         onClick = {
                             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                 putExtra(
@@ -202,8 +220,11 @@ fun SearchScreen(
                                 // Speech recognizer unavailable on this device.
                             }
                         },
-                        colors = ButtonDefaults.secondaryButtonColors(),
-                        modifier = Modifier.size(buttonSize)
+                        interactionSource = voiceInteraction,
+                        modifier = Modifier
+                            .weight(1f)
+                            .animateWidth(voiceInteraction)
+                            .height(buttonHeight)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Mic,
@@ -213,10 +234,13 @@ fun SearchScreen(
                         )
                     }
                     if (query.isNotEmpty()) {
-                        Button(
+                        FilledTonalIconButton(
                             onClick = onClear,
-                            colors = ButtonDefaults.secondaryButtonColors(),
-                            modifier = Modifier.size(buttonSize)
+                            interactionSource = clearInteraction,
+                            modifier = Modifier
+                                .weight(1f)
+                                .animateWidth(clearInteraction)
+                                .height(buttonHeight)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -230,23 +254,19 @@ fun SearchScreen(
 
             when (state) {
                 UiLoadState.Idle -> {
-                    item {
+                    item(key = "idle") {
                         EmptyStateItem(
-                            if (isOfflineMode) {
-                                "Search downloaded music."
-                            } else {
-                                "Type or speak to search."
-                            }
+                            if (isOfflineMode) "Search offline" else "Type or speak"
                         )
                     }
                 }
 
                 UiLoadState.Loading -> {
-                    item { LoadingStateItem("Searching…") }
+                    item(key = "loading") { LoadingStateItem("Searching…") }
                 }
 
                 is UiLoadState.Error -> {
-                    item {
+                    item(key = "error") {
                         ErrorStateItem(
                             message = state.message,
                             actionLabel = "Retry",
@@ -258,11 +278,16 @@ fun SearchScreen(
                 is UiLoadState.Loaded -> {
                     val results = state.data
                     if (results.isEmpty) {
-                        item { EmptyStateItem("No matches.") }
+                        item(key = "empty") { EmptyStateItem("No matches.") }
                     } else {
                         if (results.tracks.isNotEmpty()) {
-                            item {
-                                ResponsiveListHeader { Text("Tracks") }
+                            item(key = "hdr_tracks") {
+                                ListHeader(
+                                    transformation = SurfaceTransformation(transformationSpec),
+                                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                                ) {
+                                    Text("Tracks")
+                                }
                             }
                             itemsIndexed(results.tracks, key = { _, it -> "tr_${it.ratingKey}" }) { idx, track ->
                                 val localThumbFile = remember(track.localThumbPath) {
@@ -273,11 +298,8 @@ fun SearchScreen(
                                     isOfflineMode -> null
                                     else -> artworkUrlProvider(track.thumbPath)
                                 }
-                                Chip(
+                                FilledTonalButton(
                                     onClick = { onPlayTrack(results.tracks, idx) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 50.dp),
                                     label = {
                                         Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     },
@@ -296,21 +318,24 @@ fun SearchScreen(
                                             fallbackIcon = Icons.Rounded.MusicNote
                                         )
                                     },
-                                    colors = ChipDefaults.secondaryChipColors()
+                                    transformation = SurfaceTransformation(transformationSpec),
+                                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                                 )
                             }
                         }
 
                         if (results.artists.isNotEmpty()) {
-                            item {
-                                ResponsiveListHeader { Text("Artists") }
+                            item(key = "hdr_artists") {
+                                ListHeader(
+                                    transformation = SurfaceTransformation(transformationSpec),
+                                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                                ) {
+                                    Text("Artists")
+                                }
                             }
                             items(results.artists, key = { "ar_${it.ratingKey}" }) { artist ->
-                                Chip(
+                                FilledTonalButton(
                                     onClick = { onArtistClick(artist) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 50.dp),
                                     label = {
                                         Text(artist.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     },
@@ -322,21 +347,24 @@ fun SearchScreen(
                                             fallbackIcon = Icons.Rounded.Person
                                         )
                                     },
-                                    colors = ChipDefaults.secondaryChipColors()
+                                    transformation = SurfaceTransformation(transformationSpec),
+                                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                                 )
                             }
                         }
 
                         if (results.albums.isNotEmpty()) {
-                            item {
-                                ResponsiveListHeader { Text("Albums") }
+                            item(key = "hdr_albums") {
+                                ListHeader(
+                                    transformation = SurfaceTransformation(transformationSpec),
+                                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                                ) {
+                                    Text("Albums")
+                                }
                             }
                             items(results.albums, key = { "al_${it.ratingKey}" }) { album ->
-                                Chip(
+                                FilledTonalButton(
                                     onClick = { onAlbumClick(album) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 50.dp),
                                     label = {
                                         Text(album.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     },
@@ -355,7 +383,8 @@ fun SearchScreen(
                                             fallbackIcon = Icons.Rounded.Album
                                         )
                                     },
-                                    colors = ChipDefaults.secondaryChipColors()
+                                    transformation = SurfaceTransformation(transformationSpec),
+                                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
                                 )
                             }
                         }
