@@ -142,9 +142,9 @@ enum class ProgressRingStyle(val label: String, val subtitle: String) {
 }
 
 enum class RatingControlMode(val label: String, val subtitle: String) {
-    FIVE_STAR_HALF("5-Star (Half Stars)", "0.5 to 5.0 steps"),
-    FIVE_STAR_WHOLE("5-Star (Whole Stars)", "1 to 5 whole stars"),
-    THUMBS("Thumbs Up / Down", "Like or dislike"),
+    FIVE_STAR_HALF("5-Star (Half)", "0.5 to 5.0 steps"),
+    FIVE_STAR_WHOLE("5-Star (Whole)", "1 to 5 stars"),
+    THUMBS("Thumbs", "Like or dislike"),
     HIDDEN("Hidden", "Hide rating button");
 
     companion object {

@@ -44,11 +44,11 @@ fun RadiosScreen(
                 Chip(
                     onClick = onStartLibraryShuffle,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    label = { Text("Library Radio", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Library Radio", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = "Shuffled sonic mix",
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -75,7 +75,7 @@ fun RadiosScreen(
                     if (state.data.isEmpty()) {
                         item {
                             EmptyStateItem(
-                                "No custom stations found. Tap Library Radio above for an instant shuffled mix."
+                                "No stations found. Try Library Radio."
                             )
                         }
                     } else {
@@ -98,7 +98,7 @@ fun RadiosScreen(
                                     {
                                         Text(
                                             text = sub,
-                                            maxLines = 2,
+                                            maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }

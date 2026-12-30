@@ -497,7 +497,10 @@ private fun NowPlayingPage(
                 ) {
                     TransportSkipButton(
                         enabled = playbackState.hasPrevious || playbackState.hasActiveItem,
-                        onClick = onSkipPrevious,
+                        onClick = {
+                            performWatchHaptic(view, isAmbient)
+                            onSkipPrevious()
+                        },
                         modifier = Modifier.size(skipButtonSize)
                     ) {
                         Icon(
@@ -543,7 +546,10 @@ private fun NowPlayingPage(
 
                     TransportSkipButton(
                         enabled = playbackState.hasNext,
-                        onClick = onSkipNext,
+                        onClick = {
+                            performWatchHaptic(view, isAmbient)
+                            onSkipNext()
+                        },
                         modifier = Modifier.size(skipButtonSize)
                     ) {
                         Icon(
@@ -662,7 +668,7 @@ private fun NowPlayingPage(
                     minTouchSize = actionTouchSize,
                     enabled = playbackState.hasActiveItem,
                     onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        performWatchHaptic(view, isAmbient)
                         if (isThumbsMode) {
                             onCycleRating()
                         } else {

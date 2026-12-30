@@ -438,7 +438,7 @@ fun ServerPickerScreen(
                         val status = if (conn.reachable) {
                             "$kind · ${conn.latencyMs}ms"
                         } else {
-                            "$kind · Unreachable"
+                            "$kind · Offline"
                         }
                         item(key = "conn_${server.clientIdentifier}_${idx}_${conn.uri}") {
                             Chip(
@@ -454,7 +454,7 @@ fun ServerPickerScreen(
                                 secondaryLabel = {
                                     Text(
                                         text = status,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
@@ -477,7 +477,7 @@ fun ServerPickerScreen(
                     onClick = onRescan,
                     enabled = !isScanning,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Re-scan Servers", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Rescan Servers", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )

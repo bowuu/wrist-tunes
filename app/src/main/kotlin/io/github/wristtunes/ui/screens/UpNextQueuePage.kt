@@ -428,7 +428,10 @@ internal fun UpNextQueuePage(
                                     circleSize = 36.dp,
                                     minTouchSize = 40.dp,
                                     isActive = repeatActive,
-                                    onClick = onCycleRepeat
+                                    onClick = {
+                                        performWatchHaptic(view, isAmbient)
+                                        onCycleRepeat()
+                                    }
                                 ) {
                                     val (icon, tint, desc) = when (repeatMode) {
                                         Player.REPEAT_MODE_ONE ->
@@ -450,7 +453,10 @@ internal fun UpNextQueuePage(
                                     circleSize = 36.dp,
                                     minTouchSize = 40.dp,
                                     isActive = shuffleEnabled,
-                                    onClick = onToggleShuffle
+                                    onClick = {
+                                        performWatchHaptic(view, isAmbient)
+                                        onToggleShuffle()
+                                    }
                                 ) {
                                     Icon(
                                         imageVector = PlayerIcons.Shuffle,
@@ -469,7 +475,10 @@ internal fun UpNextQueuePage(
                                     minTouchSize = 40.dp,
                                     enabled = hasActiveItem,
                                     isActive = isCurrentDownloaded,
-                                    onClick = { if (!isCurrentDownloaded) onDownloadCurrent() }
+                                    onClick = {
+                                        performWatchHaptic(view, isAmbient)
+                                        if (!isCurrentDownloaded) onDownloadCurrent()
+                                    }
                                 ) {
                                     Icon(
                                         imageVector = if (isCurrentDownloaded) {
@@ -493,7 +502,10 @@ internal fun UpNextQueuePage(
                                     circleSize = 36.dp,
                                     minTouchSize = 40.dp,
                                     isActive = sleepTimerState.isActive,
-                                    onClick = onOpenSleepTimer
+                                    onClick = {
+                                        performWatchHaptic(view, isAmbient)
+                                        onOpenSleepTimer()
+                                    }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Bedtime,
@@ -713,7 +725,7 @@ private fun QueueRow(
             .background(rowBg)
             .then(borderMod)
             .clickable(role = Role.Button, onClick = onJump)
-            .padding(start = 10.dp, end = if (onRemove != null) 4.dp else 10.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 10.dp, end = if (onRemove != null) 2.dp else 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isCurrent) {

@@ -1,8 +1,8 @@
 package io.github.wristtunes.ui.screens
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,21 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
@@ -66,7 +59,6 @@ import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.RadioButton
 import androidx.wear.compose.material.Switch
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.ToggleChip
@@ -79,115 +71,90 @@ import com.google.android.horologist.compose.layout.rememberResponsiveColumnStat
 import com.google.android.horologist.compose.material.ListHeaderDefaults
 import com.google.android.horologist.compose.material.ResponsiveListHeader
 import io.github.wristtunes.BuildConfig
-import io.github.wristtunes.R
 import io.github.wristtunes.data.api.EndpointHealth
-import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.model.AppSettings
-import io.github.wristtunes.data.model.DownloadQuality
-import io.github.wristtunes.data.model.LibrarySection
-import io.github.wristtunes.data.model.OfflineStorageLimit
-import io.github.wristtunes.data.model.PlayerBackgroundMode
-import io.github.wristtunes.data.model.ProgressRingStyle
-import io.github.wristtunes.data.model.RatingControlMode
-import io.github.wristtunes.data.model.StreamQuality
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
 import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.state.OfflineStorageUiState
-import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
 
+/**
+ * Compact 1-to-2-flick Settings hub organized into logical Wear OS sub-screens.
+ * On the `play` flavor (`isSelfUpdateEnabled == false`), zero update UI is rendered.
+ */
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
     storage: OfflineStorageUiState,
-    streamCacheBytes: Long,
+    activeTransport: NetworkTransport,
     endpointHealth: EndpointHealth,
     isRetestingDirect: Boolean,
     updateState: UpdateState,
     availableUpdate: AvailableUpdate?,
     isSelfUpdateEnabled: Boolean = true,
-    onOpenStreamQuality: () -> Unit,
-    onOpenDownloadQuality: () -> Unit,
-    onOpenAccentColor: () -> Unit,
-    onOpenPlayerBackground: () -> Unit,
-    onOpenProgressRing: () -> Unit = {},
-    onOpenRatingControl: () -> Unit = {},
-    onSelectStorageLimit: (OfflineStorageLimit) -> Unit,
-    onToggleDownloadOnWifiOnly: () -> Unit = {},
-    onToggleWarnLargeLteDownloads: () -> Unit,
-    onOpenManageDownloads: () -> Unit = {},
-    onClearStreamCache: () -> Unit,
-    sleepTimerState: SleepTimerState = SleepTimerState(),
-    onOpenSleepTimer: () -> Unit = {},
     onRetestDirectConnections: () -> Unit,
-    onToggleLoudnessLeveling: () -> Unit,
-    onToggleAudioOffload: () -> Unit = {},
-    onToggleRequireBluetooth: () -> Unit,
-    onCheckForUpdates: () -> Unit,
-    onInstallUpdate: (AvailableUpdate) -> Unit,
-    onToggleAutoCheckUpdates: () -> Unit,
-    onOpenServers: () -> Unit,
-    onOpenAuth: () -> Unit,
-    onOpenManual: () -> Unit,
-    onOpenMusicLibrary: () -> Unit,
-    onRefreshLibrary: () -> Unit,
-    onOpenDiagnostics: () -> Unit = {},
-    onOpenAbout: () -> Unit,
-    onLogout: () -> Unit
+    onOpenPlayback: () -> Unit,
+    onOpenAppearance: () -> Unit,
+    onOpenStorage: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    onOpenUpdates: () -> Unit,
+    onOpenServer: () -> Unit,
+    onOpenAbout: () -> Unit
 ) {
     val columnState = rememberResponsiveColumnState()
-    var confirmLogout by remember { mutableStateOf(false) }
-    var confirmClearCache by remember { mutableStateOf(false) }
-    var showStorageLimitDialog by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    val isAmbient = rememberIsAmbient()
 
     ScreenScaffold(scrollState = columnState) {
         ScalingLazyColumn(columnState = columnState) {
-            item {
+            item(key = "hdr") {
                 ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Settings")
+                    Text("Settings", maxLines = 1)
                 }
             }
 
             if (endpointHealth.isRelay) {
-                item {
-                    UpdateHelperCard(
-                        title = "Plex Relay Active",
-                        body = endpointHealth.warningMessage
-                            ?: "Warning: Connected via Plex Relay (throttled). Check remote port-forwarding.",
-                        command = "2 Mbps Relay limit"
-                    )
+                item(key = "relay_alert") {
+                    RelayAlertCard()
                 }
-                item {
+                item(key = "relay_retest") {
                     Chip(
-                        onClick = onRetestDirectConnections,
+                        onClick = {
+                            performWatchHaptic(view, isAmbient)
+                            onRetestDirectConnections()
+                        },
                         enabled = !isRetestingDirect,
                         modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
-                                text = if (isRetestingDirect) "Testing…" else "Retest Direct",
-                                maxLines = 2,
+                                text = SettingsSummaryFormatter.relayRetestLabel(isRetestingDirect),
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
                         icon = {
-                            if (isRetestingDirect) {
-                                CircularProgressIndicator(
-                                    indicatorColor = WristTunesPalette.Secondary,
-                                    trackColor = WristTunesPalette.SurfaceElevated,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Warning,
-                                    contentDescription = null,
-                                    tint = WristTunesPalette.Secondary
-                                )
+                            Box(
+                                modifier = Modifier.size(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isRetestingDirect) {
+                                    CircularProgressIndicator(
+                                        indicatorColor = WristTunesPalette.Secondary,
+                                        trackColor = WristTunesPalette.SurfaceElevated,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Warning,
+                                        contentDescription = null,
+                                        tint = WristTunesPalette.Secondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         },
                         colors = ChipDefaults.secondaryChipColors()
@@ -195,166 +162,253 @@ fun SettingsScreen(
                 }
             }
 
-            item {
+            item(key = "hub_playback") {
+                Chip(
+                    onClick = onOpenPlayback,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Playback", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = SettingsSummaryFormatter.playbackSummary(settings),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item(key = "hub_appearance") {
+                Chip(
+                    onClick = onOpenAppearance,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Appearance", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = SettingsSummaryFormatter.appearanceSummary(settings),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = {
+                        Box(
+                            modifier = Modifier.size(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(settings.accentColor.primaryArgb))
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                            )
+                        }
+                    },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item(key = "hub_storage") {
+                Chip(
+                    onClick = onOpenStorage,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Storage", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = SettingsSummaryFormatter.storageSummary(storage),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = { Icon(Icons.Rounded.Storage, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item(key = "hub_diagnostics") {
+                Chip(
+                    onClick = onOpenDiagnostics,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Diagnostics", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = SettingsSummaryFormatter.diagnosticsSummary(activeTransport, endpointHealth),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = { Icon(Icons.Rounded.Analytics, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            if (isSelfUpdateEnabled) {
+                item(key = "hub_updates") {
+                    val copy = UpdatePillFormatter.format(
+                        updateState = updateState,
+                        availableUpdate = availableUpdate,
+                        installedVersion = BuildConfig.VERSION_NAME,
+                        forHub = true
+                    )
+                    UpdateStatusChip(
+                        copy = copy,
+                        enabled = true,
+                        onClick = onOpenUpdates
+                    )
+                }
+            }
+
+            item(key = "hub_server") {
+                Chip(
+                    onClick = onOpenServer,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = SettingsSummaryFormatter.serverSummary(settings),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item(key = "version_footer") {
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.caption3,
+                    color = WristTunesPalette.OnSurfaceMuted,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(role = Role.Button, onClick = onOpenAbout)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PlaybackSettingsScreen(
+    settings: AppSettings,
+    sleepTimerState: SleepTimerState,
+    onOpenStreamQuality: () -> Unit,
+    onOpenDownloadQuality: () -> Unit,
+    onToggleLoudnessLeveling: () -> Unit,
+    onToggleAudioOffload: () -> Unit,
+    onToggleRequireBluetooth: () -> Unit,
+    onOpenSleepTimer: () -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    val view = LocalView.current
+    val isAmbient = rememberIsAmbient()
+
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item(key = "hdr") {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Playback", maxLines = 1)
+                }
+            }
+
+            item(key = "stream_quality") {
                 Chip(
                     onClick = onOpenStreamQuality,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Stream Quality", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Stream Quality", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text(settings.streamQuality.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(settings.streamQuality.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     icon = { Icon(Icons.Rounded.CellTower, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
             }
 
-            item {
+            item(key = "download_quality") {
                 Chip(
                     onClick = onOpenDownloadQuality,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Download Quality", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Download Quality", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text(settings.downloadQuality.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(settings.downloadQuality.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
             }
 
-            item {
-                Chip(
-                    onClick = onOpenAccentColor,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Accent Color", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = {
-                        Text(settings.accentColor.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    icon = {
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(Color(settings.accentColor.primaryArgb))
-                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                        )
-                    },
-                    colors = ChipDefaults.secondaryChipColors()
-                )
-            }
-
-            item {
-                Chip(
-                    onClick = onOpenPlayerBackground,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Player Background", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = {
-                        Text(settings.playerBackgroundMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    icon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
-                )
-            }
-
-            item {
-                Chip(
-                    onClick = onOpenProgressRing,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Progress Ring", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = {
-                        Text(settings.progressRingStyle.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    icon = {
-                        ProgressRingSwatch(
-                            style = settings.progressRingStyle,
-                            accent = WristTunesPalette.Primary
-                        )
-                    },
-                    colors = ChipDefaults.secondaryChipColors()
-                )
-            }
-
-            item {
-                Chip(
-                    onClick = onOpenRatingControl,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Rating Control", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = {
-                        Text(settings.ratingControlMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.StarHalf,
-                            contentDescription = null
-                        )
-                    },
-                    colors = ChipDefaults.secondaryChipColors()
-                )
-            }
-
-            item {
+            item(key = "loudness") {
                 ToggleChip(
                     checked = settings.loudnessLevelingEnabled,
-                    onCheckedChange = { onToggleLoudnessLeveling() },
+                    onCheckedChange = {
+                        performWatchHaptic(view, isAmbient)
+                        onToggleLoudnessLeveling()
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Loudness", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.loudnessLevelingEnabled) "Match track volume" else "Original volume",
-                            maxLines = 2,
+                            text = if (settings.loudnessLevelingEnabled) "Match volume" else "Original level",
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     appIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
-                    toggleControl = {
-                        Switch(checked = settings.loudnessLevelingEnabled)
-                    },
+                    toggleControl = { Switch(checked = settings.loudnessLevelingEnabled) },
                     colors = ToggleChipDefaults.toggleChipColors()
                 )
             }
 
-            item {
+            item(key = "audio_offload") {
                 ToggleChip(
                     checked = settings.audioOffloadEnabled,
-                    onCheckedChange = { onToggleAudioOffload() },
+                    onCheckedChange = {
+                        performWatchHaptic(view, isAmbient)
+                        onToggleAudioOffload()
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Audio Offload", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Audio Offload", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = "Saves battery; turn off if audio stutters",
-                            maxLines = 3,
+                            text = "DSP battery saver",
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     appIcon = { Icon(Icons.Rounded.BatterySaver, contentDescription = null) },
-                    toggleControl = {
-                        Switch(checked = settings.audioOffloadEnabled)
-                    },
+                    toggleControl = { Switch(checked = settings.audioOffloadEnabled) },
                     colors = ToggleChipDefaults.toggleChipColors()
                 )
             }
 
-            item {
+            item(key = "bluetooth_only") {
                 ToggleChip(
                     checked = settings.requireBluetoothForPlayback,
-                    onCheckedChange = { onToggleRequireBluetooth() },
+                    onCheckedChange = {
+                        performWatchHaptic(view, isAmbient)
+                        onToggleRequireBluetooth()
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Bluetooth Only", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Bluetooth Only", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.requireBluetoothForPlayback) "Block watch speaker" else "Allow watch speaker",
-                            maxLines = 2,
+                            text = if (settings.requireBluetoothForPlayback) "Block speaker" else "Allow speaker",
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     appIcon = { Icon(Icons.Rounded.Bluetooth, contentDescription = null) },
-                    toggleControl = {
-                        Switch(checked = settings.requireBluetoothForPlayback)
-                    },
+                    toggleControl = { Switch(checked = settings.requireBluetoothForPlayback) },
                     colors = ToggleChipDefaults.toggleChipColors()
                 )
             }
 
-            item {
+            item(key = "sleep_timer") {
                 Chip(
                     onClick = onOpenSleepTimer,
                     modifier = Modifier.fillMaxWidth(),
@@ -376,44 +430,161 @@ fun SettingsScreen(
                     colors = ChipDefaults.secondaryChipColors()
                 )
             }
+        }
+    }
+}
 
-            item {
-                ResponsiveListHeader {
-                    Text("Offline Storage")
+@Composable
+fun AppearanceSettingsScreen(
+    settings: AppSettings,
+    onOpenAccentColor: () -> Unit,
+    onOpenPlayerBackground: () -> Unit,
+    onOpenProgressRing: () -> Unit,
+    onOpenRatingControl: () -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item(key = "hdr") {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Appearance", maxLines = 1)
                 }
             }
 
-            item {
+            item(key = "accent_color") {
+                Chip(
+                    onClick = onOpenAccentColor,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Accent Color", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(settings.accentColor.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = {
+                        Box(
+                            modifier = Modifier.size(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(settings.accentColor.primaryArgb))
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                            )
+                        }
+                    },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item(key = "player_background") {
+                Chip(
+                    onClick = onOpenPlayerBackground,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Player Background", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(settings.playerBackgroundMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item(key = "progress_ring") {
+                Chip(
+                    onClick = onOpenProgressRing,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Progress Ring", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(settings.progressRingStyle.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = {
+                        Box(
+                            modifier = Modifier.size(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ProgressRingSwatch(
+                                style = settings.progressRingStyle,
+                                accent = WristTunesPalette.Primary
+                            )
+                        }
+                    },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item(key = "rating_control") {
+                Chip(
+                    onClick = onOpenRatingControl,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Rating Control", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(settings.ratingControlMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.StarHalf,
+                            contentDescription = null
+                        )
+                    },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun StorageSettingsScreen(
+    settings: AppSettings,
+    storage: OfflineStorageUiState,
+    streamCacheBytes: Long,
+    onOpenStorageLimit: () -> Unit,
+    onOpenManageDownloads: () -> Unit,
+    onClearStreamCache: () -> Unit,
+    onToggleDownloadOnWifiOnly: () -> Unit,
+    onToggleWarnLargeLteDownloads: () -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    val view = LocalView.current
+    val isAmbient = rememberIsAmbient()
+    var confirmClearCache by remember { mutableStateOf(false) }
+
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item(key = "hdr") {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Storage & Offline", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            item(key = "storage_limit") {
                 val limitText = if (settings.offlineStorageLimit.limitBytes != null) {
                     "${FormatUtils.formatBytes(storage.usedBytes)} / ${settings.offlineStorageLimit.shortLabel}"
                 } else {
-                    "${FormatUtils.formatBytes(storage.usedBytes)} used · No limit"
+                    "${FormatUtils.formatBytes(storage.usedBytes)} · No limit"
                 }
                 Chip(
-                    onClick = { showStorageLimitDialog = true },
+                    onClick = onOpenStorageLimit,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Storage Limit", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Storage Limit", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text(
-                            text = "$limitText · ${FormatUtils.formatBytes(storage.availableBytes)} free",
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Text(limitText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     icon = { Icon(Icons.Rounded.Storage, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
             }
 
-            item {
+            item(key = "manage_downloads") {
                 Chip(
                     onClick = onOpenManageDownloads,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Manage Downloads", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Downloads", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = "${storage.trackCount} tracks · ${FormatUtils.formatBytes(storage.usedBytes)}",
-                            maxLines = 2,
+                            text = "${FormatUtils.formatCount(storage.trackCount)} tracks · ${FormatUtils.formatBytes(storage.usedBytes)}",
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -422,15 +593,15 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            item(key = "clear_cache") {
                 Chip(
                     onClick = { confirmClearCache = true },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Clear Offline Cache", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Clear Cache", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = "${FormatUtils.formatBytes(streamCacheBytes)} / 64.0 MB",
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -439,418 +610,55 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            item(key = "wifi_only") {
                 ToggleChip(
                     checked = settings.downloadOnWifiOnly,
-                    onCheckedChange = { onToggleDownloadOnWifiOnly() },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = {
-                        Text(
-                            text = "Wi-Fi Only Downloads",
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    onCheckedChange = {
+                        performWatchHaptic(view, isAmbient)
+                        onToggleDownloadOnWifiOnly()
                     },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Wi-Fi Only", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.downloadOnWifiOnly) {
-                                "Protect watch LTE data"
-                            } else {
-                                "Allow cellular downloads"
-                            },
-                            maxLines = 2,
+                            text = if (settings.downloadOnWifiOnly) "Protect LTE data" else "Allow LTE",
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     appIcon = { Icon(Icons.Rounded.Wifi, contentDescription = null) },
-                    toggleControl = {
-                        Switch(checked = settings.downloadOnWifiOnly)
-                    },
+                    toggleControl = { Switch(checked = settings.downloadOnWifiOnly) },
                     colors = ToggleChipDefaults.toggleChipColors()
                 )
             }
 
-            item {
+            item(key = "lte_prompt") {
                 ToggleChip(
                     checked = settings.warnLargeLteDownloads,
-                    onCheckedChange = { onToggleWarnLargeLteDownloads() },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = {
-                        Text(
-                            text = "LTE Download Prompt",
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    onCheckedChange = {
+                        performWatchHaptic(view, isAmbient)
+                        onToggleWarnLargeLteDownloads()
                     },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("LTE Prompt", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.warnLargeLteDownloads) {
-                                "Ask before downloading 15+ tracks on mobile"
-                            } else {
-                                "Download immediately"
-                            },
-                            maxLines = 3
+                            text = if (settings.warnLargeLteDownloads) "Ask on 15+ tracks" else "No prompt",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     appIcon = { Icon(Icons.Rounded.CellTower, contentDescription = null) },
-                    toggleControl = {
-                        Switch(checked = settings.warnLargeLteDownloads)
-                    },
+                    toggleControl = { Switch(checked = settings.warnLargeLteDownloads) },
                     colors = ToggleChipDefaults.toggleChipColors()
                 )
-            }
-
-            item {
-                Chip(
-                    onClick = if (settings.savedServers.isNotEmpty()) onOpenServers else onOpenAuth,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Media Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = {
-                        Text(
-                            text = settings.activeServerName.ifBlank { "Not connected" },
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    icon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
-                )
-            }
-
-            item {
-                Chip(
-                    onClick = onOpenManual,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Manual Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = {
-                        Text("URL & token override", maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    },
-                    icon = { Icon(Icons.Rounded.Key, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
-                )
-            }
-
-            if (settings.hasServerCredentials) {
-                item {
-                    Chip(
-                        onClick = onOpenMusicLibrary,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Music Library", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        secondaryLabel = {
-                            Text(
-                                text = settings.activeSectionTitle.ifBlank { "Choose library" },
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
-                        colors = ChipDefaults.secondaryChipColors()
-                    )
-                }
-
-                item {
-                    Chip(
-                        onClick = onRefreshLibrary,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Refresh Library", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        secondaryLabel = {
-                            Text("Reload sections", maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        },
-                        icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                        colors = ChipDefaults.secondaryChipColors()
-                    )
-                }
-            }
-
-            if (isSelfUpdateEnabled) {
-                item {
-                    ResponsiveListHeader {
-                        Text("App Updates")
-                    }
-                }
-
-                item {
-                    val installedVersion = BuildConfig.VERSION_NAME
-                    val sizeLabel = availableUpdate
-                        ?.takeIf { it.apkSizeBytes > 0L }
-                        ?.let { FormatUtils.formatBytes(it.apkSizeBytes) }
-
-                    when {
-                        updateState is UpdateState.Checking -> {
-                            Chip(
-                                onClick = {},
-                                enabled = false,
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Checking…", maxLines = 1) },
-                                secondaryLabel = { Text("v$installedVersion", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                icon = {
-                                    CircularProgressIndicator(
-                                        indicatorColor = WristTunesPalette.Primary,
-                                        trackColor = WristTunesPalette.SurfaceElevated,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                colors = ChipDefaults.secondaryChipColors()
-                            )
-                        }
-
-                        updateState is UpdateState.Downloading -> {
-                            val pct = (updateState.progress * 100f).toInt().coerceIn(0, 100)
-                            val downloadLabel = if (updateState.isAcquiringWifi) {
-                                "Connecting Wi-Fi…"
-                            } else {
-                                "Downloading… $pct%"
-                            }
-                            val versionText = if (!updateState.transportLabel.isNullOrBlank()) {
-                                "v${updateState.release.versionName} · ${updateState.transportLabel}"
-                            } else {
-                                "v${updateState.release.versionName}"
-                            }
-                            Chip(
-                                onClick = {},
-                                enabled = false,
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text(downloadLabel, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                secondaryLabel = {
-                                    Text(
-                                        text = versionText,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                icon = {
-                                    if (updateState.isAcquiringWifi) {
-                                        CircularProgressIndicator(
-                                            indicatorColor = WristTunesPalette.Primary,
-                                            trackColor = WristTunesPalette.SurfaceElevated,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    } else {
-                                        CircularProgressIndicator(
-                                            progress = updateState.progress.coerceIn(0f, 1f),
-                                            indicatorColor = WristTunesPalette.Primary,
-                                            trackColor = WristTunesPalette.SurfaceElevated,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                },
-                                colors = ChipDefaults.secondaryChipColors()
-                            )
-                        }
-
-                        updateState is UpdateState.Committing -> {
-                            Chip(
-                                onClick = {},
-                                enabled = false,
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Installing…", maxLines = 1) },
-                                secondaryLabel = {
-                                    Text(
-                                        text = availableUpdate?.let { "v${it.versionName}" } ?: "Applying update",
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                icon = {
-                                    CircularProgressIndicator(
-                                        indicatorColor = WristTunesPalette.Primary,
-                                        trackColor = WristTunesPalette.SurfaceElevated,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                },
-                                colors = ChipDefaults.secondaryChipColors()
-                            )
-                        }
-
-                        availableUpdate != null -> {
-                            Chip(
-                                onClick = { onInstallUpdate(availableUpdate) },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = {
-                                    Text(
-                                        text = "Install Update v${availableUpdate.versionName}",
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                secondaryLabel = {
-                                    Text(
-                                        text = if (updateState is UpdateState.AwaitingUserConfirmation) {
-                                            "Confirm system prompt"
-                                        } else if (sizeLabel != null) {
-                                            "$sizeLabel · v$installedVersion"
-                                        } else {
-                                            "v$installedVersion → v${availableUpdate.versionName}"
-                                        },
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
-                                colors = ChipDefaults.primaryChipColors()
-                            )
-                        }
-
-                        else -> {
-                            val subtitle = when (updateState) {
-                                is UpdateState.UpToDate -> "Up to date (v${updateState.currentVersion})"
-                                else -> "v$installedVersion"
-                            }
-                            Chip(
-                                onClick = onCheckForUpdates,
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Check for Updates", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                secondaryLabel = {
-                                    Text(
-                                        text = subtitle,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
-                                colors = ChipDefaults.secondaryChipColors()
-                            )
-                        }
-                    }
-                }
-
-                if (updateState is UpdateState.RequiresPermission) {
-                    item {
-                        UpdateHelperCard(
-                            title = "Allow Self-Updates",
-                            body = "Run once via ADB:",
-                            command = "adb shell appops set io.github.wristtunes REQUEST_INSTALL_PACKAGES allow"
-                        )
-                    }
-                }
-
-                if (updateState is UpdateState.Error) {
-                    item {
-                        if (updateState.isSignatureMismatch) {
-                            UpdateHelperCard(
-                                title = "Signing Key Mismatch",
-                                body = "Uninstall this build once, then install the GitHub release APK:",
-                                command = "adb install -r wrist-tunes-vX.Y.Z.apk"
-                            )
-                        } else {
-                            Text(
-                                text = updateState.message,
-                                style = MaterialTheme.typography.caption2,
-                                color = WristTunesPalette.Error,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    ToggleChip(
-                        checked = settings.autoCheckUpdates,
-                        onCheckedChange = { onToggleAutoCheckUpdates() },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = {
-                            Text(
-                                text = "Auto Update",
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        secondaryLabel = {
-                            Text(
-                                text = if (settings.autoCheckUpdates) "Check daily on open" else "Manual check only",
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        appIcon = { Icon(Icons.Rounded.Update, contentDescription = null) },
-                        toggleControl = {
-                            Switch(checked = settings.autoCheckUpdates)
-                        },
-                        colors = ToggleChipDefaults.toggleChipColors()
-                    )
-                }
-            }
-
-            item {
-                Chip(
-                    onClick = onOpenDiagnostics,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Diagnostics & Data", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = {
-                        Text("Status, data & events", maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    },
-                    icon = { Icon(Icons.Rounded.Analytics, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
-                )
-            }
-
-            item {
-                Chip(
-                    onClick = onOpenAbout,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("About", maxLines = 1) },
-                    secondaryLabel = {
-                        Text("Disclaimer & license", maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    },
-                    icon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                    colors = ChipDefaults.secondaryChipColors()
-                )
-            }
-
-            if (settings.hasServerCredentials) {
-                item {
-                    Chip(
-                        onClick = { confirmLogout = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Log Out", maxLines = 1, color = WristTunesPalette.Error) },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                contentDescription = null,
-                                tint = WristTunesPalette.Error
-                            )
-                        },
-                        colors = ChipDefaults.secondaryChipColors()
-                    )
-                }
-            }
-        }
-    }
-
-    Dialog(showDialog = showStorageLimitDialog, onDismissRequest = { showStorageLimitDialog = false }) {
-        Alert(title = { Text("Storage Limit", textAlign = TextAlign.Center) }) {
-            OfflineStorageLimit.entries.forEach { preset ->
-                item {
-                    ToggleChip(
-                        checked = settings.offlineStorageLimit == preset,
-                        onCheckedChange = {
-                            onSelectStorageLimit(preset)
-                            showStorageLimitDialog = false
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        secondaryLabel = {
-                            val hint = if (preset == OfflineStorageLimit.FOUR_GB) "Default" else null
-                            if (hint != null) Text(hint, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        },
-                        toggleControl = { RadioButton(selected = settings.offlineStorageLimit == preset) },
-                        colors = ToggleChipDefaults.toggleChipColors()
-                    )
-                }
             }
         }
     }
 
     Dialog(showDialog = confirmClearCache, onDismissRequest = { confirmClearCache = false }) {
         Alert(
-            title = { Text("Clear offline cache?", textAlign = TextAlign.Center) },
+            title = { Text("Clear stream cache?", textAlign = TextAlign.Center) },
             negativeButton = {
                 Button(
                     onClick = { confirmClearCache = false },
@@ -872,11 +680,275 @@ fun SettingsScreen(
             }
         ) {
             Text(
-                text = "Clears ${FormatUtils.formatBytes(streamCacheBytes)} of cached streams. Downloaded tracks stay saved.",
+                text = "Clears ${FormatUtils.formatBytes(streamCacheBytes)}. Downloads stay saved.",
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.caption2,
                 color = WristTunesPalette.OnSurfaceMuted
             )
+        }
+    }
+}
+
+@Composable
+fun AppUpdatesScreen(
+    autoCheckUpdates: Boolean,
+    updateState: UpdateState,
+    availableUpdate: AvailableUpdate?,
+    onCheckForUpdates: () -> Unit,
+    onInstallUpdate: (AvailableUpdate) -> Unit,
+    onToggleAutoCheckUpdates: () -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    val view = LocalView.current
+    val isAmbient = rememberIsAmbient()
+    val copy = UpdatePillFormatter.format(
+        updateState = updateState,
+        availableUpdate = availableUpdate,
+        installedVersion = BuildConfig.VERSION_NAME,
+        forHub = false
+    )
+    val notesPreview = remember(availableUpdate?.releaseNotes) {
+        availableUpdate?.releaseNotes
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.take(6)
+            ?.joinToString("\n")
+            .orEmpty()
+    }
+
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item(key = "hdr") {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("App Updates", maxLines = 1)
+                }
+            }
+
+            item(key = "update_action") {
+                UpdateStatusChip(
+                    copy = copy,
+                    enabled = !copy.isBusy && updateState !is UpdateState.AwaitingUserConfirmation,
+                    onClick = {
+                        performWatchHaptic(view, isAmbient)
+                        if (availableUpdate != null) {
+                            onInstallUpdate(availableUpdate)
+                        } else {
+                            onCheckForUpdates()
+                        }
+                    }
+                )
+            }
+
+            if (updateState is UpdateState.RequiresPermission) {
+                item(key = "perm_help") {
+                    UpdateHelperCard(
+                        title = "Allow Self-Updates",
+                        body = "Run once via ADB:",
+                        command = "adb shell appops set io.github.wristtunes REQUEST_INSTALL_PACKAGES allow"
+                    )
+                }
+            }
+
+            if (updateState is UpdateState.Error) {
+                item(key = "error_help") {
+                    if (updateState.isSignatureMismatch) {
+                        UpdateHelperCard(
+                            title = "Key Mismatch",
+                            body = "Uninstall once, then install:",
+                            command = "adb install -r wrist-tunes-vX.Y.Z.apk"
+                        )
+                    } else {
+                        Text(
+                            text = updateState.message,
+                            style = MaterialTheme.typography.caption2,
+                            color = WristTunesPalette.Error,
+                            textAlign = TextAlign.Center,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            item(key = "auto_check") {
+                ToggleChip(
+                    checked = autoCheckUpdates,
+                    onCheckedChange = {
+                        performWatchHaptic(view, isAmbient)
+                        onToggleAutoCheckUpdates()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Auto-Check", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = if (autoCheckUpdates) "On charger + Wi-Fi" else "Manual only",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    appIcon = { Icon(Icons.Rounded.Update, contentDescription = null) },
+                    toggleControl = { Switch(checked = autoCheckUpdates) },
+                    colors = ToggleChipDefaults.toggleChipColors()
+                )
+            }
+
+            if (availableUpdate != null && notesPreview.isNotBlank()) {
+                item(key = "notes") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(12.dp))
+                            .border(
+                                1.dp,
+                                Color.White.copy(alpha = 0.08f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "v${availableUpdate.versionName} Notes",
+                            style = MaterialTheme.typography.caption2,
+                            color = WristTunesPalette.Primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = notesPreview,
+                            style = MaterialTheme.typography.caption3,
+                            color = WristTunesPalette.OnSurfaceMuted,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ServerSettingsScreen(
+    settings: AppSettings,
+    onOpenServers: () -> Unit,
+    onOpenAuth: () -> Unit,
+    onOpenManual: () -> Unit,
+    onOpenMusicLibrary: () -> Unit,
+    onRefreshLibrary: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onLogout: () -> Unit
+) {
+    val columnState = rememberResponsiveColumnState()
+    var confirmLogout by remember { mutableStateOf(false) }
+
+    ScreenScaffold(scrollState = columnState) {
+        ScalingLazyColumn(columnState = columnState) {
+            item(key = "hdr") {
+                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
+                    Text("Server & Account", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            item(key = "media_server") {
+                Chip(
+                    onClick = if (settings.savedServers.isNotEmpty()) onOpenServers else onOpenAuth,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Media Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = settings.activeServerName.ifBlank { "Not connected" },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            item(key = "manual_server") {
+                Chip(
+                    onClick = onOpenManual,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Manual Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text("URL & token", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    icon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            if (settings.hasServerCredentials) {
+                item(key = "music_library") {
+                    Chip(
+                        onClick = onOpenMusicLibrary,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Music Library", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = {
+                            Text(
+                                text = settings.activeSectionTitle.ifBlank { "Choose library" },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
+
+                item(key = "refresh_library") {
+                    Chip(
+                        onClick = onRefreshLibrary,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Refresh Library", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        secondaryLabel = {
+                            Text("Reload sections", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
+            }
+
+            item(key = "about") {
+                Chip(
+                    onClick = onOpenAbout,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("About", maxLines = 1) },
+                    secondaryLabel = {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} · MIT",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                    colors = ChipDefaults.secondaryChipColors()
+                )
+            }
+
+            if (settings.hasServerCredentials) {
+                item(key = "log_out") {
+                    Chip(
+                        onClick = { confirmLogout = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Log Out", maxLines = 1, color = WristTunesPalette.Error) },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = null,
+                                tint = WristTunesPalette.Error
+                            )
+                        },
+                        colors = ChipDefaults.secondaryChipColors()
+                    )
+                }
+            }
         }
     }
 
@@ -904,7 +976,7 @@ fun SettingsScreen(
             }
         ) {
             Text(
-                text = "Clears saved server credentials. Offline downloads stay on your watch.",
+                text = "Clears server login. Downloads stay saved.",
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.caption2,
                 color = WristTunesPalette.OnSurfaceMuted
@@ -914,472 +986,102 @@ fun SettingsScreen(
 }
 
 @Composable
-fun StreamQualityScreen(
-    selected: StreamQuality,
-    onSelect: (StreamQuality) -> Unit
+private fun UpdateStatusChip(
+    copy: UpdatePillCopy,
+    enabled: Boolean,
+    onClick: () -> Unit
 ) {
-    val columnState = rememberResponsiveColumnState()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Stream Quality")
-                }
-            }
-            items(StreamQuality.entries, key = { it.name }) { preset ->
-                val subtitle = when (preset) {
-                    StreamQuality.EFFICIENT -> "Data saver"
-                    StreamQuality.HIGH -> "Recommended"
-                    StreamQuality.ORIGINAL -> "Direct play source"
-                }
-                ToggleChip(
-                    checked = selected == preset,
-                    onCheckedChange = { onSelect(preset) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = {
-                        Text(
-                            text = preset.label,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    secondaryLabel = {
-                        Text(
-                            text = subtitle,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    toggleControl = { RadioButton(selected = selected == preset) },
-                    colors = ToggleChipDefaults.toggleChipColors()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun DownloadQualityScreen(
-    selected: DownloadQuality,
-    onSelect: (DownloadQuality) -> Unit
-) {
-    val columnState = rememberResponsiveColumnState()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Download Quality")
-                }
-            }
-            items(DownloadQuality.entries, key = { it.name }) { preset ->
-                val subtitle = when (preset) {
-                    DownloadQuality.EFFICIENT -> "Saves watch storage"
-                    DownloadQuality.HIGH -> "Recommended"
-                    DownloadQuality.ORIGINAL -> "Uncompressed source"
-                }
-                ToggleChip(
-                    checked = selected == preset,
-                    onCheckedChange = { onSelect(preset) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = {
-                        Text(
-                            text = preset.label,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    secondaryLabel = {
-                        Text(
-                            text = subtitle,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    toggleControl = { RadioButton(selected = selected == preset) },
-                    colors = ToggleChipDefaults.toggleChipColors()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun AccentColorScreen(
-    selected: AccentColor,
-    onSelect: (AccentColor) -> Unit
-) {
-    val columnState = rememberResponsiveColumnState()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Accent Color")
-                }
-            }
-            items(AccentColor.entries, key = { it.name }) { preset ->
-                ToggleChip(
-                    checked = selected == preset,
-                    onCheckedChange = { onSelect(preset) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = {
-                        Text(
-                            text = preset.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    secondaryLabel = if (preset == AccentColor.DEFAULT) {
-                        { Text("Default", maxLines = 1) }
-                    } else {
-                        null
-                    },
-                    appIcon = {
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(Color(preset.primaryArgb))
-                                .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape)
-                        )
-                    },
-                    toggleControl = { RadioButton(selected = selected == preset) },
-                    colors = ToggleChipDefaults.toggleChipColors()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun PlayerBackgroundScreen(
-    selected: PlayerBackgroundMode,
-    onSelect: (PlayerBackgroundMode) -> Unit
-) {
-    val columnState = rememberResponsiveColumnState()
-    val accent = WristTunesPalette.Primary
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Player Background", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            items(PlayerBackgroundMode.entries, key = { it.name }) { mode ->
-                ToggleChip(
-                    checked = selected == mode,
-                    onCheckedChange = { onSelect(mode) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = {
-                        Text(
-                            text = mode.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    secondaryLabel = {
-                        Text(
-                            text = mode.subtitle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    appIcon = {
-                        PlayerBackgroundSwatch(mode = mode, accent = accent)
-                    },
-                    toggleControl = { RadioButton(selected = selected == mode) },
-                    colors = ToggleChipDefaults.toggleChipColors()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlayerBackgroundSwatch(
-    mode: PlayerBackgroundMode,
-    accent: Color
-) {
-    val borderBrush = Color.White.copy(alpha = 0.4f)
-    when (mode) {
-        PlayerBackgroundMode.PURE_BLACK -> {
-            Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black)
-                    .border(1.dp, borderBrush, CircleShape)
+    Chip(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        label = {
+            Text(
+                text = copy.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        }
-        PlayerBackgroundMode.SUBTLE_ART -> {
-            Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to accent.copy(alpha = 0.90f),
-                            0.55f to accent.copy(alpha = 0.45f),
-                            1.0f to Color.Black
-                        )
-                    )
-                    .border(1.dp, borderBrush, CircleShape)
+        },
+        secondaryLabel = {
+            Text(
+                text = copy.subtitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        }
-        PlayerBackgroundMode.FOCUSED_ART -> {
+        },
+        icon = {
             Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            0.0f to accent,
-                            0.55f to accent.copy(alpha = 0.72f),
-                            0.95f to Color.Black
-                        )
-                    )
-                    .border(1.dp, borderBrush, CircleShape),
+                modifier = Modifier.size(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.85f))
-                )
-            }
-        }
-    }
-}
+                when {
+                    copy.showDeterminateProgress -> CircularProgressIndicator(
+                        progress = copy.progress.coerceIn(0f, 1f),
+                        indicatorColor = WristTunesPalette.Primary,
+                        trackColor = WristTunesPalette.SurfaceElevated,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
 
-@Composable
-fun ProgressRingStyleScreen(
-    selected: ProgressRingStyle,
-    onSelect: (ProgressRingStyle) -> Unit
-) {
-    val columnState = rememberResponsiveColumnState()
-    val accent = WristTunesPalette.Primary
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Progress Ring", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            items(ProgressRingStyle.entries, key = { it.name }) { style ->
-                ToggleChip(
-                    checked = selected == style,
-                    onCheckedChange = { onSelect(style) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = {
-                        Text(
-                            text = style.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    secondaryLabel = {
-                        Text(
-                            text = style.subtitle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    appIcon = {
-                        ProgressRingSwatch(style = style, accent = accent)
-                    },
-                    toggleControl = { RadioButton(selected = selected == style) },
-                    colors = ToggleChipDefaults.toggleChipColors()
-                )
-            }
-        }
-    }
-}
+                    copy.isBusy -> CircularProgressIndicator(
+                        indicatorColor = WristTunesPalette.Primary,
+                        trackColor = WristTunesPalette.SurfaceElevated,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
 
-@Composable
-private fun ProgressRingSwatch(
-    style: ProgressRingStyle,
-    accent: Color
-) {
-    val wavePath = remember { Path() }
-    Canvas(modifier = Modifier.size(20.dp)) {
-        val strokeWidth = if (style == ProgressRingStyle.MINIMAL_RING) 3.dp.toPx() else 2.2.dp.toPx()
-        val inset = 2.5.dp.toPx()
-        val diameter = (size.minDimension - inset * 2f).coerceAtLeast(1f)
-        val radius = diameter / 2f
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val topLeft = Offset(cx - radius, cy - radius)
-        val arcSize = Size(diameter, diameter)
-        val trackColor = Color.White.copy(alpha = 0.28f)
-
-        drawArc(
-            color = trackColor,
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = Stroke(width = strokeWidth)
-        )
-
-        val sweep = 215f
-        if (style == ProgressRingStyle.WAVE_RING) {
-            val amp = 1.2.dp.toPx()
-            val waveStroke = 1.9.dp.toPx()
-            wavePath.reset()
-            var deg = 0f
-            var first = true
-            while (deg <= sweep - 12f) {
-                val theta = (-90.0 + deg) * PI / 180.0
-                val wave = sin((deg / 360.0) * 2.0 * PI * 8.0)
-                val r = radius + (amp * wave).toFloat()
-                val px = cx + (r * cos(theta)).toFloat()
-                val py = cy + (r * sin(theta)).toFloat()
-                if (first) {
-                    wavePath.moveTo(px, py)
-                    first = false
-                } else {
-                    wavePath.lineTo(px, py)
-                }
-                deg += 6f
-            }
-            drawPath(
-                path = wavePath,
-                color = accent,
-                style = Stroke(width = waveStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-        } else {
-            drawArc(
-                color = accent,
-                startAngle = -90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-            )
-        }
-
-        val angle = (-90.0 + sweep) * PI / 180.0
-        val cosA = cos(angle).toFloat()
-        val sinA = sin(angle).toFloat()
-        when (style) {
-            ProgressRingStyle.CLASSIC_DOT -> {
-                drawCircle(
-                    color = Color.White,
-                    radius = 2.4.dp.toPx(),
-                    center = Offset(cx + radius * cosA, cy + radius * sinA)
-                )
-            }
-            ProgressRingStyle.CLASSIC_FLAT, ProgressRingStyle.WAVE_RING -> {
-                val halfLen = 2.8.dp.toPx()
-                drawLine(
-                    color = Color.White,
-                    start = Offset(cx + (radius - halfLen) * cosA, cy + (radius - halfLen) * sinA),
-                    end = Offset(cx + (radius + halfLen) * cosA, cy + (radius + halfLen) * sinA),
-                    strokeWidth = 1.8.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-            ProgressRingStyle.MINIMAL_RING -> Unit
-        }
-    }
-}
-
-@Composable
-fun RatingControlModeScreen(
-    selected: RatingControlMode,
-    onSelect: (RatingControlMode) -> Unit
-) {
-    val columnState = rememberResponsiveColumnState()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Rating Control", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            items(RatingControlMode.entries, key = { it.name }) { mode ->
-                ToggleChip(
-                    checked = selected == mode,
-                    onCheckedChange = { onSelect(mode) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = {
-                        Text(
-                            text = mode.label,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    secondaryLabel = {
-                        Text(
-                            text = mode.subtitle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    toggleControl = { RadioButton(selected = selected == mode) },
-                    colors = ToggleChipDefaults.toggleChipColors()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun MusicLibraryPickerScreen(
-    state: UiLoadState<List<LibrarySection>>,
-    activeSectionId: String,
-    onRetry: () -> Unit,
-    onSelect: (LibrarySection) -> Unit
-) {
-    val columnState = rememberResponsiveColumnState()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("Music Library")
-                }
-            }
-            when (state) {
-                UiLoadState.Idle, UiLoadState.Loading -> item { LoadingStateItem("Loading libraries…") }
-                is UiLoadState.Error -> item {
-                    ErrorStateItem(
-                        message = state.message,
-                        actionLabel = "Retry",
-                        onAction = onRetry
+                    else -> Icon(
+                        imageVector = if (copy.isError) Icons.Rounded.Warning else Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = when {
+                            copy.isPrimary -> WristTunesPalette.OnPrimary
+                            copy.isError -> WristTunesPalette.Error
+                            else -> WristTunesPalette.OnSurface
+                        },
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-                is UiLoadState.Loaded -> {
-                    if (state.data.isEmpty()) {
-                        item { EmptyStateItem("No music libraries found.") }
-                    } else {
-                        items(state.data, key = { it.id }) { section ->
-                            val isSelected = section.id == activeSectionId
-                            ToggleChip(
-                                checked = isSelected,
-                                onCheckedChange = { onSelect(section) },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = {
-                                    Text(
-                                        text = section.title,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                secondaryLabel = if (isSelected) {
-                                    { Text("Active", maxLines = 1) }
-                                } else {
-                                    null
-                                },
-                                toggleControl = { RadioButton(selected = isSelected) },
-                                colors = ToggleChipDefaults.toggleChipColors()
-                            )
-                        }
-                    }
-                }
             }
+        },
+        colors = if (copy.isPrimary) {
+            ChipDefaults.primaryChipColors()
+        } else {
+            ChipDefaults.secondaryChipColors()
         }
+    )
+}
+
+@Composable
+private fun RelayAlertCard() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(12.dp))
+            .border(
+                1.dp,
+                WristTunesPalette.Primary.copy(alpha = 0.55f),
+                RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "Relay Active",
+            style = MaterialTheme.typography.caption1,
+            color = WristTunesPalette.Primary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(1.dp))
+        Text(
+            text = "2 Mbps limit · Check forwarding",
+            style = MaterialTheme.typography.caption3,
+            color = WristTunesPalette.OnSurfaceMuted,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1405,6 +1107,8 @@ private fun UpdateHelperCard(
             style = MaterialTheme.typography.caption1,
             color = WristTunesPalette.Primary,
             textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(2.dp))
@@ -1413,6 +1117,8 @@ private fun UpdateHelperCard(
             style = MaterialTheme.typography.caption3,
             color = WristTunesPalette.OnSurfaceMuted,
             textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(4.dp))
@@ -1425,51 +1131,5 @@ private fun UpdateHelperCard(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
-    }
-}
-
-@Composable
-fun AboutScreen() {
-    val columnState = rememberResponsiveColumnState()
-    ScreenScaffold(scrollState = columnState) {
-        ScalingLazyColumn(columnState = columnState) {
-            item {
-                ResponsiveListHeader(contentPadding = ListHeaderDefaults.firstItemPadding()) {
-                    Text("About")
-                }
-            }
-            item {
-                Text(
-                    text = "WristTunes v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.title3,
-                    color = WristTunesPalette.Primary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            item {
-                Text(
-                    text = "Independent open-source audio client (MIT License).",
-                    style = MaterialTheme.typography.caption2,
-                    color = WristTunesPalette.OnSurface,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                )
-            }
-            item {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = stringResource(R.string.disclaimer_text),
-                    style = MaterialTheme.typography.caption3,
-                    color = WristTunesPalette.OnSurfaceMuted,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                )
-            }
-        }
     }
 }

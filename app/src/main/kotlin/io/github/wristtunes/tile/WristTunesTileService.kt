@@ -152,7 +152,7 @@ class WristTunesTileService : SuspendingTileService() {
             persistedTitle = settings.lastPlayedTitle
         )
         val headerLabel = if (lastTitle.isNotBlank()) {
-            "Resume: ${truncateLabel(lastTitle, 20)}"
+            "Resume: ${truncateLabel(lastTitle, 14)}"
         } else {
             "WristTunes"
         }
@@ -314,6 +314,7 @@ class WristTunesTileService : SuspendingTileService() {
                 }
             }
         }
+        val maxLabelChars = if (topPlaylists.size == 1) 14 else 10
         return buttonGroup(
             height = DimensionBuilders.dp(rowHeightDp),
             spacing = 6f
@@ -321,7 +322,7 @@ class WristTunesTileService : SuspendingTileService() {
             topPlaylists.forEachIndexed { idx, playlist ->
                 buttonGroupItem {
                     tileActionButton(
-                        label = truncateLabel(playlist.title, 12),
+                        label = truncateLabel(playlist.title, maxLabelChars),
                         clickable = launchClickable(
                             context = context,
                             id = "playlist_$idx",

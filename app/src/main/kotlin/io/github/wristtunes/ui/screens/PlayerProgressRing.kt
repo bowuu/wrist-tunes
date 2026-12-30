@@ -419,7 +419,13 @@ internal fun PlayerCircularPlayButton(
                         Modifier
                     }
                 )
-                .clickable(role = Role.Button, onClick = onTogglePlayPause),
+                .clickable(
+                    role = Role.Button,
+                    onClick = {
+                        performWatchHaptic(view, isAmbient)
+                        onTogglePlayPause()
+                    }
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(

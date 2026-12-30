@@ -12,7 +12,7 @@ A standalone, native Wear OS music client and offline sync player compatible wit
   <img src="docs/screenshots/queue.png" width="160" alt="Up Next queue screen with quick controls and fast scrollbar" />
 </p>
 <p align="center">
-  <img src="docs/screenshots/settings.png" width="160" alt="Settings screen showing 192 kbps Opus" />
+  <img src="docs/screenshots/settings.png" width="160" alt="Compact Settings hub with live Playback, Appearance, and Storage summaries" />
   <img src="docs/screenshots/backgrounds.png" width="160" alt="Player Background picker with OLED Black, Ambient Glow, and Album Art" />
   <img src="docs/screenshots/diagnostics.png" width="160" alt="Diagnostics and Data screen showing connection status, data usage, and cache" />
 </p>

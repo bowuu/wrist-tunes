@@ -63,6 +63,7 @@ fun HomeScreen(
     onOpenArtists: () -> Unit,
     onOpenSearch: () -> Unit = {},
     onOpenSettings: () -> Unit,
+    onOpenUpdates: () -> Unit = onOpenSettings,
     onOpenAuth: () -> Unit,
     onCancelDownloads: () -> Unit
 ) {
@@ -175,22 +176,21 @@ fun HomeScreen(
 
             if (downloadState.isDownloading) {
                 item {
-                    val total = downloadState.totalCount.coerceAtLeast(1)
-                    val currentIdx = (downloadState.completedCount + 1).coerceAtMost(total)
-                    val pct = (downloadState.activeProgress * 100).toInt()
+                    val syncCopy = OfflineSyncPillFormatter.format(downloadState)
                     Chip(
                         onClick = onCancelDownloads,
                         modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
-                                text = "Syncing $currentIdx/$total",
-                                maxLines = 1
+                                text = syncCopy.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         secondaryLabel = {
                             Text(
-                                text = "$pct% · Tap to cancel",
-                                maxLines = 2,
+                                text = syncCopy.subtitle,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
@@ -200,7 +200,7 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 CircularProgressIndicator(
-                                    progress = downloadState.activeProgress.coerceIn(0f, 1f),
+                                    progress = syncCopy.progress,
                                     indicatorColor = WristTunesPalette.Secondary,
                                     trackColor = WristTunesPalette.SurfaceElevated,
                                     strokeWidth = 2.dp,
@@ -247,11 +247,11 @@ fun HomeScreen(
                     Chip(
                         onClick = onOpenAuth,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Connect Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        label = { Text("Connect Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
                             Text(
-                                text = "Link via PIN or URL",
-                                maxLines = 2,
+                                text = "PIN or manual URL",
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
@@ -295,11 +295,11 @@ fun HomeScreen(
                     onClick = onOpenRadios,
                     modifier = Modifier.fillMaxWidth(),
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Radios & Mixes", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Radios & Mixes", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = "Sonic & stations",
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -329,7 +329,7 @@ fun HomeScreen(
                 Chip(
                     onClick = onOpenRecentlyPlayed,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Recently Played", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Recently Played", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     icon = { Icon(Icons.Rounded.History, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
@@ -340,7 +340,7 @@ fun HomeScreen(
                     onClick = onOpenRecentlyAdded,
                     modifier = Modifier.fillMaxWidth(),
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Recently Added", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Recently Added", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors()
                 )
@@ -380,19 +380,19 @@ fun HomeScreen(
             if (availableUpdate != null) {
                 item {
                     Chip(
-                        onClick = onOpenSettings,
+                        onClick = onOpenUpdates,
                         modifier = Modifier.fillMaxWidth(),
                         label = {
                             Text(
                                 text = "Update v${availableUpdate.versionName}",
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
                         secondaryLabel = {
                             Text(
-                                text = "Tap for Settings",
-                                maxLines = 2,
+                                text = "Tap to update",
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },

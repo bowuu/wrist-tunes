@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,6 +78,8 @@ fun DiagnosticsScreen(
     onResetDataUsage: () -> Unit
 ) {
     val columnState = rememberResponsiveColumnState()
+    val view = LocalView.current
+    val isAmbient = rememberIsAmbient()
     var confirmReset by remember { mutableStateOf(false) }
 
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
@@ -142,33 +145,45 @@ fun DiagnosticsScreen(
 
             item {
                 Chip(
-                    onClick = onRetestDirectConnections,
+                    onClick = {
+                        performWatchHaptic(view, isAmbient)
+                        onRetestDirectConnections()
+                    },
                     enabled = !isRetestingDirect,
                     modifier = Modifier.fillMaxWidth(),
                     label = {
                         Text(
-                            text = if (isRetestingDirect) "Testing…" else "Retest Direct",
+                            text = SettingsSummaryFormatter.retestDirectLabel(isRetestingDirect),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     secondaryLabel = {
                         Text(
-                            text = retestResultMessage ?: "Probe direct endpoints",
-                            maxLines = 2,
+                            text = retestResultMessage ?: "Probe direct links",
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = {
-                        if (isRetestingDirect) {
-                            CircularProgressIndicator(
-                                indicatorColor = WristTunesPalette.Primary,
-                                trackColor = WristTunesPalette.SurfaceElevated,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Icon(Icons.Rounded.NetworkCheck, contentDescription = null)
+                        Box(
+                            modifier = Modifier.size(18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isRetestingDirect) {
+                                CircularProgressIndicator(
+                                    indicatorColor = WristTunesPalette.Primary,
+                                    trackColor = WristTunesPalette.SurfaceElevated,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.NetworkCheck,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     },
                     colors = ChipDefaults.secondaryChipColors()
@@ -295,7 +310,7 @@ fun DiagnosticsScreen(
             }
         ) {
             Text(
-                text = "Clears Wi-Fi, LTE, and BT / Other usage totals and resets the start date.",
+                text = "Resets Wi-Fi, LTE, and BT totals.",
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.caption2,
                 color = WristTunesPalette.OnSurfaceMuted
@@ -347,7 +362,7 @@ private fun DiagnosticsRow(
             style = MaterialTheme.typography.caption3,
             color = valueColor,
             textAlign = TextAlign.End,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
         )

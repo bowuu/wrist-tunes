@@ -559,7 +559,7 @@ fun TrackListScreen(
                 is UiLoadState.Loaded -> {
                     val tracks = state.data
                     if (tracks.isEmpty()) {
-                        item { EmptyStateItem("No tracks available.") }
+                        item { EmptyStateItem("No tracks found.") }
                     } else {
                         item {
                             val showDownloadAction = !isOfflineMode && onDownloadAll != null
@@ -671,7 +671,7 @@ fun TrackListScreen(
                         if (pagination.totalCount != null && pagination.totalCount > tracks.size) {
                             item {
                                 Text(
-                                    text = "${FormatUtils.formatCount(tracks.size)} of ${FormatUtils.formatCount(pagination.totalCount)} · Hold for actions",
+                                    text = "${FormatUtils.formatCount(tracks.size)}/${FormatUtils.formatCount(pagination.totalCount)} · Hold track",
                                     style = MaterialTheme.typography.caption3,
                                     color = WristTunesPalette.OnSurfaceMuted,
                                     textAlign = TextAlign.Center,

@@ -18,6 +18,8 @@ import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.ui.screens.AboutScreen
 import io.github.wristtunes.ui.screens.AccentColorScreen
 import io.github.wristtunes.ui.screens.AlbumsScreen
+import io.github.wristtunes.ui.screens.AppUpdatesScreen
+import io.github.wristtunes.ui.screens.AppearanceSettingsScreen
 import io.github.wristtunes.ui.screens.ArtistsScreen
 import io.github.wristtunes.ui.screens.DiagnosticsScreen
 import io.github.wristtunes.ui.screens.DownloadQualityScreen
@@ -26,6 +28,7 @@ import io.github.wristtunes.ui.screens.HomeScreen
 import io.github.wristtunes.ui.screens.ManualServerScreen
 import io.github.wristtunes.ui.screens.MusicLibraryPickerScreen
 import io.github.wristtunes.ui.screens.PinAuthScreen
+import io.github.wristtunes.ui.screens.PlaybackSettingsScreen
 import io.github.wristtunes.ui.screens.PlayerBackgroundScreen
 import io.github.wristtunes.ui.screens.PlayerWatchScreen
 import io.github.wristtunes.ui.screens.PlaylistsScreen
@@ -34,7 +37,10 @@ import io.github.wristtunes.ui.screens.RadiosScreen
 import io.github.wristtunes.ui.screens.RatingControlModeScreen
 import io.github.wristtunes.ui.screens.SearchScreen
 import io.github.wristtunes.ui.screens.ServerPickerScreen
+import io.github.wristtunes.ui.screens.ServerSettingsScreen
 import io.github.wristtunes.ui.screens.SettingsScreen
+import io.github.wristtunes.ui.screens.StorageLimitScreen
+import io.github.wristtunes.ui.screens.StorageSettingsScreen
 import io.github.wristtunes.ui.screens.StreamQualityScreen
 import io.github.wristtunes.ui.screens.TrackListScreen
 import io.github.wristtunes.ui.screens.UpNextQueuePage
@@ -83,6 +89,13 @@ internal fun NavGraphBuilder.wristTunesAuthAndServerRoutes(
             onOpenArtists = { navController.navigate(Routes.ARTISTS) },
             onOpenSearch = { navController.navigate(Routes.SEARCH) },
             onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+            onOpenUpdates = {
+                if (viewModel.isSelfUpdateEnabled) {
+                    navController.navigate(Routes.SETTINGS_UPDATES)
+                } else {
+                    navController.navigate(Routes.SETTINGS)
+                }
+            },
             onOpenAuth = {
                 viewModel.resetAuthState()
                 navController.navigate(Routes.AUTH)
@@ -173,10 +186,12 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
     composable(Routes.DOWNLOADED) {
         val offlineCollections by viewModel.offlineCollections.collectAsStateWithLifecycle()
         val offlineStorage by viewModel.offlineStorage.collectAsStateWithLifecycle()
+        val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
         val settings by viewModel.settings.collectAsStateWithLifecycle()
         DownloadedScreen(
             collections = offlineCollections,
             storage = offlineStorage,
+            downloadState = downloadState,
             canSync = settings.hasServerCredentials,
             onPlayAllOffline = {
                 viewModel.requestPlayAllOffline {
@@ -195,6 +210,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 }
             },
             onSyncCollection = { collection -> viewModel.syncOfflineCollection(collection) },
+            onCancelDownloads = { viewModel.downloadController.cancelAll() },
             onDeleteCollection = { key -> viewModel.deleteOfflineCollection(key) },
             onDeleteAll = { viewModel.deleteAllOffline() }
         )
@@ -747,41 +763,98 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
     composable(Routes.SETTINGS) {
         val settings by viewModel.settings.collectAsStateWithLifecycle()
         val storage by viewModel.offlineStorage.collectAsStateWithLifecycle()
-        val streamCacheBytes by viewModel.streamCacheUsedBytes.collectAsStateWithLifecycle()
+        val activeTransport by viewModel.activeTransport.collectAsStateWithLifecycle()
         val endpointHealth by viewModel.endpointHealth.collectAsStateWithLifecycle()
         val isRetestingDirect by viewModel.retestingDirect.collectAsStateWithLifecycle()
         val updateState by viewModel.updateState.collectAsStateWithLifecycle()
         val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
-        val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { viewModel.refreshDiagnosticsSnapshot() }
         SettingsScreen(
             settings = settings,
             storage = storage,
-            streamCacheBytes = streamCacheBytes,
+            activeTransport = activeTransport,
             endpointHealth = endpointHealth,
             isRetestingDirect = isRetestingDirect,
             updateState = updateState,
             availableUpdate = availableUpdate,
             isSelfUpdateEnabled = viewModel.isSelfUpdateEnabled,
+            onRetestDirectConnections = { viewModel.retestDirectConnections() },
+            onOpenPlayback = { navController.navigate(Routes.SETTINGS_PLAYBACK) },
+            onOpenAppearance = { navController.navigate(Routes.SETTINGS_APPEARANCE) },
+            onOpenStorage = { navController.navigate(Routes.SETTINGS_STORAGE) },
+            onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
+            onOpenUpdates = {
+                if (viewModel.isSelfUpdateEnabled) {
+                    navController.navigate(Routes.SETTINGS_UPDATES)
+                }
+            },
+            onOpenServer = { navController.navigate(Routes.SETTINGS_SERVER) },
+            onOpenAbout = { navController.navigate(Routes.ABOUT) }
+        )
+    }
+
+    composable(Routes.SETTINGS_PLAYBACK) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+        PlaybackSettingsScreen(
+            settings = settings,
+            sleepTimerState = sleepTimerState,
             onOpenStreamQuality = { navController.navigate(Routes.STREAM_QUALITY) },
             onOpenDownloadQuality = { navController.navigate(Routes.DOWNLOAD_QUALITY) },
-            onOpenAccentColor = { navController.navigate(Routes.ACCENT_COLOR) },
-            onOpenPlayerBackground = { navController.navigate(Routes.PLAYER_BACKGROUND) },
-            onOpenProgressRing = { navController.navigate(Routes.PROGRESS_RING) },
-            onOpenRatingControl = { navController.navigate(Routes.RATING_CONTROL) },
-            onSelectStorageLimit = { viewModel.setOfflineStorageLimit(it) },
-            onToggleDownloadOnWifiOnly = { viewModel.toggleDownloadOnWifiOnly() },
-            onToggleWarnLargeLteDownloads = { viewModel.toggleWarnLargeLteDownloads() },
-            onOpenManageDownloads = { navController.navigate(Routes.DOWNLOADED) },
-            onClearStreamCache = { viewModel.clearStreamCache() },
-            sleepTimerState = sleepTimerState,
-            onOpenSleepTimer = onOpenSleepTimer,
-            onRetestDirectConnections = { viewModel.retestDirectConnections() },
             onToggleLoudnessLeveling = { viewModel.toggleLoudnessLeveling() },
             onToggleAudioOffload = { viewModel.toggleAudioOffload() },
             onToggleRequireBluetooth = { viewModel.toggleRequireBluetooth() },
-            onCheckForUpdates = { viewModel.checkForUpdates() },
-            onInstallUpdate = { release -> viewModel.installUpdate(release) },
-            onToggleAutoCheckUpdates = { viewModel.toggleAutoCheckUpdates() },
+            onOpenSleepTimer = onOpenSleepTimer
+        )
+    }
+
+    composable(Routes.SETTINGS_APPEARANCE) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        AppearanceSettingsScreen(
+            settings = settings,
+            onOpenAccentColor = { navController.navigate(Routes.ACCENT_COLOR) },
+            onOpenPlayerBackground = { navController.navigate(Routes.PLAYER_BACKGROUND) },
+            onOpenProgressRing = { navController.navigate(Routes.PROGRESS_RING) },
+            onOpenRatingControl = { navController.navigate(Routes.RATING_CONTROL) }
+        )
+    }
+
+    composable(Routes.SETTINGS_STORAGE) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val storage by viewModel.offlineStorage.collectAsStateWithLifecycle()
+        val streamCacheBytes by viewModel.streamCacheUsedBytes.collectAsStateWithLifecycle()
+        StorageSettingsScreen(
+            settings = settings,
+            storage = storage,
+            streamCacheBytes = streamCacheBytes,
+            onOpenStorageLimit = { navController.navigate(Routes.STORAGE_LIMIT) },
+            onOpenManageDownloads = { navController.navigate(Routes.DOWNLOADED) },
+            onClearStreamCache = { viewModel.clearStreamCache() },
+            onToggleDownloadOnWifiOnly = { viewModel.toggleDownloadOnWifiOnly() },
+            onToggleWarnLargeLteDownloads = { viewModel.toggleWarnLargeLteDownloads() }
+        )
+    }
+
+    if (viewModel.isSelfUpdateEnabled) {
+        composable(Routes.SETTINGS_UPDATES) {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+            val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
+            AppUpdatesScreen(
+                autoCheckUpdates = settings.autoCheckUpdates,
+                updateState = updateState,
+                availableUpdate = availableUpdate,
+                onCheckForUpdates = { viewModel.checkForUpdates() },
+                onInstallUpdate = { release -> viewModel.installUpdate(release) },
+                onToggleAutoCheckUpdates = { viewModel.toggleAutoCheckUpdates() }
+            )
+        }
+    }
+
+    composable(Routes.SETTINGS_SERVER) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        ServerSettingsScreen(
+            settings = settings,
             onOpenServers = { navController.navigate(Routes.SERVERS) },
             onOpenAuth = {
                 viewModel.resetAuthState()
@@ -793,7 +866,6 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
             },
             onOpenMusicLibrary = { navController.navigate(Routes.MUSIC_LIBRARY) },
             onRefreshLibrary = { viewModel.refreshMusicSection() },
-            onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
             onOpenAbout = { navController.navigate(Routes.ABOUT) },
             onLogout = {
                 viewModel.logout {
@@ -802,6 +874,18 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
                         popUpTo(Routes.HOME) { inclusive = true }
                     }
                 }
+            }
+        )
+    }
+
+    composable(Routes.STORAGE_LIMIT) {
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        StorageLimitScreen(
+            selected = settings.offlineStorageLimit,
+            onSelect = { limit ->
+                viewModel.setOfflineStorageLimit(limit)
+                onSuppressNextPop()
+                navController.popBackStack()
             }
         )
     }

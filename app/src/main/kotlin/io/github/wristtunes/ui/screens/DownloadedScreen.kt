@@ -1,5 +1,8 @@
 package io.github.wristtunes.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,9 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.MusicNote
@@ -24,7 +29,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,7 +41,7 @@ import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
-import androidx.wear.compose.material.CompactButton
+import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
@@ -44,6 +52,7 @@ import com.google.android.horologist.compose.layout.ScreenScaffold
 import com.google.android.horologist.compose.layout.rememberResponsiveColumnState
 import com.google.android.horologist.compose.material.ListHeaderDefaults
 import com.google.android.horologist.compose.material.ResponsiveListHeader
+import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
 import io.github.wristtunes.ui.state.OfflineStorageUiState
 import io.github.wristtunes.ui.theme.WristTunesPalette
@@ -54,14 +63,18 @@ import java.io.File
 fun DownloadedScreen(
     collections: List<OfflineCollectionEntity>,
     storage: OfflineStorageUiState,
+    downloadState: DownloadQueueState = DownloadQueueState(),
     canSync: Boolean = false,
     onPlayAllOffline: () -> Unit,
     onOpenCollection: (OfflineCollectionEntity) -> Unit,
     onSyncCollection: (OfflineCollectionEntity) -> Unit = {},
+    onCancelDownloads: () -> Unit = {},
     onDeleteCollection: (String) -> Unit,
     onDeleteAll: () -> Unit
 ) {
     val columnState = rememberResponsiveColumnState()
+    val view = LocalView.current
+    val isAmbient = rememberIsAmbient()
     val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
     var confirmClearAll by remember { mutableStateOf(false) }
     var pendingDeleteCollection by remember { mutableStateOf<OfflineCollectionEntity?>(null) }
@@ -94,10 +107,56 @@ fun DownloadedScreen(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Plays offline with zero network",
+                        text = "Plays offline",
                         style = MaterialTheme.typography.caption3,
                         color = WristTunesPalette.OnSurfaceMuted,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (downloadState.isDownloading) {
+                item(key = "active_sync") {
+                    val syncCopy = OfflineSyncPillFormatter.format(downloadState)
+                    Chip(
+                        onClick = onCancelDownloads,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text(
+                                text = syncCopy.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        secondaryLabel = {
+                            Text(
+                                text = syncCopy.subtitle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        icon = {
+                            Box(
+                                modifier = Modifier.size(28.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    progress = syncCopy.progress,
+                                    indicatorColor = WristTunesPalette.Secondary,
+                                    trackColor = WristTunesPalette.SurfaceElevated,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Cancel downloads",
+                                    tint = WristTunesPalette.Secondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        },
+                        colors = ChipDefaults.secondaryChipColors()
                     )
                 }
             }
@@ -105,7 +164,7 @@ fun DownloadedScreen(
             if (collections.isEmpty()) {
                 item {
                     EmptyStateItem(
-                        "No downloads yet. Open an album, playlist, or track to save it for offline playback."
+                        "No downloads yet. Save a playlist or album."
                     )
                 }
             } else {
@@ -113,11 +172,11 @@ fun DownloadedScreen(
                     Chip(
                         onClick = onPlayAllOffline,
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Play All Offline", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        label = { Text("Play All Offline", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
                             Text(
-                                text = "${storage.trackCount} saved tracks",
-                                maxLines = 2,
+                                text = FormatUtils.formatTrackCount(storage.trackCount),
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
@@ -145,7 +204,8 @@ fun DownloadedScreen(
                     } else {
                         "${item.subtitle} · ${item.trackCount}"
                     }
-                    val actionButtonSize = if (isCompactRound) 36.dp else 44.dp
+                    val actionTouchSize = if (isCompactRound) 32.dp else 36.dp
+                    val actionCircleSize = if (isCompactRound) 28.dp else 32.dp
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -154,7 +214,7 @@ fun DownloadedScreen(
                         Chip(
                             onClick = { onOpenCollection(item) },
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            contentPadding = PaddingValues(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                             label = {
                                 Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             },
@@ -176,32 +236,58 @@ fun DownloadedScreen(
                             colors = ChipDefaults.secondaryChipColors()
                         )
                         if (canSync && (item.type == "playlist" || item.type == "album")) {
-                            Spacer(modifier = Modifier.width(2.dp))
-                            CompactButton(
-                                onClick = { onSyncCollection(item) },
-                                modifier = Modifier.size(actionButtonSize),
-                                colors = ButtonDefaults.secondaryButtonColors()
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(actionTouchSize)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) {
+                                        performWatchHaptic(view, isAmbient)
+                                        onSyncCollection(item)
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Sync,
-                                    contentDescription = "Sync ${item.title}",
-                                    tint = WristTunesPalette.Primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(actionCircleSize)
+                                        .clip(CircleShape)
+                                        .background(WristTunesPalette.Surface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sync,
+                                        contentDescription = "Sync ${item.title}",
+                                        tint = WristTunesPalette.Primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                         Spacer(modifier = Modifier.width(2.dp))
-                        CompactButton(
-                            onClick = { pendingDeleteCollection = item },
-                            modifier = Modifier.size(actionButtonSize),
-                            colors = ButtonDefaults.secondaryButtonColors()
+                        Box(
+                            modifier = Modifier
+                                .size(actionTouchSize)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) {
+                                    performWatchHaptic(view, isAmbient)
+                                    pendingDeleteCollection = item
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Delete ${item.title}",
-                                tint = WristTunesPalette.Error,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(actionCircleSize)
+                                    .clip(CircleShape)
+                                    .background(WristTunesPalette.Surface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Delete ${item.title}",
+                                    tint = WristTunesPalette.Error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -259,7 +345,7 @@ fun DownloadedScreen(
             }
         ) {
             Text(
-                text = "Removes unshared offline tracks from watch storage.",
+                text = "Removes unshared offline tracks.",
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.caption2,
                 color = WristTunesPalette.OnSurfaceMuted
@@ -291,7 +377,7 @@ fun DownloadedScreen(
             }
         ) {
             Text(
-                text = "This removes all offline music files from watch storage.",
+                text = "Removes all offline tracks.",
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.caption2,
                 color = WristTunesPalette.OnSurfaceMuted

@@ -254,7 +254,7 @@ fun SearchScreen(
                 is UiLoadState.Loaded -> {
                     val results = state.data
                     if (results.isEmpty) {
-                        item { EmptyStateItem("No matches found.") }
+                        item { EmptyStateItem("No matches.") }
                     } else {
                         if (results.tracks.isNotEmpty()) {
                             item {

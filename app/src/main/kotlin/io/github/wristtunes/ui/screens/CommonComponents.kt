@@ -1,6 +1,7 @@
 package io.github.wristtunes.ui.screens
 
 import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +57,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.AmbientMode
+import androidx.wear.compose.foundation.LocalAmbientModeManager
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListAnchorType
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
@@ -85,6 +88,16 @@ import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.playback.SleepTimerPreset
 import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.theme.WristTunesPalette
+
+@Composable
+internal fun rememberIsAmbient(): Boolean =
+    LocalAmbientModeManager.current?.currentAmbientMode is AmbientMode.Ambient
+
+internal fun performWatchHaptic(view: View, isAmbient: Boolean) {
+    if (!isAmbient) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+}
 
 @Composable
 fun ArtworkThumb(
@@ -222,7 +235,7 @@ fun SpeakerGuardDialog(
             },
             message = {
                 Text(
-                    text = "Connect headphones to avoid playing through the watch speaker.",
+                    text = "Connect headphones to avoid speaker audio.",
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.caption2,
                     color = WristTunesPalette.OnSurfaceMuted
@@ -235,7 +248,7 @@ fun SpeakerGuardDialog(
                         onDismiss()
                         onConnectBluetooth()
                     },
-                    label = { Text("Connect BT", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Connect BT", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     icon = { Icon(Icons.Rounded.Bluetooth, contentDescription = null) },
                     colors = ChipDefaults.primaryChipColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -244,7 +257,7 @@ fun SpeakerGuardDialog(
             item {
                 Chip(
                     onClick = onPlayOnSpeaker,
-                    label = { Text("Play on speaker", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Use Speaker", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     icon = { Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null) },
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -423,7 +436,7 @@ fun TrackActionsDialog(
                                 onStartTrackRadio()
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Track Radio", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            label = { Text("Track Radio", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             icon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Radio,
@@ -441,7 +454,7 @@ fun TrackActionsDialog(
                                 onOpenSimilarTracks()
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Sonically Similar", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            label = { Text("Sonically Similar", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             icon = {
                                 Icon(
                                     imageVector = Icons.Rounded.AutoAwesome,
@@ -460,7 +473,7 @@ fun TrackActionsDialog(
                                     onOpenSimilarAlbums()
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Similar Albums", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                label = { Text("Similar Albums", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 icon = { Icon(Icons.Rounded.Album, contentDescription = null) },
                                 colors = ChipDefaults.secondaryChipColors()
                             )
@@ -539,7 +552,7 @@ fun TrackActionsDialog(
                             label = {
                                 Text(
                                     text = if (isOfflineMode) "Remove Offline" else "Download",
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     color = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.OnSurface
                                 )
@@ -790,7 +803,7 @@ fun LteDownloadConfirmDialog(
             },
             title = {
                 Text(
-                    text = "Download $trackCount tracks over LTE?",
+                    text = "Download $trackCount on LTE?",
                     textAlign = TextAlign.Center
                 )
             },
@@ -812,7 +825,7 @@ fun LteDownloadConfirmDialog(
             }
         ) {
             Text(
-                text = "Large downloads over cellular can use data and battery.",
+                text = "Uses cellular data and battery.",
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.caption3,
                 color = WristTunesPalette.OnSurfaceMuted
@@ -832,6 +845,8 @@ fun SleepTimerDialog(
     Dialog(showDialog = show, onDismissRequest = onDismiss) {
         val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
         val focusRequester = remember { FocusRequester() }
+        val view = LocalView.current
+        val isAmbient = rememberIsAmbient()
         LaunchedEffect(show) {
             if (show) runCatching { focusRequester.requestFocus() }
         }
@@ -878,6 +893,7 @@ fun SleepTimerDialog(
                         ToggleChip(
                             checked = state.preset == preset,
                             onCheckedChange = {
+                                performWatchHaptic(view, isAmbient)
                                 onSelectPreset(preset)
                                 onDismiss()
                             },
