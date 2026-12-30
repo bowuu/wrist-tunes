@@ -76,4 +76,32 @@ class ConnectionHealthTest {
         assertEquals(EndpointType.LAN_HTTP, lan.type)
         assertEquals("LAN", lan.type.label)
     }
+
+    @Test
+    fun `isPrivateOrLinkLocalLanUrl detects RFC1918 link-local and dot local hosts without matching public or loopback`() {
+        assertTrue(ConnectionHealth.isPrivateOrLinkLocalLanUrl("http://10.0.0.5:32400"))
+        assertTrue(ConnectionHealth.isPrivateOrLinkLocalLanUrl("http://172.16.0.1:32400"))
+        assertTrue(ConnectionHealth.isPrivateOrLinkLocalLanUrl("http://172.31.255.254:32400"))
+        assertTrue(ConnectionHealth.isPrivateOrLinkLocalLanUrl("http://192.168.1.50:32400"))
+        assertTrue(ConnectionHealth.isPrivateOrLinkLocalLanUrl("http://169.254.12.34:32400"))
+        assertTrue(ConnectionHealth.isPrivateOrLinkLocalLanUrl("http://nas.local:32400"))
+        assertTrue(ConnectionHealth.isPrivateOrLinkLocalLanUrl("https://192-168-1-50.abcdef.plex.direct:32400"))
+        assertTrue(ConnectionHealth.isPrivateOrLinkLocalLanUrl("https://10-20-30-40.abcdef.plex.direct:32400"))
+
+        assertFalse(ConnectionHealth.isPrivateOrLinkLocalLanUrl("https://172-32-1-2.abcdef.plex.direct:32400"))
+        assertFalse(ConnectionHealth.isPrivateOrLinkLocalLanUrl("https://98-45-12-10.abcdef.plex.direct:32400"))
+        assertFalse(ConnectionHealth.isPrivateOrLinkLocalLanUrl("http://127.0.0.1:32400"))
+        assertFalse(ConnectionHealth.isPrivateOrLinkLocalLanUrl("https://abc.plex.services:443"))
+    }
+
+    @Test
+    fun `isRelayOrigin identifies relay hosts and connections flagged relay`() {
+        val connections = listOf(
+            SavedServerConnection("https://direct.example.test:32400", local = false, relay = false),
+            SavedServerConnection("https://1-2-3-4.abc.plex.direct:8443", local = false, relay = true)
+        )
+        assertTrue(ConnectionHealth.isRelayOrigin("https://xyz.plex.services:443", connections))
+        assertTrue(ConnectionHealth.isRelayOrigin("https://1-2-3-4.abc.plex.direct:8443", connections))
+        assertFalse(ConnectionHealth.isRelayOrigin("https://direct.example.test:32400", connections))
+    }
 }

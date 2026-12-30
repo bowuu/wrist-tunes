@@ -8,8 +8,214 @@ import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.ShuffleOrder
 import io.github.wristtunes.data.api.MediaUrlBuilder
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import kotlin.random.Random
+
+internal data class QueueReplacementBatch<T>(
+    val fromIndex: Int,
+    val toIndexExclusive: Int,
+    val items: List<T>
+)
+
+/**
+ * Plans contiguous `Player.replaceMediaItems` batches across `0 until itemCount` while strictly
+ * excluding [excludeIndex] (the actively playing item during non-error origin switches, or the
+ * failing item already replaced with offset-aware recovery) and skipping null/unchanged entries
+ * (such as offline `file://` tracks or items already on the target origin).
+ */
+internal object QueueRebasePlanner {
+    fun <T> planReplacements(
+        itemCount: Int,
+        excludeIndex: Int,
+        rebaseAt: (Int) -> T?
+    ): List<QueueReplacementBatch<T>> {
+        if (itemCount <= 0) return emptyList()
+        val batches = ArrayList<QueueReplacementBatch<T>>()
+        var runStart = -1
+        var runItems = ArrayList<T>()
+        fun flush(endExclusive: Int) {
+            if (runStart >= 0 && runItems.isNotEmpty()) {
+                batches.add(QueueReplacementBatch(runStart, endExclusive, runItems))
+                runStart = -1
+                runItems = ArrayList()
+            }
+        }
+        for (i in 0 until itemCount) {
+            if (i == excludeIndex) {
+                flush(i)
+                continue
+            }
+            val updated = rebaseAt(i)
+            if (updated != null) {
+                if (runStart < 0) runStart = i
+                runItems.add(updated)
+            } else {
+                flush(i)
+            }
+        }
+        flush(itemCount)
+        return batches
+    }
+}
+
+/**
+ * Attempts bounded fast retries against a non-Relay Direct endpoint before calling
+ * `authRepository.failoverFrom()`, avoiding premature downgrades to throttled 2 Mbps Relay
+ * during brief LTE hiccups.
+ */
+internal object DirectRetryPolicy {
+    const val MAX_DIRECT_RETRIES = 2
+    private val RETRY_DELAYS_MS = longArrayOf(600L, 1_200L)
+
+    fun nextDirectRetryDelayMs(
+        isDirectNonRelay: Boolean,
+        isUnreachableLanOnCellular: Boolean,
+        hasRetryableNetwork: Boolean,
+        directRetriesUsed: Int
+    ): Long? {
+        if (!isDirectNonRelay || isUnreachableLanOnCellular || !hasRetryableNetwork) return null
+        if (directRetriesUsed < 0 || directRetriesUsed >= MAX_DIRECT_RETRIES) return null
+        return RETRY_DELAYS_MS[directRetriesUsed]
+    }
+}
+
+internal enum class PlaybackRecoveryBranch(val label: String) {
+    NEAR_EOF_ADVANCE("near_eof_advance"),
+    DIRECT_RETRY("direct_retry"),
+    DIRECT_OFFSET_RETRY("direct_offset_retry"),
+    FAILOVER("failover"),
+    TRANSCODE_SESSION_REFRESH("transcode_session_refresh"),
+    CODEC_FALLBACK("codec_fallback"),
+    NETWORK_WAIT("network_wait"),
+    TERMINAL("terminal")
+}
+
+/**
+ * Pure, JVM-testable diagnostic formatter and user-facing error mapper.
+ * Never emits query strings, auth tokens, or bare "Source error" labels where cause is known.
+ */
+internal object PlaybackErrorDiagnostics {
+    private val TOKEN_PATTERN = Regex("""(?i)(x-plex-token|token)([=:\s]+)\S+""")
+    private val URL_QUERY_PATTERN = Regex("""\?[^\s)\]]+""")
+    private val IO_NETWORK_ERROR_CODES = setOf(
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+    )
+    private val DECODER_ERROR_CODES = setOf(
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+    )
+
+    @OptIn(UnstableApi::class)
+    fun extractHttpStatusCode(causes: List<Throwable>): Int? =
+        causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()
+            ?.responseCode
+
+    fun safeHostForLog(rawUrl: String): String {
+        if (rawUrl.isBlank()) return "unknown-host"
+        if (rawUrl.startsWith("file:", ignoreCase = true)) return "local-file"
+        val parsed = rawUrl.toHttpUrlOrNull() ?: return "unknown-host"
+        return "${parsed.scheme}://${parsed.host}:${parsed.port}"
+    }
+
+    fun sanitizeLogMessage(message: String?): String {
+        if (message.isNullOrBlank()) return ""
+        return message
+            .replace(URL_QUERY_PATTERN, "?<redacted>")
+            .replace(TOKEN_PATTERN, "$1$2<redacted>")
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .trim()
+            .take(180)
+    }
+
+    fun summarizeCauseChain(root: Throwable?): String {
+        if (root == null) return "none"
+        return generateSequence(root) { it.cause }
+            .take(6)
+            .joinToString(separator = " -> ") { throwable ->
+                val name = throwable::class.java.simpleName.ifBlank { "Throwable" }
+                val msg = sanitizeLogMessage(throwable.message)
+                if (msg.isNotEmpty()) "$name($msg)" else name
+            }
+    }
+
+    fun formatDiagnosticLog(
+        errorCodeName: String,
+        httpStatus: Int?,
+        host: String,
+        causeSummary: String,
+        branch: PlaybackRecoveryBranch,
+        detail: String = ""
+    ): String = buildString {
+        append("errorCode=").append(errorCodeName)
+        append(" http=").append(httpStatus ?: "none")
+        append(" host=").append(host)
+        append(" branch=").append(branch.label)
+        if (detail.isNotBlank()) {
+            append(" detail=").append(sanitizeLogMessage(detail))
+        }
+        append(" causes=[").append(causeSummary).append(']')
+    }
+
+    @OptIn(UnstableApi::class)
+    fun formatUserErrorMessage(
+        errorCode: Int,
+        causes: List<Throwable>,
+        isLocal: Boolean,
+        isOfflineNoNetwork: Boolean
+    ): String {
+        if (isLocal) return "Offline file unavailable"
+        val httpCode = extractHttpStatusCode(causes)
+        if (httpCode != null) {
+            return when (httpCode) {
+                401, 403 -> "Session expired — sign in again"
+                404, 410 -> "Track not found on server"
+                in 500..599 -> "Server error (HTTP $httpCode)"
+                else -> "Playback error (HTTP $httpCode)"
+            }
+        }
+        if (isOfflineNoNetwork) return "Offline — waiting for connection"
+        if (causes.any { it is ParserException } ||
+            errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+            errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+        ) {
+            return "Unsupported or corrupt audio"
+        }
+        if (causes.any { it is IOException } || errorCode in IO_NETWORK_ERROR_CODES) {
+            return "Connection lost — couldn't resume stream"
+        }
+        if (errorCode in DECODER_ERROR_CODES) {
+            return "Audio decoder error"
+        }
+        return "Playback failed"
+    }
+}
+
+/**
+ * Suppresses transient Media3 `onPlayerError` UI notifications so only explicit terminal errors
+ * emitted by `PlaybackService` surface to the user, and clears stale errors on recovery.
+ */
+internal object PlaybackErrorStatePolicy {
+    fun onRawPlayerError(existingError: String?): String? = existingError
+
+    fun onTerminalError(rawMessage: String?): String? =
+        rawMessage?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun resolveErrorOnPlayerState(
+        existingError: String?,
+        isEffectivelyPlaying: Boolean,
+        isReadyAndPlaying: Boolean
+    ): String? = if (isEffectivelyPlaying || isReadyAndPlaying) null else existingError
+}
 
 internal object NetworkRetryBackoff {
     const val MAX_ATTEMPTS = 4

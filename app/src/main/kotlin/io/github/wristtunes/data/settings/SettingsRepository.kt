@@ -13,6 +13,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.data.api.MediaServerApi
 import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.api.ProtocolHeaders
 import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.model.DownloadQuality
@@ -35,7 +36,12 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 
 class SettingsRepository(
     private val context: Context,
-    private val onAuthChanged: (clientId: String, baseUrl: String, token: String) -> Unit = { _, _, _ -> }
+    private val onAuthChanged: (
+        clientId: String,
+        baseUrl: String,
+        token: String,
+        allowedOrigins: Set<String>
+    ) -> Unit = { _, _, _, _ -> }
 ) {
 
     private val json = MediaServerApi.DefaultJson
@@ -48,23 +54,7 @@ class SettingsRepository(
     private var cachedPinnedTitlesParsed: Map<String, String> = emptyMap()
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
-        val serversJson = prefs[KEY_SAVED_SERVERS]
-        val savedServers = if (!serversJson.isNullOrBlank()) {
-            synchronized(cacheLock) {
-                if (serversJson == cachedServersRaw) {
-                    cachedServersParsed
-                } else {
-                    runCatching { json.decodeFromString<List<SavedServer>>(serversJson) }
-                        .getOrDefault(emptyList())
-                        .also {
-                            cachedServersRaw = serversJson
-                            cachedServersParsed = it
-                        }
-                }
-            }
-        } else {
-            emptyList()
-        }
+        val savedServers = parseSavedServers(prefs[KEY_SAVED_SERVERS])
 
         val cachedUpdateJson = prefs[KEY_CACHED_UPDATE_JSON]
         val cachedUpdate = if (!cachedUpdateJson.isNullOrBlank()) {
@@ -119,6 +109,7 @@ class SettingsRepository(
             pinnedPlaylistKeys = readPinnedPlaylistKeys(prefs),
             pinnedPlaylistTitles = pinnedPlaylistTitles,
             loudnessLevelingEnabled = prefs[KEY_LOUDNESS_LEVELING] ?: true,
+            audioOffloadEnabled = readAudioOffloadEnabled(prefs),
             requireBluetoothForPlayback = prefs[KEY_REQUIRE_BLUETOOTH] ?: true,
             offlineStorageLimit = OfflineStorageLimit.fromStored(prefs[KEY_OFFLINE_STORAGE_LIMIT]),
             downloadOnWifiOnly = readDownloadOnWifiOnly(prefs),
@@ -175,11 +166,7 @@ class SettingsRepository(
         } else {
             current
         }
-        onAuthChanged(
-            prefs[KEY_CLIENT_ID].orEmpty(),
-            prefs[KEY_ACTIVE_BASE_URL].orEmpty(),
-            prefs[KEY_ACTIVE_TOKEN].orEmpty()
-        )
+        notifyAuthChanged(prefs)
         return settingsFlow.first()
     }
 
@@ -211,18 +198,15 @@ class SettingsRepository(
                 prefs.remove(KEY_ACTIVE_SECTION_TITLE)
             }
         }
-        onAuthChanged(
-            updated[KEY_CLIENT_ID].orEmpty(),
-            updated[KEY_ACTIVE_BASE_URL].orEmpty(),
-            updated[KEY_ACTIVE_TOKEN].orEmpty()
-        )
+        notifyAuthChanged(updated)
     }
 
     suspend fun saveDiscoveredServers(accountToken: String, servers: List<SavedServer>) {
-        context.settingsDataStore.edit { prefs ->
+        val updated = context.settingsDataStore.edit { prefs ->
             prefs[KEY_ACCOUNT_TOKEN] = accountToken
             prefs[KEY_SAVED_SERVERS] = json.encodeToString(servers)
         }
+        notifyAuthChanged(updated)
     }
 
     /**
@@ -236,8 +220,7 @@ class SettingsRepository(
     ): Boolean {
         val normalizedNew = MediaUrlBuilder.normalizeBaseUrl(newBaseUrl)
         if (expectedServerId.isBlank() || normalizedNew.isBlank()) return false
-        var updatedClientId = ""
-        var updatedToken = ""
+        var updatedPrefs: Preferences? = null
         var applied = false
         context.settingsDataStore.edit { prefs ->
             val currentServerId = prefs[KEY_ACTIVE_SERVER_ID].orEmpty()
@@ -248,13 +231,12 @@ class SettingsRepository(
                 MediaUrlBuilder.sameOrigin(currentBaseUrl, expectedOldBaseUrl)
             ) {
                 prefs[KEY_ACTIVE_BASE_URL] = normalizedNew
-                updatedClientId = prefs[KEY_CLIENT_ID].orEmpty()
-                updatedToken = currentToken
+                updatedPrefs = prefs.toPreferences()
                 applied = true
             }
         }
         if (applied) {
-            onAuthChanged(updatedClientId, normalizedNew, updatedToken)
+            updatedPrefs?.let(::notifyAuthChanged)
         }
         return applied
     }
@@ -330,6 +312,12 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setAudioOffloadEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            writeAudioOffloadEnabled(prefs, enabled)
+        }
+    }
+
     suspend fun setRequireBluetooth(required: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_REQUIRE_BLUETOOTH] = required
@@ -400,7 +388,45 @@ class SettingsRepository(
             prefs.remove(KEY_SAVED_SERVERS)
             prefs[KEY_MANUAL_SIGN_OUT] = true
         }
-        onAuthChanged(updated[KEY_CLIENT_ID].orEmpty(), "", "")
+        onAuthChanged(updated[KEY_CLIENT_ID].orEmpty(), "", "", emptySet())
+    }
+
+    private fun parseSavedServers(serversJson: String?): List<SavedServer> =
+        if (!serversJson.isNullOrBlank()) {
+            synchronized(cacheLock) {
+                if (serversJson == cachedServersRaw) {
+                    cachedServersParsed
+                } else {
+                    runCatching { json.decodeFromString<List<SavedServer>>(serversJson) }
+                        .getOrDefault(emptyList())
+                        .also {
+                            cachedServersRaw = serversJson
+                            cachedServersParsed = it
+                        }
+                }
+            }
+        } else {
+            emptyList()
+        }
+
+    private fun notifyAuthChanged(prefs: Preferences) {
+        val baseUrl = prefs[KEY_ACTIVE_BASE_URL].orEmpty()
+        val token = prefs[KEY_ACTIVE_TOKEN].orEmpty()
+        val allowedOrigins = if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            ProtocolHeaders.buildVerifiedOrigins(
+                activeBaseUrl = baseUrl,
+                activeServerId = prefs[KEY_ACTIVE_SERVER_ID].orEmpty(),
+                savedServers = parseSavedServers(prefs[KEY_SAVED_SERVERS])
+            )
+        } else {
+            emptySet()
+        }
+        onAuthChanged(
+            prefs[KEY_CLIENT_ID].orEmpty(),
+            baseUrl,
+            token,
+            allowedOrigins
+        )
     }
 
     companion object {
@@ -421,6 +447,7 @@ class SettingsRepository(
         private val KEY_PINNED_PLAYLIST_KEYS = stringSetPreferencesKey("pinned_playlist_keys")
         private val KEY_PINNED_PLAYLIST_TITLES = stringPreferencesKey("pinned_playlist_titles_json")
         private val KEY_LOUDNESS_LEVELING = booleanPreferencesKey("loudness_leveling_enabled")
+        private val KEY_AUDIO_OFFLOAD = booleanPreferencesKey("audio_offload_enabled")
         private val KEY_REQUIRE_BLUETOOTH = booleanPreferencesKey("require_bluetooth")
         private val KEY_OFFLINE_STORAGE_LIMIT = stringPreferencesKey("offline_storage_limit")
         private val KEY_DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_on_wifi_only")
@@ -489,6 +516,13 @@ class SettingsRepository(
 
         internal fun writeDownloadOnWifiOnly(prefs: MutablePreferences, wifiOnly: Boolean) {
             prefs[KEY_DOWNLOAD_WIFI_ONLY] = wifiOnly
+        }
+
+        internal fun readAudioOffloadEnabled(prefs: Preferences): Boolean =
+            prefs[KEY_AUDIO_OFFLOAD] ?: true
+
+        internal fun writeAudioOffloadEnabled(prefs: MutablePreferences, enabled: Boolean) {
+            prefs[KEY_AUDIO_OFFLOAD] = enabled
         }
 
         internal fun readPlayerBackgroundMode(prefs: Preferences): PlayerBackgroundMode =

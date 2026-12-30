@@ -44,7 +44,8 @@ sealed interface ServerSelectionResult {
 class ServerAuthRepository(
     private val api: MediaServerApi,
     private val settingsRepository: SettingsRepository,
-    private val ensureInitialized: suspend () -> Unit = { settingsRepository.ensureInitialized() }
+    private val ensureInitialized: suspend () -> Unit = { settingsRepository.ensureInitialized() },
+    private val isCellularOnly: () -> Boolean = { false }
 ) {
     suspend fun requestPin(): Result<PinChallenge> = runCatchingCancellable {
         ensureInitialized()
@@ -224,10 +225,17 @@ class ServerAuthRepository(
         require(settings.hasServerCredentials) { "Connect a media server first." }
 
         val primaryUrl = MediaUrlBuilder.normalizeBaseUrl(settings.activeBaseUrl)
+        val skipLan = isCellularOnly()
+        val alternates = orderedFailoverCandidates(
+            settings = settings,
+            excludeBaseUrls = setOf(primaryUrl),
+            skipLanOnCellular = skipLan
+        )
         val candidates = buildList {
-            add(primaryUrl)
-            orderedFailoverCandidates(settings, excludeBaseUrls = setOf(primaryUrl))
-                .forEach { add(it.uri) }
+            if (!(skipLan && ConnectionHealth.isPrivateOrLinkLocalLanUrl(primaryUrl) && alternates.isNotEmpty())) {
+                add(primaryUrl)
+            }
+            alternates.forEach { add(it.uri) }
         }
 
         val (result, winningUrl) = executeAcrossCandidates(
@@ -260,7 +268,8 @@ class ServerAuthRepository(
         val normalizedFailed = MediaUrlBuilder.normalizeBaseUrl(failedBaseUrl)
         val candidates = orderedFailoverCandidates(
             settings = settings,
-            excludeBaseUrls = excludeBaseUrls + normalizedFailed
+            excludeBaseUrls = excludeBaseUrls + normalizedFailed,
+            skipLanOnCellular = isCellularOnly()
         )
         if (candidates.isEmpty()) return null
 
@@ -290,8 +299,10 @@ class ServerAuthRepository(
         if (!settings.hasServerCredentials) {
             return EndpointHealth(io.github.wristtunes.data.api.EndpointType.OFFLINE, "")
         }
-        val directCandidates = orderedFailoverCandidates(settings)
-            .filterNot { ConnectionHealth.isRelayConnection(it) }
+        val directCandidates = orderedFailoverCandidates(
+            settings = settings,
+            skipLanOnCellular = isCellularOnly()
+        ).filterNot { ConnectionHealth.isRelayConnection(it) }
 
         if (directCandidates.isNotEmpty()) {
             val winner = findBestReachableCandidate(directCandidates, settings.activeToken, api)
@@ -357,7 +368,8 @@ class ServerAuthRepository(
 
         fun orderedFailoverCandidates(
             settings: AppSettings,
-            excludeBaseUrls: Set<String> = emptySet()
+            excludeBaseUrls: Set<String> = emptySet(),
+            skipLanOnCellular: Boolean = false
         ): List<SavedServerConnection> {
             if (settings.activeServerId.isBlank()) return emptyList()
             val server = settings.savedServers.firstOrNull {
@@ -366,7 +378,8 @@ class ServerAuthRepository(
             return server.connections
                 .filter { conn ->
                     conn.uri.isNotBlank() &&
-                        excludeBaseUrls.none { excluded -> MediaUrlBuilder.sameOrigin(excluded, conn.uri) }
+                        excludeBaseUrls.none { excluded -> MediaUrlBuilder.sameOrigin(excluded, conn.uri) } &&
+                        !(skipLanOnCellular && ConnectionHealth.isPrivateOrLinkLocalLanUrl(conn.uri))
                 }
                 .distinctBy { conn ->
                     conn.uri.toHttpUrlOrNull()?.let { "${it.scheme}://${it.host}:${it.port}" }

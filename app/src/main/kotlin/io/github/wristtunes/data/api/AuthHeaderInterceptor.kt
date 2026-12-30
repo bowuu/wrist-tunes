@@ -2,10 +2,12 @@ package io.github.wristtunes.data.api
 
 import android.os.Build
 import io.github.wristtunes.BuildConfig
+import io.github.wristtunes.data.model.SavedServer
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
+import java.util.Locale
 
 /**
  * Mandatory protocol header names and brand-safe runtime values.
@@ -27,6 +29,41 @@ object ProtocolHeaders {
     fun resolveDeviceName(model: String? = safeBuildModel()): String =
         model?.trim().takeUnless { it.isNullOrEmpty() } ?: "Smartwatch"
 
+    fun normalizeOrigin(rawUrl: String): String? {
+        val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return null
+        if (parsed.scheme != "http" && parsed.scheme != "https") return null
+        return normalizeOrigin(parsed)
+    }
+
+    fun normalizeOrigin(url: HttpUrl): String {
+        val scheme = url.scheme.lowercase(Locale.US)
+        val host = url.host.lowercase(Locale.US)
+        return "$scheme://$host:${url.port}"
+    }
+
+    /**
+     * Collects exact `scheme://host:port` origins belonging solely to the currently selected
+     * server (`activeBaseUrl` plus known connections of `activeServerId`). Cleared on sign-out.
+     */
+    fun buildVerifiedOrigins(
+        activeBaseUrl: String,
+        activeServerId: String,
+        savedServers: List<SavedServer>
+    ): Set<String> {
+        val normalizedActive = normalizeOrigin(activeBaseUrl) ?: return emptySet()
+        val origins = LinkedHashSet<String>()
+        origins.add(normalizedActive)
+        if (activeServerId.isNotBlank()) {
+            val activeServer = savedServers.firstOrNull {
+                it.clientIdentifier == activeServerId
+            }
+            activeServer?.connections?.forEach { conn ->
+                normalizeOrigin(conn.uri)?.let { origins.add(it) }
+            }
+        }
+        return origins
+    }
+
     fun isTokenAllowedForTarget(requestUrl: HttpUrl, targetUrl: HttpUrl): Boolean {
         if (!requestUrl.host.equals(targetUrl.host, ignoreCase = true)) return false
         if (requestUrl.scheme == "https" && targetUrl.scheme != "https") return false
@@ -40,6 +77,23 @@ object ProtocolHeaders {
         }
     }
 
+    /**
+     * Allows `X-Plex-Token` only when targeting `activeBaseUrl` (same origin or HTTPS upgrade)
+     * or an exact scheme+host+port match inside [verifiedOrigins] for the same active server.
+     * Strictly blocks all other hosts, port mismatches, third-party domains, and GitHub URLs.
+     */
+    fun isTokenAllowedForTarget(
+        targetUrl: HttpUrl,
+        activeBaseUrl: HttpUrl?,
+        verifiedOrigins: Set<String>
+    ): Boolean {
+        if (activeBaseUrl == null) return false
+        if (targetUrl.scheme != "http" && targetUrl.scheme != "https") return false
+        if (isTokenAllowedForTarget(activeBaseUrl, targetUrl)) return true
+        if (verifiedOrigins.isEmpty()) return false
+        return normalizeOrigin(targetUrl) in verifiedOrigins
+    }
+
     private fun safeBuildModel(): String? = runCatching { Build.MODEL }.getOrNull()
 }
 
@@ -51,6 +105,7 @@ class AuthHeaderInterceptor(
     private val clientIdentifierProvider: () -> String,
     private val tokenProvider: () -> String,
     private val activeBaseUrlProvider: () -> String = { "" },
+    private val allowedOriginsProvider: () -> Set<String> = { emptySet() },
     private val deviceNameProvider: () -> String = { ProtocolHeaders.resolveDeviceName() },
     private val versionProvider: () -> String = { BuildConfig.VERSION_NAME }
 ) : Interceptor {
@@ -82,16 +137,21 @@ class AuthHeaderInterceptor(
         }
 
         // Preserve any explicit per-request token header (e.g., when probing shared servers).
-        // Ambient activeToken is attached only when targeting the active media server origin so
-        // tokens never leak to account endpoints (e.g., PIN auth) or external artwork URLs.
+        // Ambient activeToken is attached only when targeting the active media server origin or
+        // another verified connection origin of that same active server so an in-flight stream
+        // finishes cleanly during origin handoff while blocking all other hosts and redirects.
         if (original.header(ProtocolHeaders.TOKEN) == null) {
             val activeToken = tokenProvider()
-            val activeBaseUrl = activeBaseUrlProvider().toHttpUrlOrNull()
-            if (activeToken.isNotBlank() &&
-                activeBaseUrl != null &&
-                ProtocolHeaders.isTokenAllowedForTarget(activeBaseUrl, original.url)
-            ) {
-                builder.header(ProtocolHeaders.TOKEN, activeToken)
+            if (activeToken.isNotBlank()) {
+                val activeBaseUrl = activeBaseUrlProvider().toHttpUrlOrNull()
+                if (ProtocolHeaders.isTokenAllowedForTarget(
+                        targetUrl = original.url,
+                        activeBaseUrl = activeBaseUrl,
+                        verifiedOrigins = allowedOriginsProvider()
+                    )
+                ) {
+                    builder.header(ProtocolHeaders.TOKEN, activeToken)
+                }
             }
         }
 

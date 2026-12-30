@@ -507,4 +507,158 @@ class MediaServerApiTest {
         assertEquals("50", req.requestUrl?.queryParameter("X-Plex-Container-Start"))
         assertEquals("50", req.requestUrl?.queryParameter("X-Plex-Container-Size"))
     }
+
+    @Test
+    fun `verified origin allowlist permits only active server origins and blocks untrusted hosts ports and github`() {
+        val activeServer = SavedServer(
+            clientIdentifier = "srv-active",
+            name = "Home",
+            accessToken = "tok-active",
+            owned = true,
+            connections = listOf(
+                SavedServerConnection("https://98-45-12-10.abc.plex.direct:32400", local = false, relay = false),
+                SavedServerConnection("https://relay-xyz.plex.services:443", local = false, relay = true),
+                SavedServerConnection("http://192.168.1.50:32400", local = true, relay = false)
+            )
+        )
+        val otherServer = SavedServer(
+            clientIdentifier = "srv-other",
+            name = "Friend",
+            accessToken = "tok-other",
+            owned = false,
+            connections = listOf(
+                SavedServerConnection("https://203-0-113-5.other.plex.direct:32400", local = false, relay = false)
+            )
+        )
+        val origins = ProtocolHeaders.buildVerifiedOrigins(
+            activeBaseUrl = "https://98-45-12-10.abc.plex.direct:32400",
+            activeServerId = "srv-active",
+            savedServers = listOf(activeServer, otherServer)
+        )
+        val activeBase = "https://98-45-12-10.abc.plex.direct:32400".toHttpUrl()
+
+        // Active origin + previous verified connections of same server are allowed.
+        assertTrue(ProtocolHeaders.isTokenAllowedForTarget("https://98-45-12-10.abc.plex.direct:32400/library/sections".toHttpUrl(), activeBase, origins))
+        assertTrue(ProtocolHeaders.isTokenAllowedForTarget("https://relay-xyz.plex.services/music/start.ogg".toHttpUrl(), activeBase, origins))
+        assertTrue(ProtocolHeaders.isTokenAllowedForTarget("http://192.168.1.50:32400/library/parts/1/file.flac".toHttpUrl(), activeBase, origins))
+
+        // Untrusted hosts, other servers, port mismatches, scheme downgrades, and GitHub are strictly blocked.
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget("https://203-0-113-5.other.plex.direct:32400/library/sections".toHttpUrl(), activeBase, origins))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget("https://api.github.com/repos/bowuu/wrist-tunes/releases".toHttpUrl(), activeBase, origins))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget("https://github.com/bowuu/wrist-tunes".toHttpUrl(), activeBase, origins))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget("https://evil.example.test/steal".toHttpUrl(), activeBase, origins))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget("https://98-45-12-10.abc.plex.direct:8443/library/sections".toHttpUrl(), activeBase, origins))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget("http://98-45-12-10.abc.plex.direct:32400/library/sections".toHttpUrl(), activeBase, origins))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget("https://relay-xyz.plex.services:8443/music/start.ogg".toHttpUrl(), activeBase, origins))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget("http://relay-xyz.plex.services/music/start.ogg".toHttpUrl(), activeBase, origins))
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget("https://plex.tv/api/v2/pins".toHttpUrl(), activeBase, origins))
+
+        // Cleared on sign-out (blank activeBaseUrl).
+        assertTrue(ProtocolHeaders.buildVerifiedOrigins("", "srv-active", listOf(activeServer)).isEmpty())
+        assertFalse(ProtocolHeaders.isTokenAllowedForTarget("https://relay-xyz.plex.services/music/start.ogg".toHttpUrl(), null, origins))
+    }
+
+    @Test
+    fun `auth interceptor attaches token to previous verified origin during handoff and strips on unexpected redirect`() {
+        val relayServer = MockWebServer()
+        val thirdPartyServer = MockWebServer()
+        relayServer.start()
+        thirdPartyServer.start()
+        try {
+            val activeOrigin = server.url("/").toString().trimEnd('/')
+            val relayOrigin = relayServer.url("/").toString().trimEnd('/')
+            var signedIn = true
+            val interceptor = AuthHeaderInterceptor(
+                clientIdentifierProvider = { "test-client-uuid" },
+                tokenProvider = { if (signedIn) "active-secret" else "" },
+                activeBaseUrlProvider = { if (signedIn) activeOrigin else "" },
+                allowedOriginsProvider = {
+                    if (signedIn) setOf(
+                        requireNotNull(ProtocolHeaders.normalizeOrigin(activeOrigin)),
+                        requireNotNull(ProtocolHeaders.normalizeOrigin(relayOrigin))
+                    ) else emptySet()
+                },
+                deviceNameProvider = { "Smartwatch" },
+                versionProvider = { "0.9.10" }
+            )
+            val scopedClient = OkHttpClient.Builder()
+                .addInterceptor(interceptor)
+                .addNetworkInterceptor(CrossOriginRedirectTokenGuard())
+                .build()
+
+            // Active origin allowed.
+            server.enqueue(MockResponse().setBody("{}").setResponseCode(200))
+            scopedClient.newCall(Request.Builder().url(server.url("/library/sections")).build()).execute().use {}
+            assertEquals("active-secret", server.takeRequest().getHeader(ProtocolHeaders.TOKEN))
+
+            // Previous verified origin (e.g. Relay finishing current song after Retest Direct) allowed.
+            relayServer.enqueue(MockResponse().setBody("audio").setResponseCode(200))
+            scopedClient.newCall(Request.Builder().url(relayServer.url("/music/stream")).build()).execute().use {}
+            assertEquals("active-secret", relayServer.takeRequest().getHeader(ProtocolHeaders.TOKEN))
+
+            // Third-party host blocked.
+            thirdPartyServer.enqueue(MockResponse().setBody("{}").setResponseCode(200))
+            scopedClient.newCall(Request.Builder().url(thirdPartyServer.url("/repos")).build()).execute().use {}
+            assertNull(thirdPartyServer.takeRequest().getHeader(ProtocolHeaders.TOKEN))
+
+            // Redirect from previous verified origin to third-party host strips token.
+            relayServer.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .addHeader("Location", thirdPartyServer.url("/leak").toString())
+            )
+            thirdPartyServer.enqueue(MockResponse().setBody("ok").setResponseCode(200))
+            scopedClient.newCall(Request.Builder().url(relayServer.url("/music/start")).build()).execute().use {}
+            assertEquals("active-secret", relayServer.takeRequest().getHeader(ProtocolHeaders.TOKEN))
+            assertNull(thirdPartyServer.takeRequest().getHeader(ProtocolHeaders.TOKEN))
+
+            // Signed out blocks previous verified origin too.
+            signedIn = false
+            relayServer.enqueue(MockResponse().setBody("audio").setResponseCode(200))
+            scopedClient.newCall(Request.Builder().url(relayServer.url("/music/after-logout")).build()).execute().use {}
+            assertNull(relayServer.takeRequest().getHeader(ProtocolHeaders.TOKEN))
+        } finally {
+            relayServer.shutdown()
+            thirdPartyServer.shutdown()
+        }
+    }
+
+    @Test
+    fun `orderedFailoverCandidates skips private RFC1918 link-local and dot local hosts on cellular only`() {
+        val lan192 = SavedServerConnection("http://192.168.1.50:32400", local = true, relay = false)
+        val lan10 = SavedServerConnection("http://10.0.0.8:32400", local = true, relay = false)
+        val lan172 = SavedServerConnection("http://172.16.4.2:32400", local = true, relay = false)
+        val linkLocal = SavedServerConnection("http://169.254.1.2:32400", local = true, relay = false)
+        val mdns = SavedServerConnection("http://plex.local:32400", local = true, relay = false)
+        val dashedLan = SavedServerConnection("https://192-168-1-50.abc.plex.direct:32400", local = true, relay = false)
+        val publicDirect = SavedServerConnection("https://98-45-12-10.abc.plex.direct:32400", local = false, relay = false)
+        val relay = SavedServerConnection("https://xyz.plex.services:443", local = false, relay = true)
+        val settings = AppSettings(
+            activeServerId = "srv-1",
+            activeBaseUrl = relay.uri,
+            activeToken = "tok",
+            savedServers = listOf(
+                SavedServer(
+                    clientIdentifier = "srv-1",
+                    name = "Home",
+                    accessToken = "tok",
+                    owned = true,
+                    connections = listOf(lan192, lan10, lan172, linkLocal, mdns, dashedLan, publicDirect, relay)
+                )
+            )
+        )
+
+        val cellularCandidates = ServerAuthRepository.orderedFailoverCandidates(
+            settings = settings,
+            skipLanOnCellular = true
+        )
+        assertEquals(listOf(publicDirect.uri, relay.uri), cellularCandidates.map { it.uri })
+
+        val wifiCandidates = ServerAuthRepository.orderedFailoverCandidates(
+            settings = settings,
+            skipLanOnCellular = false
+        )
+        assertEquals(8, wifiCandidates.size)
+        assertTrue(wifiCandidates.any { it.uri == lan192.uri })
+    }
 }

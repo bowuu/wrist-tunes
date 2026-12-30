@@ -411,6 +411,7 @@ data class AppSettings(
     val pinnedPlaylistKeys: Set<String> = emptySet(),
     val pinnedPlaylistTitles: Map<String, String> = emptyMap(),
     val loudnessLevelingEnabled: Boolean = true,
+    val audioOffloadEnabled: Boolean = true,
     val requireBluetoothForPlayback: Boolean = true,
     val offlineStorageLimit: OfflineStorageLimit = OfflineStorageLimit.FOUR_GB,
     val downloadOnWifiOnly: Boolean = true,

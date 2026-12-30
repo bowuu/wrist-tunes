@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.StarHalf
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CellTower
@@ -124,6 +125,7 @@ fun SettingsScreen(
     onOpenSleepTimer: () -> Unit = {},
     onRetestDirectConnections: () -> Unit,
     onToggleLoudnessLeveling: () -> Unit,
+    onToggleAudioOffload: () -> Unit = {},
     onToggleRequireBluetooth: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onInstallUpdate: (AvailableUpdate) -> Unit,
@@ -303,6 +305,27 @@ fun SettingsScreen(
                     appIcon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
                     toggleControl = {
                         Switch(checked = settings.loudnessLevelingEnabled)
+                    },
+                    colors = ToggleChipDefaults.toggleChipColors()
+                )
+            }
+
+            item {
+                ToggleChip(
+                    checked = settings.audioOffloadEnabled,
+                    onCheckedChange = { onToggleAudioOffload() },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Audio Offload", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = {
+                        Text(
+                            text = "Saves battery; turn off if audio stutters",
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    appIcon = { Icon(Icons.Rounded.BatterySaver, contentDescription = null) },
+                    toggleControl = {
+                        Switch(checked = settings.audioOffloadEnabled)
                     },
                     colors = ToggleChipDefaults.toggleChipColors()
                 )

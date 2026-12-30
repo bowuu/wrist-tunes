@@ -770,6 +770,7 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
             onOpenSleepTimer = onOpenSleepTimer,
             onRetestDirectConnections = { viewModel.retestDirectConnections() },
             onToggleLoudnessLeveling = { viewModel.toggleLoudnessLeveling() },
+            onToggleAudioOffload = { viewModel.toggleAudioOffload() },
             onToggleRequireBluetooth = { viewModel.toggleRequireBluetooth() },
             onCheckForUpdates = { viewModel.checkForUpdates() },
             onInstallUpdate = { release -> viewModel.installUpdate(release) },

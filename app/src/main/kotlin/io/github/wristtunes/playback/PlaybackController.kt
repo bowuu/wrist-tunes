@@ -3,6 +3,7 @@ package io.github.wristtunes.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
@@ -13,7 +14,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.TrackRatingState
@@ -336,6 +340,27 @@ class PlaybackController(
     }
 
     private val controllerListener = object : MediaController.Listener {
+        override fun onCustomCommand(
+            controller: MediaController,
+            command: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            when (command.customAction) {
+                PlaybackService.ACTION_TERMINAL_PLAYBACK_ERROR -> {
+                    val message = PlaybackErrorStatePolicy.onTerminalError(
+                        args.getString(PlaybackService.EXTRA_ERROR_MESSAGE)
+                    )
+                    if (message != null) {
+                        _uiState.value = _uiState.value.copy(errorMessage = message)
+                    }
+                }
+                PlaybackService.ACTION_CLEAR_PLAYBACK_ERROR -> {
+                    _uiState.value = _uiState.value.copy(errorMessage = null)
+                }
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         override fun onDisconnected(disconnectedController: MediaController) {
             if (controller === disconnectedController) {
                 controller = null
@@ -768,9 +793,13 @@ class PlaybackController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _uiState.value = _uiState.value.copy(
-                errorMessage = error.localizedMessage ?: "Playback failed"
-            )
+            // Suppress raw Media3 errors (e.g., transient "Source error") while PlaybackService
+            // runs offset-aware direct retries, codec fallbacks, or server failover. Only explicit
+            // terminal errors broadcast via ACTION_TERMINAL_PLAYBACK_ERROR surface to the user.
+            val nextError = PlaybackErrorStatePolicy.onRawPlayerError(_uiState.value.errorMessage)
+            if (nextError != _uiState.value.errorMessage) {
+                _uiState.value = _uiState.value.copy(errorMessage = nextError)
+            }
         }
     }
 
@@ -879,7 +908,11 @@ class PlaybackController(
             hasNext = player.hasNextMediaItem() ||
                 (player.mediaItemCount > 1 && player.repeatMode == Player.REPEAT_MODE_ALL),
             hasPrevious = player.hasPreviousMediaItem() || pos > PREVIOUS_RESTART_THRESHOLD_MS,
-            errorMessage = if (effectivelyPlaying) null else _uiState.value.errorMessage
+            errorMessage = PlaybackErrorStatePolicy.resolveErrorOnPlayerState(
+                existingError = _uiState.value.errorMessage,
+                isEffectivelyPlaying = effectivelyPlaying,
+                isReadyAndPlaying = player.playbackState == Player.STATE_READY && player.isPlaying
+            )
         )
         _currentQueueIndex.value = player.currentMediaItemIndex.coerceAtLeast(0)
     }

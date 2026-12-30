@@ -1912,6 +1912,12 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun toggleAudioOffload() {
+        viewModelScope.launch {
+            settingsRepository.setAudioOffloadEnabled(!settings.value.audioOffloadEnabled)
+        }
+    }
+
     fun toggleRequireBluetooth() {
         viewModelScope.launch {
             settingsRepository.setRequireBluetooth(!settings.value.requireBluetoothForPlayback)

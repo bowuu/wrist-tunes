@@ -423,4 +423,224 @@ class PlaybackReliabilityAndFeaturesTest {
             )
         )
     }
+
+    @Test
+    fun `queue rebase planner rebases ahead and behind active index while skipping excluded and local items`() {
+        val urls = listOf(
+            "https://relay.example.test/0",
+            "file:///offline/1.ogg",
+            "https://relay.example.test/2",
+            "https://relay.example.test/3", // active index
+            "https://direct.example.test/4", // already on target origin
+            "https://relay.example.test/5",
+            "https://relay.example.test/6",
+            "file:///offline/7.ogg"
+        )
+        val batches = QueueRebasePlanner.planReplacements(
+            itemCount = urls.size,
+            excludeIndex = 3
+        ) { idx ->
+            val url = urls[idx]
+            if (url.startsWith("https://relay.example.test/")) {
+                url.replace("relay.example.test", "direct.example.test")
+            } else {
+                null
+            }
+        }
+
+        // Expect three contiguous batches: [0,1), [2,3), [5,7) — never touching active index 3, local files, or already-matching item 4.
+        assertEquals(3, batches.size)
+        assertEquals(0, batches[0].fromIndex)
+        assertEquals(1, batches[0].toIndexExclusive)
+        assertEquals(listOf("https://direct.example.test/0"), batches[0].items)
+
+        assertEquals(2, batches[1].fromIndex)
+        assertEquals(3, batches[1].toIndexExclusive)
+        assertEquals(listOf("https://direct.example.test/2"), batches[1].items)
+
+        assertEquals(5, batches[2].fromIndex)
+        assertEquals(7, batches[2].toIndexExclusive)
+        assertEquals(listOf("https://direct.example.test/5", "https://direct.example.test/6"), batches[2].items)
+
+        assertTrue(batches.none { 3 in it.fromIndex until it.toIndexExclusive })
+    }
+
+    @Test
+    fun `direct retry policy retries non-relay direct twice before failover and skips relay or lan on cellular`() {
+        assertEquals(
+            600L,
+            DirectRetryPolicy.nextDirectRetryDelayMs(
+                isDirectNonRelay = true,
+                isUnreachableLanOnCellular = false,
+                hasRetryableNetwork = true,
+                directRetriesUsed = 0
+            )
+        )
+        assertEquals(
+            1_200L,
+            DirectRetryPolicy.nextDirectRetryDelayMs(
+                isDirectNonRelay = true,
+                isUnreachableLanOnCellular = false,
+                hasRetryableNetwork = true,
+                directRetriesUsed = 1
+            )
+        )
+        // Exhausted after 2 direct retries -> fall back to failoverFrom().
+        assertNull(
+            DirectRetryPolicy.nextDirectRetryDelayMs(
+                isDirectNonRelay = true,
+                isUnreachableLanOnCellular = false,
+                hasRetryableNetwork = true,
+                directRetriesUsed = 2
+            )
+        )
+        // Relay endpoints do not burn direct retries.
+        assertNull(
+            DirectRetryPolicy.nextDirectRetryDelayMs(
+                isDirectNonRelay = false,
+                isUnreachableLanOnCellular = false,
+                hasRetryableNetwork = true,
+                directRetriesUsed = 0
+            )
+        )
+        // Unreachable private LAN IP on cellular jumps straight to failover.
+        assertNull(
+            DirectRetryPolicy.nextDirectRetryDelayMs(
+                isDirectNonRelay = true,
+                isUnreachableLanOnCellular = true,
+                hasRetryableNetwork = true,
+                directRetriesUsed = 0
+            )
+        )
+        // No retryable network skips direct retries.
+        assertNull(
+            DirectRetryPolicy.nextDirectRetryDelayMs(
+                isDirectNonRelay = true,
+                isUnreachableLanOnCellular = false,
+                hasRetryableNetwork = false,
+                directRetriesUsed = 0
+            )
+        )
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    @Test
+    fun `error state policy suppresses raw player errors and diagnostics redact tokens and query strings`() {
+        // Raw Media3 onPlayerError must not introduce or overwrite toast error message.
+        assertNull(PlaybackErrorStatePolicy.onRawPlayerError(null))
+        assertEquals("Existing terminal", PlaybackErrorStatePolicy.onRawPlayerError("Existing terminal"))
+
+        // Explicit terminal error surfaces; recovery clears it.
+        assertEquals("Connection lost", PlaybackErrorStatePolicy.onTerminalError("  Connection lost  "))
+        assertNull(PlaybackErrorStatePolicy.onTerminalError("   "))
+        assertNull(
+            PlaybackErrorStatePolicy.resolveErrorOnPlayerState(
+                existingError = "Connection lost",
+                isEffectivelyPlaying = false,
+                isReadyAndPlaying = true
+            )
+        )
+        assertNull(
+            PlaybackErrorStatePolicy.resolveErrorOnPlayerState(
+                existingError = "Connection lost",
+                isEffectivelyPlaying = true,
+                isReadyAndPlaying = false
+            )
+        )
+        assertEquals(
+            "Connection lost",
+            PlaybackErrorStatePolicy.resolveErrorOnPlayerState(
+                existingError = "Connection lost",
+                isEffectivelyPlaying = false,
+                isReadyAndPlaying = false
+            )
+        )
+
+        val invalidResponseCtor = HttpDataSource.InvalidResponseCodeException::class.java.getConstructor(
+            Int::class.javaPrimitiveType,
+            String::class.java,
+            IOException::class.java,
+            Map::class.java,
+            androidx.media3.datasource.DataSpec::class.java,
+            ByteArray::class.java
+        )
+        fun httpErr(code: Int): HttpDataSource.InvalidResponseCodeException =
+            invalidResponseCtor.newInstance(
+                code,
+                "HTTP $code",
+                null,
+                emptyMap<String, List<String>>(),
+                null,
+                ByteArray(0)
+            )
+
+        assertEquals(
+            "Session expired — sign in again",
+            PlaybackErrorDiagnostics.formatUserErrorMessage(
+                errorCode = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                causes = listOf(httpErr(401)),
+                isLocal = false,
+                isOfflineNoNetwork = false
+            )
+        )
+        assertEquals(
+            "Server error (HTTP 503)",
+            PlaybackErrorDiagnostics.formatUserErrorMessage(
+                errorCode = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                causes = listOf(httpErr(503)),
+                isLocal = false,
+                isOfflineNoNetwork = false
+            )
+        )
+        assertEquals(
+            "Connection lost — couldn't resume stream",
+            PlaybackErrorDiagnostics.formatUserErrorMessage(
+                errorCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                causes = listOf(IOException("reset")),
+                isLocal = false,
+                isOfflineNoNetwork = false
+            )
+        )
+        assertEquals(
+            "Offline — waiting for connection",
+            PlaybackErrorDiagnostics.formatUserErrorMessage(
+                errorCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                causes = listOf(IOException("network down")),
+                isLocal = false,
+                isOfflineNoNetwork = true
+            )
+        )
+
+        val secretUrl = "https://host.example.test:32400/music/:/transcode/universal/start.ogg?session=s1&X-Plex-Token=SUPERSECRET"
+        val host = PlaybackErrorDiagnostics.safeHostForLog(secretUrl)
+        assertEquals("https://host.example.test:32400", host)
+        assertFalse(host.contains("SUPERSECRET"))
+        assertFalse(host.contains("session="))
+
+        val cause = IOException("failed url=$secretUrl X-Plex-Token=SUPERSECRET")
+        val logLine = PlaybackErrorDiagnostics.formatDiagnosticLog(
+            errorCodeName = "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+            httpStatus = 503,
+            host = host,
+            causeSummary = PlaybackErrorDiagnostics.summarizeCauseChain(cause),
+            branch = PlaybackRecoveryBranch.DIRECT_OFFSET_RETRY,
+            detail = "attempt=1/2"
+        )
+        assertTrue(logLine.contains("errorCode=ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"))
+        assertTrue(logLine.contains("http=503"))
+        assertTrue(logLine.contains("branch=direct_offset_retry"))
+        assertFalse(logLine.contains("SUPERSECRET"))
+        assertFalse(logLine.contains("session=s1"))
+    }
+
+    @Test
+    fun `audio offload preference defaults true and round trips in datastore preferences`() {
+        assertTrue(AppSettings().audioOffloadEnabled)
+        val prefs = mutablePreferencesOf()
+        assertTrue(SettingsRepository.readAudioOffloadEnabled(prefs))
+        SettingsRepository.writeAudioOffloadEnabled(prefs, false)
+        assertFalse(SettingsRepository.readAudioOffloadEnabled(prefs))
+        SettingsRepository.writeAudioOffloadEnabled(prefs, true)
+        assertTrue(SettingsRepository.readAudioOffloadEnabled(prefs))
+    }
 }

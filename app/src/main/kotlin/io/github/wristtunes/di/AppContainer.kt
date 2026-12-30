@@ -1,9 +1,12 @@
 package io.github.wristtunes.di
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import io.github.wristtunes.data.api.AuthHeaderInterceptor
 import io.github.wristtunes.data.api.CrossOriginRedirectTokenGuard
 import io.github.wristtunes.data.api.MediaServerApi
+import io.github.wristtunes.data.api.ProtocolHeaders
 import io.github.wristtunes.data.offline.DownloadController
 import io.github.wristtunes.data.offline.OfflineRepository
 import io.github.wristtunes.data.offline.SyncQueueManager
@@ -36,7 +39,8 @@ class AppContainer(context: Context) {
     private data class CachedAuth(
         val clientId: String,
         val baseUrl: String,
-        val token: String
+        val token: String,
+        val allowedOrigins: Set<String> = emptySet()
     )
 
     private val appContext = context.applicationContext
@@ -44,7 +48,7 @@ class AppContainer(context: Context) {
     private val initMutex = Mutex()
 
     @Volatile
-    private var cachedAuth = CachedAuth(clientId = "", baseUrl = "", token = "")
+    private var cachedAuth = CachedAuth(clientId = "", baseUrl = "", token = "", allowedOrigins = emptySet())
 
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
@@ -54,8 +58,13 @@ class AppContainer(context: Context) {
 
     val settingsRepository = SettingsRepository(
         context = appContext,
-        onAuthChanged = { clientId, baseUrl, token ->
-            cachedAuth = CachedAuth(clientId = clientId, baseUrl = baseUrl, token = token)
+        onAuthChanged = { clientId, baseUrl, token, allowedOrigins ->
+            cachedAuth = CachedAuth(
+                clientId = clientId,
+                baseUrl = baseUrl,
+                token = token,
+                allowedOrigins = allowedOrigins
+            )
         }
     )
 
@@ -64,11 +73,7 @@ class AppContainer(context: Context) {
         initMutex.withLock {
             if (!initialized) {
                 val initial = settingsRepository.ensureInitialized()
-                cachedAuth = CachedAuth(
-                    clientId = initial.clientIdentifier,
-                    baseUrl = initial.activeBaseUrl,
-                    token = initial.activeToken
-                )
+                cachedAuth = buildCachedAuth(initial)
                 initialized = true
                 _isInitialized.value = true
             }
@@ -79,19 +84,43 @@ class AppContainer(context: Context) {
         appScope.launch {
             ensureInitialized()
             settingsRepository.settingsFlow.collectLatest { settings ->
-                cachedAuth = CachedAuth(
-                    clientId = settings.clientIdentifier,
-                    baseUrl = settings.activeBaseUrl,
-                    token = settings.activeToken
-                )
+                cachedAuth = buildCachedAuth(settings)
             }
         }
     }
 
+    private fun buildCachedAuth(settings: io.github.wristtunes.data.model.AppSettings): CachedAuth {
+        val allowedOrigins = if (settings.hasServerCredentials) {
+            ProtocolHeaders.buildVerifiedOrigins(
+                activeBaseUrl = settings.activeBaseUrl,
+                activeServerId = settings.activeServerId,
+                savedServers = settings.savedServers
+            )
+        } else {
+            emptySet()
+        }
+        return CachedAuth(
+            clientId = settings.clientIdentifier,
+            baseUrl = settings.activeBaseUrl,
+            token = settings.activeToken,
+            allowedOrigins = allowedOrigins
+        )
+    }
+
+    private fun isCellularOnlyNetwork(): Boolean = runCatching {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return@runCatching false
+        val active = cm.activeNetwork ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }.getOrDefault(false)
+
     val authHeaderInterceptor = AuthHeaderInterceptor(
         clientIdentifierProvider = { cachedAuth.clientId },
         tokenProvider = { cachedAuth.token },
-        activeBaseUrlProvider = { cachedAuth.baseUrl }
+        activeBaseUrlProvider = { cachedAuth.baseUrl },
+        allowedOriginsProvider = { cachedAuth.allowedOrigins }
     )
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -114,7 +143,8 @@ class AppContainer(context: Context) {
     val authRepository = ServerAuthRepository(
         api = mediaServerApi,
         settingsRepository = settingsRepository,
-        ensureInitialized = ::ensureInitialized
+        ensureInitialized = ::ensureInitialized,
+        isCellularOnly = ::isCellularOnlyNetwork
     )
 
     val database = WristTunesDatabase.create(appContext)

@@ -57,14 +57,51 @@ object ConnectionHealth {
         return isPrivateOrLoopbackIpv4(normalizedIp)
     }
 
-    private fun isPrivateOrLoopbackIpv4(candidate: String): Boolean {
+    /**
+     * Returns true for private RFC1918 (`10/8`, `172.16/12`, `192.168/16`), link-local
+     * (`169.254/16`), and `.local` hosts (including dashed `*.plex.direct` equivalents) that are
+     * unreachable over standalone cellular/LTE.
+     */
+    fun isPrivateOrLinkLocalLanUrl(rawUrl: String): Boolean {
+        val host = rawUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.US) ?: return false
+        if (host.endsWith(".local")) return true
+        val normalizedIp = if (host.endsWith(".plex.direct")) {
+            host.substringBefore('.').replace('-', '.')
+        } else {
+            host
+        }
+        return isPrivateOrLinkLocalIpv4(normalizedIp)
+    }
+
+    fun isRelayOrigin(
+        originUrl: String,
+        savedConnections: List<SavedServerConnection>
+    ): Boolean {
+        if (isRelayUrl(originUrl)) return true
+        val matched = savedConnections.firstOrNull { MediaUrlBuilder.sameOrigin(it.uri, originUrl) }
+        return matched?.relay == true
+    }
+
+    private fun isPrivateOrLoopbackIpv4(candidate: String): Boolean =
+        candidate.startsWith("127.") && isValidIpv4(candidate) ||
+            isPrivateOrLinkLocalIpv4(candidate)
+
+    private fun isValidIpv4(candidate: String): Boolean {
+        val parts = candidate.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            val octet = part.toIntOrNull() ?: return false
+            octet in 0..255
+        }
+    }
+
+    private fun isPrivateOrLinkLocalIpv4(candidate: String): Boolean {
         val parts = candidate.split('.')
         if (parts.size != 4) return false
         val octets = parts.map { it.toIntOrNull() ?: return false }
         if (octets.any { it !in 0..255 }) return false
         val (a, b) = octets
         return a == 10 ||
-            a == 127 ||
             (a == 192 && b == 168) ||
             (a == 172 && b in 16..31) ||
             (a == 169 && b == 254)

@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
@@ -26,12 +27,15 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
 import io.github.wristtunes.MainActivity
 import io.github.wristtunes.R
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.complication.NowPlayingSnapshot
 import io.github.wristtunes.complication.NowPlayingSnapshotHolder
+import io.github.wristtunes.data.api.ConnectionHealth
 import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.model.SavedServerConnection
 import io.github.wristtunes.data.offline.OfflineRepository
 import io.github.wristtunes.data.offline.ScrobbleCompletionTracker
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
@@ -102,10 +106,17 @@ class PlaybackService : MediaLibraryService() {
     private var lastNetworkWasRetryable: Boolean = false
     @Volatile
     private var loudnessLevelingEnabled: Boolean = true
+    @Volatile
+    private var activeServerConnections: List<SavedServerConnection> = emptyList()
     private var pendingNetworkRetryMediaId: String? = null
     private var pendingNetworkRetryPositionMs: Long = 0L
+    private var pendingNetworkRetryErrorMessage: String = "Connection lost — couldn't resume stream"
     private var networkRetryAttempt: Int = 0
     private var networkRetryJob: Job? = null
+    private var directRetryJob: Job? = null
+    private var directRetryMediaId: String? = null
+    private var directRetryOrigin: String? = null
+    private var directRetryAttempts: Int = 0
     private var retriedOnNetwork: Network? = null
     private var lastQueueMediaIds: List<String> = emptyList()
     private val updatedUserRatings = HashMap<String, Float?>()
@@ -268,26 +279,58 @@ class PlaybackService : MediaLibraryService() {
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NONE)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
-        // Enable hardware audio offload when supported by the device/format.
-        // In Media3 1.11.2, experimentalSetOffloadSchedulingEnabled() no longer exists because
-        // offload scheduling is enabled automatically by ExoPlayerImplInternal when audio offload
-        // is enabled and only audio renderers are active. ExoPlayerImpl.updateWakeAndWifiLock()
-        // passes (playWhenReady && !isSleepingForOffload()) to WakeLockManager, so keeping
-        // C.WAKE_MODE_LOCAL for local playback still lets the AP sleep during offload while
-        // preventing stalls on non-offloadable tracks or transition windows. DefaultAudioSink
-        // routes player.volume directly to AudioOutput.setVolume(), preserving LoudnessLeveling.
-        val audioOffloadPreferences = TrackSelectionParameters.AudioOffloadPreferences.Builder()
-            .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
-            .setIsGaplessSupportRequired(false)
-            .setIsSpeedChangeSupportRequired(false)
-            .build()
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .setAudioOffloadPreferences(audioOffloadPreferences)
-            .build()
+        // Hardware audio offload preference is applied reactively from DataStore below (default
+        // enabled) so toggling it in Settings takes effect immediately without restarting the app.
+        // In Media3 1.11.2, offload scheduling is enabled automatically when audio offload is
+        // enabled and only audio renderers are active. DefaultAudioSink routes player.volume
+        // directly to AudioOutput.setVolume(), preserving LoudnessLeveling.
+        // Builder starts with C.WAKE_MODE_NETWORK for reliable screen-off LTE streaming, while
+        // updateWakeModeFor() switches down to C.WAKE_MODE_LOCAL for offline file:// playback
+        // and C.WAKE_MODE_NONE when paused/idle/ended.
+
+        serviceScope.launch {
+            settingsRepository.settingsFlow
+                .map { it.audioOffloadEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    withContext(Dispatchers.Main.immediate) {
+                        applyAudioOffloadPreferences(enabled)
+                    }
+                }
+        }
+
+        serviceScope.launch {
+            settingsRepository.settingsFlow
+                .map { settings ->
+                    val activeConnections = if (settings.activeServerId.isNotBlank()) {
+                        settings.savedServers
+                            .firstOrNull { it.clientIdentifier == settings.activeServerId }
+                            ?.connections
+                            .orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                    settings.activeBaseUrl to activeConnections
+                }
+                .distinctUntilChanged()
+                .collect { (rawBaseUrl, connections) ->
+                    activeServerConnections = connections
+                    val normalized = MediaUrlBuilder.normalizeBaseUrl(rawBaseUrl)
+                    if (normalized.isBlank()) return@collect
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!::player.isInitialized || player.mediaItemCount == 0) return@withContext
+                        // Keep currentMediaItemIndex playing untouched during background/manual
+                        // origin switches so playback never stutters or resets to 0:00.
+                        rebaseAllRemoteItems(
+                            newBaseUrl = normalized,
+                            excludeIndex = player.currentMediaItemIndex
+                        )
+                    }
+                }
+        }
 
         serviceScope.launch {
             settingsRepository.settingsFlow
@@ -320,6 +363,7 @@ class PlaybackService : MediaLibraryService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     clearPendingNetworkRetry()
+                    broadcastClearPlaybackError()
                     scheduleLookaheadPreCacheIfReady()
                     startOnlineTimelineReporting()
                     scheduleScrobbleThresholdCheck()
@@ -401,6 +445,7 @@ class PlaybackService : MediaLibraryService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY && player.isPlaying) {
                     clearPendingNetworkRetry()
+                    broadcastClearPlaybackError()
                     scheduleLookaheadPreCacheIfReady()
                     scheduleScrobbleThresholdCheck()
                 } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
@@ -495,13 +540,49 @@ class PlaybackService : MediaLibraryService() {
                 val extras = current.mediaMetadata.extras
                 val currentUri = current.localConfiguration?.uri?.toString().orEmpty()
                 val isLocal = StreamCacheKeys.isLocalScheme(current.localConfiguration?.uri?.scheme)
-                if (isLocal || currentUri.isBlank()) return
+                val causes = generateSequence<Throwable>(error.cause) { it.cause }.toList()
+                val httpStatus = PlaybackErrorDiagnostics.extractHttpStatusCode(causes)
+                val causeSummary = PlaybackErrorDiagnostics.summarizeCauseChain(error)
+                val logHost = PlaybackErrorDiagnostics.safeHostForLog(currentUri)
+
+                if (isLocal || currentUri.isBlank()) {
+                    Log.e(
+                        TAG,
+                        PlaybackErrorDiagnostics.formatDiagnosticLog(
+                            errorCodeName = error.errorCodeName,
+                            httpStatus = httpStatus,
+                            host = logHost,
+                            causeSummary = causeSummary,
+                            branch = PlaybackRecoveryBranch.TERMINAL,
+                            detail = if (isLocal) "local_file_error" else "blank_uri"
+                        )
+                    )
+                    broadcastTerminalPlaybackError(
+                        PlaybackErrorDiagnostics.formatUserErrorMessage(
+                            errorCode = error.errorCode,
+                            causes = causes,
+                            isLocal = isLocal,
+                            isOfflineNoNetwork = false
+                        )
+                    )
+                    return
+                }
 
                 // If a Plex live-transcode stream errors near EOF, advance cleanly instead of
                 // triggering a wasteful transcode/direct fallback on the last few seconds.
                 val currentPosMs = currentEffectivePositionMs(player)
                 val metaDurationMs = extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
                 if (PlaybackServiceHelpers.isNearEndOfTrack(currentPosMs, player.duration, metaDurationMs)) {
+                    Log.w(
+                        TAG,
+                        PlaybackErrorDiagnostics.formatDiagnosticLog(
+                            errorCodeName = error.errorCodeName,
+                            httpStatus = httpStatus,
+                            host = logHost,
+                            causeSummary = causeSummary,
+                            branch = PlaybackRecoveryBranch.NEAR_EOF_ADVANCE
+                        )
+                    )
                     maybeRecordScrobbleForCurrent(ended = true)
                     if (player.hasNextMediaItem()) {
                         player.seekToNextMediaItem()
@@ -513,10 +594,107 @@ class PlaybackService : MediaLibraryService() {
 
                 if (isPlaybackFailoverEligible(error)) {
                     val currentBaseUrl = extractOriginUrl(currentUri)
+                    val retryableNetwork = hasRetryableNetwork()
+                    val userMessage = PlaybackErrorDiagnostics.formatUserErrorMessage(
+                        errorCode = error.errorCode,
+                        causes = causes,
+                        isLocal = false,
+                        isOfflineNoNetwork = !retryableNetwork
+                    )
+                    pendingNetworkRetryErrorMessage = userMessage
+
+                    if (!retryableNetwork) {
+                        Log.e(
+                            TAG,
+                            PlaybackErrorDiagnostics.formatDiagnosticLog(
+                                errorCodeName = error.errorCodeName,
+                                httpStatus = httpStatus,
+                                host = logHost,
+                                causeSummary = causeSummary,
+                                branch = PlaybackRecoveryBranch.TERMINAL,
+                                detail = "offline_no_retryable_network"
+                            )
+                        )
+                        broadcastTerminalPlaybackError(userMessage)
+                        scheduleNetworkRetry(current.mediaId, currentPosMs, emitTerminalWhenExhausted = false)
+                        return
+                    }
+
                     if (!currentBaseUrl.isNullOrBlank()) {
                         val failedIndex = player.currentMediaItemIndex
                         val failedMediaId = current.mediaId
                         val failedPositionMs = currentPosMs
+                        val isRelay = ConnectionHealth.isRelayOrigin(currentBaseUrl, activeServerConnections)
+                        val isUnreachableLanOnCellular =
+                            isCellularOnly() && ConnectionHealth.isPrivateOrLinkLocalLanUrl(currentBaseUrl)
+
+                        if (directRetryMediaId != failedMediaId ||
+                            directRetryOrigin == null ||
+                            !MediaUrlBuilder.sameOrigin(directRetryOrigin.orEmpty(), currentBaseUrl)
+                        ) {
+                            directRetryMediaId = failedMediaId
+                            directRetryOrigin = currentBaseUrl
+                            directRetryAttempts = 0
+                        }
+
+                        val directDelayMs = DirectRetryPolicy.nextDirectRetryDelayMs(
+                            isDirectNonRelay = !isRelay,
+                            isUnreachableLanOnCellular = isUnreachableLanOnCellular,
+                            hasRetryableNetwork = retryableNetwork,
+                            directRetriesUsed = directRetryAttempts
+                        )
+                        if (directDelayMs != null) {
+                            val nextAttempt = directRetryAttempts + 1
+                            directRetryAttempts = nextAttempt
+                            val isTranscode = MediaUrlBuilder.isUniversalTranscodeUrl(currentUri)
+                            val branch = if (isTranscode) {
+                                PlaybackRecoveryBranch.DIRECT_OFFSET_RETRY
+                            } else {
+                                PlaybackRecoveryBranch.DIRECT_RETRY
+                            }
+                            Log.w(
+                                TAG,
+                                PlaybackErrorDiagnostics.formatDiagnosticLog(
+                                    errorCodeName = error.errorCodeName,
+                                    httpStatus = httpStatus,
+                                    host = logHost,
+                                    causeSummary = causeSummary,
+                                    branch = branch,
+                                    detail = "attempt=$nextAttempt/${DirectRetryPolicy.MAX_DIRECT_RETRIES} delayMs=$directDelayMs"
+                                )
+                            )
+                            directRetryJob?.cancel()
+                            directRetryJob = serviceScope.launch {
+                                delay(directDelayMs)
+                                withContext(Dispatchers.Main.immediate) {
+                                    directRetryJob = null
+                                    if (!::player.isInitialized || !player.playWhenReady) return@withContext
+                                    val active = player.currentMediaItem ?: return@withContext
+                                    if (player.currentMediaItemIndex != failedIndex ||
+                                        active.mediaId != failedMediaId ||
+                                        StreamCacheKeys.isLocalScheme(active.localConfiguration?.uri?.scheme) ||
+                                        player.playerError == null ||
+                                        !hasRetryableNetwork()
+                                    ) {
+                                        return@withContext
+                                    }
+                                    replaceAndResumeWithOffsetAwareness(failedIndex, failedPositionMs, active)
+                                }
+                            }
+                            return
+                        }
+
+                        Log.w(
+                            TAG,
+                            PlaybackErrorDiagnostics.formatDiagnosticLog(
+                                errorCodeName = error.errorCodeName,
+                                httpStatus = httpStatus,
+                                host = logHost,
+                                causeSummary = causeSummary,
+                                branch = PlaybackRecoveryBranch.FAILOVER,
+                                detail = "directRetriesUsed=$directRetryAttempts isRelay=$isRelay lanOnCellular=$isUnreachableLanOnCellular"
+                            )
+                        )
                         val triedUrls = ArrayList(extras?.getStringArrayList(EXTRA_TRIED_BASE_URLS).orEmpty())
                         if (triedUrls.none { MediaUrlBuilder.sameOrigin(it, currentBaseUrl) }) {
                             triedUrls.add(currentBaseUrl)
@@ -542,19 +720,49 @@ class PlaybackService : MediaLibraryService() {
                                         triedUrls = triedUrls
                                     )
                                     if (updatedItem != null) {
-                                        rebaseUpcomingRemoteItems(failedIndex + 1, alternateBaseUrl)
+                                        rebaseAllRemoteItems(
+                                            newBaseUrl = alternateBaseUrl,
+                                            excludeIndex = failedIndex
+                                        )
                                         clearPendingNetworkRetry()
                                         replaceAndResumeWithOffsetAwareness(failedIndex, failedPositionMs, updatedItem)
                                         return@withContext
                                     }
                                 }
                                 // Do NOT poison an Opus track by downgrading to DIRECT MP3 on a
-                                // transient network/IO drop; wait for network recovery instead.
+                                // transient network/IO drop; wait for bounded retry/network recovery.
+                                val nextWaitMs = NetworkRetryBackoff.delayForAttemptMs(networkRetryAttempt)
+                                Log.w(
+                                    TAG,
+                                    PlaybackErrorDiagnostics.formatDiagnosticLog(
+                                        errorCodeName = error.errorCodeName,
+                                        httpStatus = httpStatus,
+                                        host = logHost,
+                                        causeSummary = causeSummary,
+                                        branch = if (nextWaitMs != null) {
+                                            PlaybackRecoveryBranch.NETWORK_WAIT
+                                        } else {
+                                            PlaybackRecoveryBranch.TERMINAL
+                                        },
+                                        detail = "no_alternate_endpoint retryAttempt=$networkRetryAttempt"
+                                    )
+                                )
                                 scheduleNetworkRetry(active.mediaId, failedPositionMs)
                             }
                         }
                         return
                     }
+                    Log.w(
+                        TAG,
+                        PlaybackErrorDiagnostics.formatDiagnosticLog(
+                            errorCodeName = error.errorCodeName,
+                            httpStatus = httpStatus,
+                            host = logHost,
+                            causeSummary = causeSummary,
+                            branch = PlaybackRecoveryBranch.NETWORK_WAIT,
+                            detail = "missing_origin_url"
+                        )
+                    )
                     scheduleNetworkRetry(current.mediaId, currentPosMs)
                     return
                 }
@@ -562,18 +770,77 @@ class PlaybackService : MediaLibraryService() {
                 // Recover once from expired Plex transcode sessions (HTTP 404/410) with a fresh
                 // session UUID before downgrading away from Opus.
                 if (tryRefreshExpiredTranscodeSession(current, extras, error, player.currentMediaItemIndex, currentPosMs)) {
+                    Log.w(
+                        TAG,
+                        PlaybackErrorDiagnostics.formatDiagnosticLog(
+                            errorCodeName = error.errorCodeName,
+                            httpStatus = httpStatus,
+                            host = logHost,
+                            causeSummary = causeSummary,
+                            branch = PlaybackRecoveryBranch.TRANSCODE_SESSION_REFRESH
+                        )
+                    )
                     return
                 }
 
                 // Never cascade MP3/direct fallbacks on rejected credentials (HTTP 401/403).
-                val causes = generateSequence<Throwable>(error.cause) { it.cause }.toList()
                 if (PlaybackServiceHelpers.isAuthFailureError(causes)) {
+                    Log.e(
+                        TAG,
+                        PlaybackErrorDiagnostics.formatDiagnosticLog(
+                            errorCodeName = error.errorCodeName,
+                            httpStatus = httpStatus,
+                            host = logHost,
+                            causeSummary = causeSummary,
+                            branch = PlaybackRecoveryBranch.TERMINAL,
+                            detail = "auth_failure"
+                        )
+                    )
+                    broadcastTerminalPlaybackError(
+                        PlaybackErrorDiagnostics.formatUserErrorMessage(
+                            errorCode = error.errorCode,
+                            causes = causes,
+                            isLocal = false,
+                            isOfflineNoNetwork = false
+                        )
+                    )
                     return
                 }
 
                 val fallbackIndex = player.currentMediaItemIndex
                 val fallbackPositionMs = currentPosMs
-                tryPlaybackFallback(current, extras, fallbackIndex, fallbackPositionMs)
+                if (tryPlaybackFallback(current, extras, fallbackIndex, fallbackPositionMs)) {
+                    Log.w(
+                        TAG,
+                        PlaybackErrorDiagnostics.formatDiagnosticLog(
+                            errorCodeName = error.errorCodeName,
+                            httpStatus = httpStatus,
+                            host = logHost,
+                            causeSummary = causeSummary,
+                            branch = PlaybackRecoveryBranch.CODEC_FALLBACK
+                        )
+                    )
+                    return
+                }
+
+                val terminalMessage = PlaybackErrorDiagnostics.formatUserErrorMessage(
+                    errorCode = error.errorCode,
+                    causes = causes,
+                    isLocal = false,
+                    isOfflineNoNetwork = !hasRetryableNetwork()
+                )
+                Log.e(
+                    TAG,
+                    PlaybackErrorDiagnostics.formatDiagnosticLog(
+                        errorCodeName = error.errorCodeName,
+                        httpStatus = httpStatus,
+                        host = logHost,
+                        causeSummary = causeSummary,
+                        branch = PlaybackRecoveryBranch.TERMINAL,
+                        detail = "fallbacks_exhausted"
+                    )
+                )
+                broadcastTerminalPlaybackError(terminalMessage)
             }
         })
 
@@ -599,6 +866,44 @@ class PlaybackService : MediaLibraryService() {
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, libraryCallback)
             .setSessionActivity(sessionActivity)
             .build()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun applyAudioOffloadPreferences(enabled: Boolean) {
+        if (!::player.isInitialized) return
+        val mode = if (enabled) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        }
+        val audioOffloadPreferences = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(mode)
+            .setIsGaplessSupportRequired(false)
+            .setIsSpeedChangeSupportRequired(false)
+            .build()
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(audioOffloadPreferences)
+            .build()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun broadcastTerminalPlaybackError(userMessage: String) {
+        if (userMessage.isBlank()) return
+        val session = mediaLibrarySession ?: return
+        session.broadcastCustomCommand(
+            SessionCommand(ACTION_TERMINAL_PLAYBACK_ERROR, Bundle.EMPTY),
+            Bundle().apply { putString(EXTRA_ERROR_MESSAGE, userMessage) }
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun broadcastClearPlaybackError() {
+        val session = mediaLibrarySession ?: return
+        session.broadcastCustomCommand(
+            SessionCommand(ACTION_CLEAR_PLAYBACK_ERROR, Bundle.EMPTY),
+            Bundle.EMPTY
+        )
     }
 
     private fun applyLoudnessLeveling(mediaItem: MediaItem?) {
@@ -732,23 +1037,53 @@ class PlaybackService : MediaLibraryService() {
         if (!scheme.equals("http", ignoreCase = true) && !scheme.equals("https", ignoreCase = true)) {
             return null
         }
-        val rebasedStream = MediaUrlBuilder.rebaseUrl(uri.toString(), newBaseUrl) ?: return null
+        val currentStream = uri.toString()
         val extras = item.mediaMetadata.extras
+        val currentTranscodeFallback = extras?.getString(EXTRA_TRANSCODE_FALLBACK_URL)
+        val currentDirectFallback = extras?.getString(EXTRA_DIRECT_FALLBACK_URL)
+        val currentArtwork = extras?.getString(EXTRA_ARTWORK_URL)
+
+        var anyChanged = triedUrls != null
+        val rebasedStream = if (!MediaUrlBuilder.sameOrigin(currentStream, newBaseUrl)) {
+            MediaUrlBuilder.rebaseUrl(currentStream, newBaseUrl)?.also { anyChanged = true } ?: return null
+        } else {
+            currentStream
+        }
+        val rebasedTranscodeFallback = currentTranscodeFallback?.let { fb ->
+            if (!MediaUrlBuilder.sameOrigin(fb, newBaseUrl)) {
+                MediaUrlBuilder.rebaseUrl(fb, newBaseUrl)?.also { anyChanged = true } ?: fb
+            } else {
+                fb
+            }
+        }
+        val rebasedDirectFallback = currentDirectFallback?.let { fb ->
+            if (!MediaUrlBuilder.sameOrigin(fb, newBaseUrl)) {
+                MediaUrlBuilder.rebaseUrl(fb, newBaseUrl)?.also { anyChanged = true } ?: fb
+            } else {
+                fb
+            }
+        }
+        val rebasedArtwork = currentArtwork?.let { art ->
+            if (MediaUrlBuilder.sameOrigin(art, currentStream) && !MediaUrlBuilder.sameOrigin(art, newBaseUrl)) {
+                MediaUrlBuilder.rebaseUrl(art, newBaseUrl)?.also { anyChanged = true } ?: art
+            } else {
+                art
+            }
+        }
+        if (!anyChanged) return null
+
         val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
             if (triedUrls != null) {
                 putStringArrayList(EXTRA_TRIED_BASE_URLS, triedUrls)
             }
-            getString(EXTRA_TRANSCODE_FALLBACK_URL)?.let { fb ->
-                MediaUrlBuilder.rebaseUrl(fb, newBaseUrl)
-                    ?.let { putString(EXTRA_TRANSCODE_FALLBACK_URL, it) }
+            if (rebasedTranscodeFallback != null) {
+                putString(EXTRA_TRANSCODE_FALLBACK_URL, rebasedTranscodeFallback)
             }
-            getString(EXTRA_DIRECT_FALLBACK_URL)?.let { fb ->
-                MediaUrlBuilder.rebaseUrl(fb, newBaseUrl)
-                    ?.let { putString(EXTRA_DIRECT_FALLBACK_URL, it) }
+            if (rebasedDirectFallback != null) {
+                putString(EXTRA_DIRECT_FALLBACK_URL, rebasedDirectFallback)
             }
-            getString(EXTRA_ARTWORK_URL)?.let { art ->
-                MediaUrlBuilder.rebaseUrl(art, newBaseUrl)
-                    ?.let { putString(EXTRA_ARTWORK_URL, it) }
+            if (rebasedArtwork != null) {
+                putString(EXTRA_ARTWORK_URL, rebasedArtwork)
             }
         }
         return item.buildUpon()
@@ -762,27 +1097,25 @@ class PlaybackService : MediaLibraryService() {
             .build()
     }
 
-    private fun rebaseUpcomingRemoteItems(startIndex: Int, newBaseUrl: String) {
+    private fun rebaseAllRemoteItems(newBaseUrl: String, excludeIndex: Int) {
         val count = player.mediaItemCount
-        if (startIndex >= count) return
-        val updated = ArrayList<MediaItem>(count - startIndex)
-        var anyChanged = false
-        for (i in startIndex until count) {
-            val item = player.getMediaItemAt(i)
-            val rebased = rebaseMediaItem(item, newBaseUrl)
-            if (rebased != null) {
-                updated.add(rebased)
-                anyChanged = true
-            } else {
-                updated.add(item)
-            }
+        if (count <= 0) return
+        val batches = QueueRebasePlanner.planReplacements(
+            itemCount = count,
+            excludeIndex = excludeIndex
+        ) { index ->
+            rebaseMediaItem(player.getMediaItemAt(index), newBaseUrl)
         }
-        if (anyChanged) {
-            player.replaceMediaItems(startIndex, count, updated)
+        for (batch in batches) {
+            player.replaceMediaItems(batch.fromIndex, batch.toIndexExclusive, batch.items)
         }
     }
 
-    private fun scheduleNetworkRetry(mediaId: String, positionMs: Long) {
+    private fun scheduleNetworkRetry(
+        mediaId: String,
+        positionMs: Long,
+        emitTerminalWhenExhausted: Boolean = true
+    ) {
         if (pendingNetworkRetryMediaId != mediaId) {
             networkRetryAttempt = 0
         }
@@ -794,7 +1127,13 @@ class PlaybackService : MediaLibraryService() {
             cancelNetworkRetryJob()
             return
         }
-        val delayMs = NetworkRetryBackoff.delayForAttemptMs(networkRetryAttempt) ?: return
+        val delayMs = NetworkRetryBackoff.delayForAttemptMs(networkRetryAttempt)
+        if (delayMs == null) {
+            if (emitTerminalWhenExhausted) {
+                broadcastTerminalPlaybackError(pendingNetworkRetryErrorMessage)
+            }
+            return
+        }
         networkRetryAttempt++
         networkRetryJob?.cancel()
         networkRetryJob = serviceScope.launch {
@@ -818,13 +1157,19 @@ class PlaybackService : MediaLibraryService() {
     private fun cancelNetworkRetryJob() {
         networkRetryJob?.cancel()
         networkRetryJob = null
+        directRetryJob?.cancel()
+        directRetryJob = null
     }
 
     private fun clearPendingNetworkRetry() {
         cancelNetworkRetryJob()
         pendingNetworkRetryMediaId = null
         pendingNetworkRetryPositionMs = 0L
+        pendingNetworkRetryErrorMessage = "Connection lost — couldn't resume stream"
         networkRetryAttempt = 0
+        directRetryMediaId = null
+        directRetryOrigin = null
+        directRetryAttempts = 0
         retriedOnNetwork = null
     }
 
@@ -1172,6 +1517,13 @@ class PlaybackService : MediaLibraryService() {
         isRetryableCapabilities(caps)
     }.getOrDefault(false)
 
+    private fun isCellularOnly(): Boolean = runCatching {
+        val network = connectivityManager.activeNetwork ?: return@runCatching false
+        val caps = connectivityManager.getNetworkCapabilities(network) ?: return@runCatching false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }.getOrDefault(false)
+
     private fun isRetryableCapabilities(caps: NetworkCapabilities?): Boolean {
         if (caps == null) return false
         val hasValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -1380,6 +1732,9 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_RESTART_CURRENT_TRACK = "io.github.wristtunes.action.RESTART_CURRENT_TRACK"
         const val ACTION_PLAY_QUEUE_INDEX = "io.github.wristtunes.action.PLAY_QUEUE_INDEX"
         const val ACTION_SEEK_TO_POSITION = "io.github.wristtunes.action.SEEK_TO_POSITION"
+        const val ACTION_TERMINAL_PLAYBACK_ERROR = "io.github.wristtunes.action.TERMINAL_PLAYBACK_ERROR"
+        const val ACTION_CLEAR_PLAYBACK_ERROR = "io.github.wristtunes.action.CLEAR_PLAYBACK_ERROR"
+        const val EXTRA_ERROR_MESSAGE = "extra_error_message"
         const val EXTRA_RATING_KEY = "extra_rating_key"
         const val EXTRA_RATING_VALUE = "extra_rating_value"
         const val EXTRA_QUEUE_INDEX = "extra_queue_index"
@@ -1413,6 +1768,7 @@ class PlaybackService : MediaLibraryService() {
         const val EXTRA_USER_RATING = "extra_user_rating"
         const val EXTRA_ARTWORK_URL = "extra_artwork_url"
         const val EXTRA_OPEN_PLAYER = "extra_open_player"
+        private const val TAG = "PlaybackService"
         private const val MIN_LOADABLE_RETRY_COUNT = 4
         private const val MIN_BUFFER_MS = 30_000
         private const val MAX_BUFFER_MS = 180_000
