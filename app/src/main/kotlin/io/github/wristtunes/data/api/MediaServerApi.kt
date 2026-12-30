@@ -552,12 +552,13 @@ class MediaServerApi(
         relativePath: String,
         size: Int = 100
     ): List<MediaTrack> {
-        require(SonicRadioHelper.isSafeRelativePlexPath(relativePath)) {
+        val trimmedPath = relativePath.trim()
+        require(SonicRadioHelper.isSafeRelativePlexPath(trimmedPath)) {
             "Unsafe station path rejected."
         }
         val base = MediaUrlBuilder.normalizeBaseUrl(baseUrl).toHttpUrlOrNull()
             ?: throw IllegalArgumentException("Invalid server URL")
-        val target = "$base$relativePath".toHttpUrlOrNull()
+        val target = "$base$trimmedPath".toHttpUrlOrNull()
             ?: throw IllegalArgumentException("Invalid station path")
         require(ProtocolHeaders.isTokenAllowedForTarget(base, target)) {
             "Station path escaped server origin."

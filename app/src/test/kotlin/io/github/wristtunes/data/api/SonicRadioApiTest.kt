@@ -187,6 +187,8 @@ class SonicRadioApiTest {
         assertTrue(SonicRadioHelper.isSafeRelativePlexPath("/library/sections/4/stations/1"))
         assertFalse(SonicRadioHelper.isSafeRelativePlexPath("https://evil.test/steal"))
         assertFalse(SonicRadioHelper.isSafeRelativePlexPath("//evil.test/steal"))
+        assertFalse(SonicRadioHelper.isSafeRelativePlexPath("/\\evil.test/steal"))
+        assertFalse(SonicRadioHelper.isSafeRelativePlexPath("/library/sections/4\r\nX-Injected: 1"))
         assertFalse(SonicRadioHelper.isSafeRelativePlexPath("library/sections/4"))
     }
 }

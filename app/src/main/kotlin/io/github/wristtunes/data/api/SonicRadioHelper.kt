@@ -62,6 +62,8 @@ object SonicRadioHelper {
         val trimmed = rawPath.trim()
         return trimmed.startsWith('/') &&
             !trimmed.startsWith("//") &&
-            !trimmed.contains("://")
+            !trimmed.contains("://") &&
+            !trimmed.contains('\\') &&
+            trimmed.none { it.code < 0x20 || it.code == 0x7F }
     }
 }

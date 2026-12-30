@@ -147,7 +147,7 @@ class AppSelfUpdater(
                 }
                 is ReleaseCheckResult.Failed -> {
                     lastFailedAutoCheckMs = now
-                    onDiagnosticEvent("Bg check failed")
+                    onDiagnosticEvent("Bg check failed: ${result.message}")
                 }
             }
         } finally {
@@ -226,23 +226,27 @@ class AppSelfUpdater(
                 return@launch
             }
 
-            when (val result = releaseChecker.checkForUpdate(installedVersion)) {
-                is ReleaseCheckResult.UpdateAvailable -> {
-                    settingsRepository.setCachedAvailableUpdate(result.update)
-                    settingsRepository.setLastUpdateCheckEpochMs(checkNow)
-                    lastFailedAutoCheckMs = 0L
-                    if (_state.value is UpdateState.Idle || _state.value is UpdateState.UpToDate) {
-                        _state.value = UpdateState.UpdateAvailable(result.update)
+            try {
+                when (val result = releaseChecker.checkForUpdate(installedVersion)) {
+                    is ReleaseCheckResult.UpdateAvailable -> {
+                        settingsRepository.setCachedAvailableUpdate(result.update)
+                        settingsRepository.setLastUpdateCheckEpochMs(checkNow)
+                        lastFailedAutoCheckMs = 0L
+                        if (_state.value is UpdateState.Idle || _state.value is UpdateState.UpToDate) {
+                            _state.value = UpdateState.UpdateAvailable(result.update)
+                        }
+                    }
+                    is ReleaseCheckResult.UpToDate -> {
+                        settingsRepository.clearCachedAvailableUpdate()
+                        settingsRepository.setLastUpdateCheckEpochMs(checkNow)
+                        lastFailedAutoCheckMs = 0L
+                    }
+                    is ReleaseCheckResult.Failed -> {
+                        lastFailedAutoCheckMs = checkNow
                     }
                 }
-                is ReleaseCheckResult.UpToDate -> {
-                    settingsRepository.clearCachedAvailableUpdate()
-                    settingsRepository.setLastUpdateCheckEpochMs(checkNow)
-                    lastFailedAutoCheckMs = 0L
-                }
-                is ReleaseCheckResult.Failed -> {
-                    lastFailedAutoCheckMs = checkNow
-                }
+            } finally {
+                onTransferComplete()
             }
         }
     }
