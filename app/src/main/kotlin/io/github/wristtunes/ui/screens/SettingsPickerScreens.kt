@@ -94,8 +94,22 @@ fun StreamQualityScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    label = { Text(preset.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = preset.label,
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = subtitle,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     transformation = SurfaceTransformation(transformationSpec),
                     modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
@@ -140,8 +154,22 @@ fun DownloadQualityScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    label = { Text(preset.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = preset.label,
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = subtitle,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     transformation = SurfaceTransformation(transformationSpec),
                     modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
@@ -181,9 +209,16 @@ fun StorageLimitScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    label = { Text(preset.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = preset.label,
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = if (preset == OfflineStorageLimit.FOUR_GB) {
-                        { Text("Default", maxLines = 1) }
+                        { Text("Default", style = ListRowMetrics.SubtitleStyle, maxLines = 1) }
                     } else {
                         null
                     },
@@ -226,9 +261,16 @@ fun AccentColorScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    label = { Text(preset.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = preset.label,
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = if (preset == AccentColor.DEFAULT) {
-                        { Text("Default", maxLines = 1) }
+                        { Text("Default", style = ListRowMetrics.SubtitleStyle, maxLines = 1) }
                     } else {
                         null
                     },
@@ -283,8 +325,22 @@ fun PlayerBackgroundScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(mode)
                     },
-                    label = { Text(mode.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(mode.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = mode.label,
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = mode.subtitle,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                             PlayerBackgroundSwatch(mode = mode, accent = accent)
@@ -387,8 +443,22 @@ fun ProgressRingStyleScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(style)
                     },
-                    label = { Text(style.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(style.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = style.label,
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = style.subtitle,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                             ProgressRingSwatch(style = style, accent = accent)
@@ -524,8 +594,22 @@ fun RatingControlModeScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(mode)
                     },
-                    label = { Text(mode.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(mode.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = mode.label,
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = mode.subtitle,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     transformation = SurfaceTransformation(transformationSpec),
                     modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
@@ -584,12 +668,13 @@ fun MusicLibraryPickerScreen(
                                 label = {
                                     Text(
                                         text = section.title,
+                                        style = ListRowMetrics.TitleStyle,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
                                 secondaryLabel = if (isSelected) {
-                                    { Text("Active", maxLines = 1) }
+                                    { Text("Active", style = ListRowMetrics.SubtitleStyle, maxLines = 1) }
                                 } else {
                                     null
                                 },

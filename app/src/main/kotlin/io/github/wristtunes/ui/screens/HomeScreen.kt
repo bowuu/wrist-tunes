@@ -37,7 +37,6 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
-import androidx.wear.compose.material3.LocalContentColor
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
@@ -78,7 +77,7 @@ fun HomeScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(ListRowMetrics.ItemSpacing)
         ) {
             item(key = "home_header") {
                 ListHeader(
@@ -112,6 +111,7 @@ fun HomeScreen(
                         label = {
                             Text(
                                 text = playbackState.title,
+                                style = ListRowMetrics.TitleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -125,6 +125,7 @@ fun HomeScreen(
                             }
                             Text(
                                 text = sub,
+                                style = ListRowMetrics.SubtitleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -133,7 +134,7 @@ fun HomeScreen(
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .clip(RoundedCornerShape(8.dp)),
+                                    .clip(RoundedCornerShape(ListRowMetrics.ArtworkCornerRadius)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (playbackState.artworkModel != null) {
@@ -193,6 +194,7 @@ fun HomeScreen(
                         label = {
                             Text(
                                 text = syncCopy.title,
+                                style = ListRowMetrics.TitleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -200,28 +202,29 @@ fun HomeScreen(
                         secondaryLabel = {
                             Text(
                                 text = syncCopy.subtitle,
+                                style = ListRowMetrics.SubtitleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
                         icon = {
                             Box(
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize),
                                 contentAlignment = Alignment.Center
                             ) {
                                 CircularProgressIndicator(
                                     progress = { syncCopy.progress },
                                     colors = ProgressIndicatorDefaults.colors(
-                                        indicatorColor = WristTunesPalette.Secondary,
+                                        indicatorColor = WristTunesPalette.Primary,
                                         trackColor = WristTunesPalette.SurfaceElevated
                                     ),
                                     strokeWidth = 2.dp,
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize)
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Cancel downloads",
-                                    tint = WristTunesPalette.Secondary,
+                                    tint = WristTunesPalette.Primary,
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
@@ -236,21 +239,28 @@ fun HomeScreen(
             item(key = "downloaded") {
                 FilledTonalButton(
                     onClick = onOpenDownloaded,
-                    label = { Text("Downloaded", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Downloaded",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = if (offlineTrackCount > 0) "$offlineTrackCount offline" else "Offline ready",
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.DownloadDone,
                                 contentDescription = null,
-                                tint = WristTunesPalette.Primary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -263,21 +273,28 @@ fun HomeScreen(
                 item(key = "connect_server") {
                     FilledTonalButton(
                         onClick = onOpenAuth,
-                        label = { Text("Connect Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = "Connect Server",
+                                style = ListRowMetrics.TitleStyle,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         secondaryLabel = {
                             Text(
                                 text = "Link code or URL",
+                                style = ListRowMetrics.SubtitleStyle,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
                         icon = {
-                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Link,
                                     contentDescription = null,
-                                    tint = WristTunesPalette.Secondary,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                                 )
                             }
                         },
@@ -290,21 +307,28 @@ fun HomeScreen(
             item(key = "search") {
                 FilledTonalButton(
                     onClick = onOpenSearch,
-                    label = { Text("Search", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Search",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = if (settings.hasServerCredentials) "Library & voice" else "Offline tracks",
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = null,
-                                tint = WristTunesPalette.Primary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -317,25 +341,28 @@ fun HomeScreen(
                 FilledTonalButton(
                     onClick = onOpenRadios,
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Radios & Mixes", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Radios & Mixes",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = "Mixes & stations",
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Radio,
                                 contentDescription = null,
-                                tint = if (settings.hasServerCredentials) {
-                                    WristTunesPalette.Secondary
-                                } else {
-                                    LocalContentColor.current
-                                },
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -348,13 +375,20 @@ fun HomeScreen(
                 FilledTonalButton(
                     onClick = onOpenPlaylists,
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Playlists", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Playlists",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -366,13 +400,20 @@ fun HomeScreen(
             item(key = "recently_played") {
                 FilledTonalButton(
                     onClick = onOpenRecentlyPlayed,
-                    label = { Text("Recently Played", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Recently Played",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.History,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -385,13 +426,20 @@ fun HomeScreen(
                 FilledTonalButton(
                     onClick = onOpenRecentlyAdded,
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Recently Added", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Recently Added",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Album,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -404,13 +452,20 @@ fun HomeScreen(
                 FilledTonalButton(
                     onClick = onOpenArtists,
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Artists", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Artists",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Person,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -422,7 +477,14 @@ fun HomeScreen(
             item(key = "settings") {
                 FilledTonalButton(
                     onClick = onOpenSettings,
-                    label = { Text("Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Settings",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = if (settings.hasServerCredentials) {
@@ -430,16 +492,17 @@ fun HomeScreen(
                             } else {
                                 "Offline mode"
                             },
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -455,6 +518,7 @@ fun HomeScreen(
                         label = {
                             Text(
                                 text = "Update v${availableUpdate.versionName}",
+                                style = ListRowMetrics.TitleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -462,17 +526,17 @@ fun HomeScreen(
                         secondaryLabel = {
                             Text(
                                 text = "Tap to update",
+                                style = ListRowMetrics.SubtitleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
                         icon = {
-                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.SystemUpdate,
                                     contentDescription = null,
-                                    tint = WristTunesPalette.Primary,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                                 )
                             }
                         },

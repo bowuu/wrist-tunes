@@ -137,19 +137,20 @@ fun SettingsScreen(
                         label = {
                             Text(
                                 text = SettingsSummaryFormatter.relayRetestLabel(isRetestingDirect),
+                                style = ListRowMetrics.TitleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
                         icon = {
                             Box(
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isRetestingDirect) {
                                     CircularProgressIndicator(
                                         colors = ProgressIndicatorDefaults.colors(
-                                            indicatorColor = WristTunesPalette.Secondary,
+                                            indicatorColor = WristTunesPalette.Primary,
                                             trackColor = WristTunesPalette.SurfaceElevated
                                         ),
                                         strokeWidth = 2.dp,
@@ -159,7 +160,7 @@ fun SettingsScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Warning,
                                         contentDescription = null,
-                                        tint = WristTunesPalette.Secondary,
+                                        tint = WristTunesPalette.Primary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -174,10 +175,18 @@ fun SettingsScreen(
             item(key = "hub_playback") {
                 FilledTonalButton(
                     onClick = onOpenPlayback,
-                    label = { Text("Playback", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Playback",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = SettingsSummaryFormatter.playbackSummary(settings),
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -199,10 +208,18 @@ fun SettingsScreen(
             item(key = "hub_appearance") {
                 FilledTonalButton(
                     onClick = onOpenAppearance,
-                    label = { Text("Appearance", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Appearance",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = SettingsSummaryFormatter.appearanceSummary(settings),
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -229,10 +246,18 @@ fun SettingsScreen(
             item(key = "hub_storage") {
                 FilledTonalButton(
                     onClick = onOpenStorage,
-                    label = { Text("Storage", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Storage",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = SettingsSummaryFormatter.storageSummary(storage),
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -254,10 +279,18 @@ fun SettingsScreen(
             item(key = "hub_diagnostics") {
                 FilledTonalButton(
                     onClick = onOpenDiagnostics,
-                    label = { Text("Diagnostics", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Diagnostics",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = SettingsSummaryFormatter.diagnosticsSummary(activeTransport, endpointHealth),
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -297,10 +330,18 @@ fun SettingsScreen(
             item(key = "hub_server") {
                 FilledTonalButton(
                     onClick = onOpenServer,
-                    label = { Text("Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Server",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = SettingsSummaryFormatter.serverSummary(settings),
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -375,9 +416,21 @@ fun PlaybackSettingsScreen(
             item(key = "stream_quality") {
                 FilledTonalButton(
                     onClick = onOpenStreamQuality,
-                    label = { Text("Stream Quality", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Stream Quality",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
-                        Text(settings.streamQuality.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = settings.streamQuality.label,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -396,9 +449,21 @@ fun PlaybackSettingsScreen(
             item(key = "download_quality") {
                 FilledTonalButton(
                     onClick = onOpenDownloadQuality,
-                    label = { Text("Download Quality", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Download Quality",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
-                        Text(settings.downloadQuality.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = settings.downloadQuality.label,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -528,21 +593,28 @@ fun PlaybackSettingsScreen(
             item(key = "sleep_timer") {
                 FilledTonalButton(
                     onClick = onOpenSleepTimer,
-                    label = { Text("Sleep Timer", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Sleep Timer",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
-                        Text(sleepTimerState.formattedBadge(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = sleepTimerState.formattedBadge(),
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Bedtime,
                                 contentDescription = null,
-                                tint = if (sleepTimerState.isActive) {
-                                    WristTunesPalette.Primary
-                                } else {
-                                    WristTunesPalette.OnSurface
-                                },
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -583,9 +655,21 @@ fun AppearanceSettingsScreen(
             item(key = "accent_color") {
                 FilledTonalButton(
                     onClick = onOpenAccentColor,
-                    label = { Text("Accent Color", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Accent Color",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
-                        Text(settings.accentColor.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = settings.accentColor.label,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     icon = {
                         Box(
@@ -609,9 +693,21 @@ fun AppearanceSettingsScreen(
             item(key = "player_background") {
                 FilledTonalButton(
                     onClick = onOpenPlayerBackground,
-                    label = { Text("Player Background", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Player Background",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
-                        Text(settings.playerBackgroundMode.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = settings.playerBackgroundMode.label,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -630,9 +726,21 @@ fun AppearanceSettingsScreen(
             item(key = "progress_ring") {
                 FilledTonalButton(
                     onClick = onOpenProgressRing,
-                    label = { Text("Progress Ring", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Progress Ring",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
-                        Text(settings.progressRingStyle.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = settings.progressRingStyle.label,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     icon = {
                         Box(
@@ -653,9 +761,21 @@ fun AppearanceSettingsScreen(
             item(key = "rating_control") {
                 FilledTonalButton(
                     onClick = onOpenRatingControl,
-                    label = { Text("Rating Control", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Rating Control",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
-                        Text(settings.ratingControlMode.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = settings.ratingControlMode.label,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -714,9 +834,21 @@ fun StorageSettingsScreen(
                 }
                 FilledTonalButton(
                     onClick = onOpenStorageLimit,
-                    label = { Text("Storage Limit", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Storage Limit",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
-                        Text(limitText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = limitText,
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -735,10 +867,18 @@ fun StorageSettingsScreen(
             item(key = "manage_downloads") {
                 FilledTonalButton(
                     onClick = onOpenManageDownloads,
-                    label = { Text("Downloads", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Downloads",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = "${FormatUtils.formatCount(storage.trackCount)} tracks · ${FormatUtils.formatBytes(storage.usedBytes)}",
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1078,10 +1218,18 @@ fun ServerSettingsScreen(
             item(key = "media_server") {
                 FilledTonalButton(
                     onClick = if (settings.savedServers.isNotEmpty()) onOpenServers else onOpenAuth,
-                    label = { Text("Media Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Media Server",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = settings.activeServerName.ifBlank { "Not connected" },
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1103,9 +1251,21 @@ fun ServerSettingsScreen(
             item(key = "manual_server") {
                 FilledTonalButton(
                     onClick = onOpenManual,
-                    label = { Text("Manual Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Manual Server",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
-                        Text("Enter URL & token", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = "Enter URL & token",
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -1125,10 +1285,18 @@ fun ServerSettingsScreen(
                 item(key = "music_library") {
                     FilledTonalButton(
                         onClick = onOpenMusicLibrary,
-                        label = { Text("Music Library", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = "Music Library",
+                                style = ListRowMetrics.TitleStyle,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         secondaryLabel = {
                             Text(
                                 text = settings.activeSectionTitle.ifBlank { "Choose library" },
+                                style = ListRowMetrics.SubtitleStyle,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1150,9 +1318,21 @@ fun ServerSettingsScreen(
                 item(key = "refresh_library") {
                     FilledTonalButton(
                         onClick = onRefreshLibrary,
-                        label = { Text("Refresh Library", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = "Refresh Library",
+                                style = ListRowMetrics.TitleStyle,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         secondaryLabel = {
-                            Text("Refresh library list", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = "Refresh library list",
+                                style = ListRowMetrics.SubtitleStyle,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         },
                         icon = {
                             Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -1172,10 +1352,17 @@ fun ServerSettingsScreen(
             item(key = "about") {
                 FilledTonalButton(
                     onClick = onOpenAbout,
-                    label = { Text("About", maxLines = 1) },
+                    label = {
+                        Text(
+                            text = "About",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = "v${BuildConfig.VERSION_NAME} · MIT",
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1198,7 +1385,14 @@ fun ServerSettingsScreen(
                 item(key = "log_out") {
                     FilledTonalButton(
                         onClick = { confirmLogout = true },
-                        label = { Text("Log Out", maxLines = 1, color = WristTunesPalette.Error) },
+                        label = {
+                        Text(
+                            text = "Log Out",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            color = WristTunesPalette.Error
+                        )
+                    },
                         icon = {
                             Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                                 Icon(
@@ -1241,6 +1435,7 @@ private fun UpdateStatusButton(
     val labelContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         Text(
             text = copy.title,
+            style = ListRowMetrics.TitleStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1248,6 +1443,7 @@ private fun UpdateStatusButton(
     val secondaryContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         Text(
             text = copy.subtitle,
+            style = ListRowMetrics.SubtitleStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

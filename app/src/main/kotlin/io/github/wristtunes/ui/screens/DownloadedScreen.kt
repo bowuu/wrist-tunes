@@ -104,7 +104,7 @@ fun DownloadedScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(ListRowMetrics.ItemSpacing)
         ) {
             item(key = "hdr") {
                 ListHeader(
@@ -155,6 +155,7 @@ fun DownloadedScreen(
                         label = {
                             Text(
                                 text = syncCopy.title,
+                                style = ListRowMetrics.TitleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -162,28 +163,29 @@ fun DownloadedScreen(
                         secondaryLabel = {
                             Text(
                                 text = syncCopy.subtitle,
+                                style = ListRowMetrics.SubtitleStyle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
                         icon = {
                             Box(
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize),
                                 contentAlignment = Alignment.Center
                             ) {
                                 CircularProgressIndicator(
                                     progress = { syncCopy.progress },
                                     colors = ProgressIndicatorDefaults.colors(
-                                        indicatorColor = WristTunesPalette.Secondary,
+                                        indicatorColor = WristTunesPalette.Primary,
                                         trackColor = WristTunesPalette.SurfaceElevated
                                     ),
                                     strokeWidth = 2.dp,
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize)
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Cancel downloads",
-                                    tint = WristTunesPalette.Secondary,
+                                    tint = WristTunesPalette.Primary,
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
@@ -231,7 +233,7 @@ fun DownloadedScreen(
                             label = {
                                 Text(
                                     text = item.title,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = ListRowMetrics.TitleStyle,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -241,13 +243,13 @@ fun DownloadedScreen(
                                     SecondaryMetaRow(
                                         primaryText = item.subtitle,
                                         trailingText = FormatUtils.formatCount(item.trackCount),
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = ListRowMetrics.SubtitleStyle,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 } else {
                                     Text(
                                         text = FormatUtils.formatTrackCount(item.trackCount),
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = ListRowMetrics.SubtitleStyle,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -257,7 +259,7 @@ fun DownloadedScreen(
                                 ArtworkThumb(
                                     model = localThumb,
                                     contentDescription = null,
-                                    size = if (isCompactRound) 22.dp else 24.dp,
+                                    size = if (isCompactRound) 24.dp else ListRowMetrics.TrackArtworkSize,
                                     fallbackIcon = fallbackIcon
                                 )
                             }
@@ -322,14 +324,21 @@ fun DownloadedScreen(
                 item(key = "delete_all") {
                     FilledTonalButton(
                         onClick = { confirmClearAll = true },
-                        label = { Text("Delete All", maxLines = 1, color = WristTunesPalette.Error) },
+                        label = {
+                            Text(
+                                text = "Delete All",
+                                style = ListRowMetrics.TitleStyle,
+                                maxLines = 1,
+                                color = WristTunesPalette.Error
+                            )
+                        },
                         icon = {
-                            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                            Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteForever,
                                     contentDescription = null,
                                     tint = WristTunesPalette.Error,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                                 )
                             }
                         },

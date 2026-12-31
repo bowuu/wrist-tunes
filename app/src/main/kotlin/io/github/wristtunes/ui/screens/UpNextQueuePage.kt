@@ -4,6 +4,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,7 +71,9 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.ButtonGroup
+import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
@@ -378,7 +381,7 @@ internal fun UpNextQueuePage(
             TransformingLazyColumn(
                 state = listState,
                 contentPadding = contentPadding,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(ListRowMetrics.ItemSpacing)
             ) {
                 item(key = "queue_header") {
                     ListHeader(
@@ -598,7 +601,12 @@ internal fun UpNextQueuePage(
                             } else {
                                 null
                             },
-                            modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
+                            transformation = SurfaceTransformation(transformationSpec),
+                            modifier = Modifier.m3ItemModifier(
+                                this,
+                                transformationSpec,
+                                ButtonDefaults.minimumVerticalListContentPadding
+                            )
                         )
                     }
                 }
@@ -738,9 +746,6 @@ private class QueueRotaryExtraState {
     }
 }
 
-private val QueueRowShape = RoundedCornerShape(50)
-private val QueueThumbClipShape = RoundedCornerShape(8.dp)
-
 @Composable
 private fun QueueRow(
     item: QueueItemUi,
@@ -748,38 +753,46 @@ private fun QueueRow(
     isOffline: Boolean,
     onJump: () -> Unit,
     onRemove: (() -> Unit)?,
+    transformation: SurfaceTransformation,
     modifier: Modifier = Modifier
 ) {
-    val rowBg = if (isCurrent) {
-        WristTunesPalette.PrimaryContainer
-    } else {
-        WristTunesPalette.Surface
-    }
-    val borderMod = if (isCurrent) {
-        Modifier.border(
-            width = 1.dp,
-            color = WristTunesPalette.Primary.copy(alpha = 0.65f),
-            shape = QueueRowShape
+    val colors = if (isCurrent) {
+        ButtonDefaults.filledTonalButtonColors(
+            containerColor = WristTunesPalette.PrimaryContainer,
+            contentColor = WristTunesPalette.OnPrimaryContainer,
+            secondaryContentColor = WristTunesPalette.OnPrimaryContainer.copy(alpha = 0.88f),
+            iconColor = WristTunesPalette.Primary
         )
     } else {
-        Modifier
+        ButtonDefaults.filledTonalButtonColors()
+    }
+    val border = if (isCurrent) {
+        BorderStroke(
+            width = 1.dp,
+            color = WristTunesPalette.Primary.copy(alpha = 0.65f)
+        )
+    } else {
+        null
     }
 
-    Row(
+    FilledTonalButton(
+        onClick = onJump,
+        colors = colors,
+        border = border,
+        shape = ButtonDefaults.shape,
+        contentPadding = if (onRemove != null) {
+            ListRowMetrics.TrailingActionRowContentPadding
+        } else {
+            ListRowMetrics.TrackRowContentPadding
+        },
+        transformation = transformation,
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(QueueRowShape)
-            .background(rowBg)
-            .then(borderMod)
-            .clickable(role = Role.Button, onClick = onJump)
-            .padding(start = 6.dp, end = if (onRemove != null) 1.dp else 8.dp, top = 5.dp, bottom = 5.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
         if (isCurrent) {
             Box(
                 modifier = Modifier
-                    .size(26.dp)
-                    .clip(QueueThumbClipShape)
+                    .size(ListRowMetrics.TrackArtworkSize)
+                    .clip(RoundedCornerShape(ListRowMetrics.ArtworkCornerRadius))
                     .background(WristTunesPalette.Primary.copy(alpha = 0.25f)),
                 contentAlignment = Alignment.Center
             ) {
@@ -787,21 +800,21 @@ private fun QueueRow(
                     imageVector = Icons.Rounded.GraphicEq,
                     contentDescription = "Now playing",
                     tint = WristTunesPalette.Primary,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         } else {
             ArtworkThumb(
                 model = item.artworkModel,
                 contentDescription = null,
-                size = 26.dp
+                size = ListRowMetrics.TrackArtworkSize
             )
         }
-        Spacer(modifier = Modifier.width(5.dp))
+        Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.title,
-                style = MaterialTheme.typography.titleSmall,
+                style = ListRowMetrics.TitleStyle,
                 color = if (isCurrent) {
                     WristTunesPalette.OnPrimaryContainer
                 } else {
@@ -823,7 +836,7 @@ private fun QueueRow(
                 primaryText = artistText,
                 trailingText = durationText,
                 color = secondaryColor,
-                style = MaterialTheme.typography.bodySmall,
+                style = ListRowMetrics.SubtitleStyle,
                 modifier = Modifier.fillMaxWidth(),
                 leadingContent = if (isOffline) {
                     {
@@ -831,9 +844,9 @@ private fun QueueRow(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = "Offline",
                             tint = WristTunesPalette.Primary,
-                            modifier = Modifier.size(11.dp)
+                            modifier = Modifier.size(ListRowMetrics.MetaIconSize)
                         )
-                        Spacer(modifier = Modifier.width(3.dp))
+                        Spacer(modifier = Modifier.width(ListRowMetrics.MetaIconGap))
                     }
                 } else {
                     null
@@ -841,6 +854,7 @@ private fun QueueRow(
             )
         }
         if (onRemove != null) {
+            Spacer(modifier = Modifier.width(2.dp))
             Box(
                 modifier = Modifier
                     .size(32.dp)

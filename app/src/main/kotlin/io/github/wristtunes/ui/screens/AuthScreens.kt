@@ -203,7 +203,7 @@ fun PinAuthScreen(
                             Spacer(modifier = Modifier.height(6.dp))
                             CircularProgressIndicator(
                                 colors = ProgressIndicatorDefaults.colors(
-                                    indicatorColor = WristTunesPalette.Secondary,
+                                    indicatorColor = WristTunesPalette.Primary,
                                     trackColor = WristTunesPalette.Surface
                                 ),
                                 strokeWidth = 2.dp,
@@ -239,14 +239,28 @@ fun PinAuthScreen(
             item(key = "manual") {
                 FilledTonalButton(
                     onClick = onOpenManual,
-                    label = { Text("Manual Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text("URL & token", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Manual Server",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = "URL & token",
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Key,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -258,13 +272,20 @@ fun PinAuthScreen(
             item(key = "downloaded") {
                 FilledTonalButton(
                     onClick = onOpenDownloaded,
-                    label = { Text("Downloaded", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Downloaded",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.DownloadDone,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -524,6 +545,7 @@ fun ServerPickerScreen(
                             val labelContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                                 Text(
                                     text = conn.uri.removePrefix("https://").removePrefix("http://"),
+                                    style = ListRowMetrics.TitleStyle,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -531,6 +553,7 @@ fun ServerPickerScreen(
                             val secondaryContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                                 Text(
                                     text = status,
+                                    style = ListRowMetrics.SubtitleStyle,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -572,13 +595,20 @@ fun ServerPickerScreen(
                 FilledTonalButton(
                     onClick = onRescan,
                     enabled = !isScanning,
-                    label = { Text("Rescan Servers", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Rescan Servers",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -590,13 +620,20 @@ fun ServerPickerScreen(
             item(key = "manual") {
                 FilledTonalButton(
                     onClick = onOpenManual,
-                    label = { Text("Manual Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Manual Server",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Key,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },

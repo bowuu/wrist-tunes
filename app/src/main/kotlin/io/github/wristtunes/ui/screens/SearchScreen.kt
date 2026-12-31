@@ -109,7 +109,7 @@ fun SearchScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(ListRowMetrics.ItemSpacing)
         ) {
             item(key = "hdr") {
                 ListHeader(
@@ -150,7 +150,7 @@ fun SearchScreen(
                     },
                     textStyle = TextStyle(
                         color = WristTunesPalette.OnSurface,
-                        fontSize = 13.sp
+                        fontSize = 14.sp
                     ),
                     modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp),
                     decorator = { innerTextField ->
@@ -301,11 +301,11 @@ fun SearchScreen(
                                 }
                                 FilledTonalButton(
                                     onClick = { onPlayTrack(results.tracks, idx) },
-                                    contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                                    contentPadding = ListRowMetrics.TrackRowContentPadding,
                                     label = {
                                         Text(
                                             text = track.title,
-                                            style = MaterialTheme.typography.titleSmall,
+                                            style = ListRowMetrics.TitleStyle,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -314,7 +314,7 @@ fun SearchScreen(
                                         SecondaryMetaRow(
                                             primaryText = track.artist,
                                             trailingText = track.durationMs.takeIf { it > 0L }?.let(FormatUtils::formatDuration),
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = ListRowMetrics.SubtitleStyle,
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     },
@@ -322,7 +322,7 @@ fun SearchScreen(
                                         ArtworkThumb(
                                             model = thumbModel,
                                             contentDescription = null,
-                                            size = 30.dp,
+                                            size = ListRowMetrics.TrackArtworkSize,
                                             fallbackIcon = Icons.Rounded.MusicNote
                                         )
                                     },
@@ -344,12 +344,12 @@ fun SearchScreen(
                             items(results.artists, key = { "ar_${it.ratingKey}" }) { artist ->
                                 FilledTonalButton(
                                     onClick = { onArtistClick(artist) },
-                                    contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                                    contentPadding = ListRowMetrics.TrackRowContentPadding,
                                     label = {
                                         Text(
                                             text = artist.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
+                                            style = ListRowMetrics.TitleStyle,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     },
@@ -357,7 +357,7 @@ fun SearchScreen(
                                         ArtworkThumb(
                                             model = artworkUrlProvider(artist.thumbPath),
                                             contentDescription = null,
-                                            size = 30.dp,
+                                            size = ListRowMetrics.CollectionArtworkSize,
                                             fallbackIcon = Icons.Rounded.Person
                                         )
                                     },
@@ -379,12 +379,12 @@ fun SearchScreen(
                             items(results.albums, key = { "al_${it.ratingKey}" }) { album ->
                                 FilledTonalButton(
                                     onClick = { onAlbumClick(album) },
-                                    contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                                    contentPadding = ListRowMetrics.TrackRowContentPadding,
                                     label = {
                                         Text(
                                             text = album.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
+                                            style = ListRowMetrics.TitleStyle,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     },
@@ -392,7 +392,7 @@ fun SearchScreen(
                                         SecondaryMetaRow(
                                             primaryText = album.artistName,
                                             trailingText = album.year?.toString(),
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = ListRowMetrics.SubtitleStyle,
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     },
@@ -400,7 +400,7 @@ fun SearchScreen(
                                         ArtworkThumb(
                                             model = artworkUrlProvider(album.thumbPath),
                                             contentDescription = null,
-                                            size = 30.dp,
+                                            size = ListRowMetrics.CollectionArtworkSize,
                                             fallbackIcon = Icons.Rounded.Album
                                         )
                                     },

@@ -41,11 +41,13 @@ import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -107,6 +109,28 @@ internal fun performWatchHaptic(view: View, isAmbient: Boolean) {
     }
 }
 
+internal object ListRowMetrics {
+    val ItemSpacing = 4.dp
+    val TrackRowContentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)
+    val TrailingActionRowContentPadding = PaddingValues(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+    val TrackArtworkSize = 28.dp
+    val CollectionArtworkSize = 34.dp
+    val ArtworkCornerRadius = 10.dp
+    val MetaIconSize = 11.dp
+    val MetaIconGap = 3.dp
+    val MenuIconBoxSize = 24.dp
+    val MenuIconSize = 22.dp
+
+    val TitleStyle: TextStyle
+        @Composable @ReadOnlyComposable get() = MaterialTheme.typography.titleSmall
+
+    val SubtitleStyle: TextStyle
+        @Composable @ReadOnlyComposable get() = MaterialTheme.typography.bodySmall
+
+    val CaptionStyle: TextStyle
+        @Composable @ReadOnlyComposable get() = MaterialTheme.typography.bodyExtraSmall
+}
+
 internal fun Modifier.m3ItemModifier(
     scope: TransformingLazyColumnItemScope,
     transformationSpec: TransformationSpec,
@@ -121,12 +145,17 @@ internal fun Modifier.m3ItemModifier(
 internal fun Modifier.m3ContentModifier(
     scope: TransformingLazyColumnItemScope,
     transformationSpec: TransformationSpec,
-    minVerticalPadding: Dp = 4.dp
+    minVerticalPadding: Dp = ListRowMetrics.ItemSpacing
 ): Modifier = with(scope) {
     this@m3ContentModifier
         .fillMaxWidth()
         .transformedHeight(scope, transformationSpec)
         .minimumVerticalContentPadding(minVerticalPadding)
+        .graphicsLayer {
+            with(transformationSpec) {
+                applyContainerTransformation(scrollProgress)
+            }
+        }
 }
 
 /**
@@ -247,7 +276,7 @@ fun ArtworkThumb(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(ListRowMetrics.ArtworkCornerRadius))
             .background(containerColor),
         contentAlignment = Alignment.Center
     ) {
@@ -264,7 +293,7 @@ fun ArtworkThumb(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(size)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(ListRowMetrics.ArtworkCornerRadius))
             )
         }
     }
@@ -318,7 +347,14 @@ fun ErrorStateItem(
         Spacer(modifier = Modifier.height(8.dp))
         FilledTonalButton(
             onClick = onAction,
-            label = { Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            label = {
+                Text(
+                    text = actionLabel,
+                    style = ListRowMetrics.TitleStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
             icon = {
                 Icon(
                     imageVector = Icons.Rounded.Refresh,
@@ -391,7 +427,14 @@ fun SpeakerGuardDialog(
                     onDismiss()
                     onConnectBluetooth()
                 },
-                label = { Text("Connect BT", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                label = {
+                    Text(
+                        text = "Connect BT",
+                        style = ListRowMetrics.TitleStyle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 icon = {
                     Icon(
                         imageVector = Icons.Rounded.Bluetooth,
@@ -406,7 +449,14 @@ fun SpeakerGuardDialog(
         item(key = "use_speaker") {
             FilledTonalButton(
                 onClick = onPlayOnSpeaker,
-                label = { Text("Use Speaker", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                label = {
+                    Text(
+                        text = "Use Speaker",
+                        style = ListRowMetrics.TitleStyle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 icon = {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
@@ -480,8 +530,7 @@ fun TrackActionsDialog(
                     item(key = "header") {
                         Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumVerticalContentPadding(4.dp)
+                                .m3ContentModifier(this, transformationSpec, 4.dp)
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -529,7 +578,14 @@ fun TrackActionsDialog(
                                     onDismiss()
                                     onGoToAlbum()
                                 },
-                                label = { Text("Go to Album", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                label = {
+                                    Text(
+                                        text = "Go to Album",
+                                        style = ListRowMetrics.TitleStyle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = Icons.Rounded.Album,
@@ -549,7 +605,14 @@ fun TrackActionsDialog(
                                     onDismiss()
                                     onGoToArtist()
                                 },
-                                label = { Text("Go to Artist", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                label = {
+                                    Text(
+                                        text = "Go to Artist",
+                                        style = ListRowMetrics.TitleStyle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = Icons.Rounded.Person,
@@ -580,7 +643,14 @@ fun TrackActionsDialog(
                                     onDismiss()
                                     onStartTrackRadio()
                                 },
-                                label = { Text("Track Radio", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                label = {
+                                    Text(
+                                        text = "Track Radio",
+                                        style = ListRowMetrics.TitleStyle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = Icons.Rounded.Radio,
@@ -599,7 +669,14 @@ fun TrackActionsDialog(
                                     onDismiss()
                                     onOpenSimilarTracks()
                                 },
-                                label = { Text("Sonically Similar", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                label = {
+                                    Text(
+                                        text = "Sonically Similar",
+                                        style = ListRowMetrics.TitleStyle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
@@ -619,7 +696,14 @@ fun TrackActionsDialog(
                                         onDismiss()
                                         onOpenSimilarAlbums()
                                     },
-                                    label = { Text("Similar Albums", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    label = {
+                                        Text(
+                                            text = "Similar Albums",
+                                            style = ListRowMetrics.TitleStyle,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
                                     icon = {
                                         Icon(
                                             imageVector = Icons.Rounded.Album,
@@ -640,7 +724,14 @@ fun TrackActionsDialog(
                                     onDismiss()
                                     onOpenQueue()
                                 },
-                                label = { Text("Up Next", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                label = {
+                                    Text(
+                                        text = "Up Next",
+                                        style = ListRowMetrics.TitleStyle,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
@@ -664,6 +755,7 @@ fun TrackActionsDialog(
                                 label = {
                                     Text(
                                         text = "Sleep Timer",
+                                        style = ListRowMetrics.TitleStyle,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -672,6 +764,7 @@ fun TrackActionsDialog(
                                     {
                                         Text(
                                             text = sleepTimerState.formattedBadge(),
+                                            style = ListRowMetrics.SubtitleStyle,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -683,11 +776,6 @@ fun TrackActionsDialog(
                                     Icon(
                                         imageVector = Icons.Rounded.Bedtime,
                                         contentDescription = null,
-                                        tint = if (sleepTimerState.isActive) {
-                                            WristTunesPalette.Primary
-                                        } else {
-                                            WristTunesPalette.OnSurface
-                                        },
                                         modifier = Modifier.size(ButtonDefaults.IconSize)
                                     )
                                 },
@@ -706,6 +794,7 @@ fun TrackActionsDialog(
                                 label = {
                                     Text(
                                         text = if (isOfflineMode) "Remove Offline" else "Download",
+                                        style = ListRowMetrics.TitleStyle,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         color = if (isOfflineMode) WristTunesPalette.Error else WristTunesPalette.OnSurface
@@ -977,7 +1066,7 @@ fun LteDownloadConfirmDialog(
             Icon(
                 imageVector = Icons.Rounded.CellTower,
                 contentDescription = null,
-                tint = WristTunesPalette.Secondary
+                tint = WristTunesPalette.Primary
             )
         },
         onConfirm = onConfirm,
@@ -1044,7 +1133,14 @@ fun SleepTimerDialog(
                                 onSelectPreset(preset)
                                 onDismiss()
                             },
-                            label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            label = {
+                                Text(
+                                    text = preset.label,
+                                    style = ListRowMetrics.TitleStyle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             transformation = SurfaceTransformation(transformationSpec),
                             modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                         )

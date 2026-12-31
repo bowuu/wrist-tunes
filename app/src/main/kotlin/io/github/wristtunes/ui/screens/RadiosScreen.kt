@@ -2,7 +2,6 @@ package io.github.wristtunes.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -21,7 +20,6 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
-import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
@@ -45,7 +43,7 @@ fun RadiosScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(ListRowMetrics.ItemSpacing)
         ) {
             item(key = "hdr") {
                 ListHeader(
@@ -59,20 +57,28 @@ fun RadiosScreen(
             item(key = "library_radio") {
                 Button(
                     onClick = onStartLibraryShuffle,
-                    label = { Text("Library Radio", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Library Radio",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
                             text = "Shuffled sonic mix",
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = PlayerIcons.Shuffle,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -105,11 +111,11 @@ fun RadiosScreen(
                                 station.title.contains("deep", ignoreCase = true)
                             FilledTonalButton(
                                 onClick = { onStationClick(station) },
-                                contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                                contentPadding = ListRowMetrics.TrackRowContentPadding,
                                 label = {
                                     Text(
                                         text = station.title,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = ListRowMetrics.TitleStyle,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -118,7 +124,7 @@ fun RadiosScreen(
                                     {
                                         Text(
                                             text = sub,
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = ListRowMetrics.SubtitleStyle,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -129,16 +135,15 @@ fun RadiosScreen(
                                         ArtworkThumb(
                                             model = artworkUrlProvider(station.thumbPath),
                                             contentDescription = null,
-                                            size = 34.dp,
+                                            size = ListRowMetrics.CollectionArtworkSize,
                                             fallbackIcon = if (isSonic) Icons.Rounded.AutoAwesome else Icons.Rounded.Radio
                                         )
                                     } else {
-                                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = if (isSonic) Icons.Rounded.AutoAwesome else Icons.Rounded.Radio,
                                                 contentDescription = null,
-                                                tint = WristTunesPalette.Primary,
-                                                modifier = Modifier.size(22.dp)
+                                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                                             )
                                         }
                                     }

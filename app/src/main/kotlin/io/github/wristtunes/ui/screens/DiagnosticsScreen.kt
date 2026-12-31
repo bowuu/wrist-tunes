@@ -134,7 +134,7 @@ fun DiagnosticsScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(ListRowMetrics.ItemSpacing)
         ) {
             item(key = "hdr") {
                 ListHeader(
@@ -220,6 +220,7 @@ fun DiagnosticsScreen(
                     label = {
                         Text(
                             text = "Reset Counters",
+                            style = ListRowMetrics.TitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -227,16 +228,17 @@ fun DiagnosticsScreen(
                     secondaryLabel = {
                         Text(
                             text = "Total: ${FormatUtils.formatBytes(dataUsage.totalBytes)}",
+                            style = ListRowMetrics.SubtitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteSweep,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },

@@ -138,12 +138,12 @@ fun PlaylistsScreen(
                                 } else {
                                     null
                                 },
-                                contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                                contentPadding = ListRowMetrics.TrackRowContentPadding,
                                 icon = {
                                     ArtworkThumb(
                                         model = artworkUrlProvider(playlist.thumbPath),
                                         contentDescription = null,
-                                        size = 34.dp,
+                                        size = ListRowMetrics.CollectionArtworkSize,
                                         fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic,
                                         containerColor = if (isPinned) {
                                             Color.Black.copy(alpha = 0.48f)
@@ -160,7 +160,7 @@ fun PlaylistsScreen(
                                 label = {
                                     Text(
                                         text = playlist.title,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = ListRowMetrics.TitleStyle,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -174,11 +174,11 @@ fun PlaylistsScreen(
                                                 tint = WristTunesPalette.Primary,
                                                 modifier = Modifier.size(12.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Spacer(modifier = Modifier.width(ListRowMetrics.MetaIconGap))
                                         }
                                         Text(
                                             text = FormatUtils.formatTrackCount(playlist.trackCount),
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = ListRowMetrics.SubtitleStyle,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -321,11 +321,11 @@ fun AlbumsScreen(
                         items(state.data, key = { it.ratingKey }) { album ->
                             FilledTonalButton(
                                 onClick = { onAlbumClick(album) },
-                                contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                                contentPadding = ListRowMetrics.TrackRowContentPadding,
                                 label = {
                                     Text(
                                         text = album.title,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = ListRowMetrics.TitleStyle,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -334,14 +334,14 @@ fun AlbumsScreen(
                                     SecondaryMetaRow(
                                         primaryText = album.artistName,
                                         trailingText = album.year?.toString(),
-                                        style = MaterialTheme.typography.bodySmall
+                                        style = ListRowMetrics.SubtitleStyle
                                     )
                                 },
                                 icon = {
                                     ArtworkThumb(
                                         model = artworkUrlProvider(album.thumbPath),
                                         contentDescription = null,
-                                        size = 34.dp,
+                                        size = ListRowMetrics.CollectionArtworkSize,
                                         fallbackIcon = Icons.Rounded.Album
                                     )
                                 },
@@ -403,17 +403,27 @@ fun ArtistsScreen(
                 Button(
                     onClick = onShuffleAllLibrary,
                     label = {
-                        Text("Shuffle All", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = "Shuffle All",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     secondaryLabel = {
-                        Text("Full library mix", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = "Full library mix",
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     icon = {
-                        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = PlayerIcons.Shuffle,
                                 contentDescription = "Shuffle all library tracks",
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
                     },
@@ -453,11 +463,11 @@ fun ArtistsScreen(
                         items(state.data, key = { it.ratingKey }) { artist ->
                             FilledTonalButton(
                                 onClick = { onArtistClick(artist) },
-                                contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                                contentPadding = ListRowMetrics.TrackRowContentPadding,
                                 label = {
                                     Text(
                                         text = artist.title,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = ListRowMetrics.TitleStyle,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -466,7 +476,7 @@ fun ArtistsScreen(
                                     ArtworkThumb(
                                         model = artworkUrlProvider(artist.thumbPath),
                                         contentDescription = null,
-                                        size = 34.dp,
+                                        size = ListRowMetrics.CollectionArtworkSize,
                                         fallbackIcon = Icons.Rounded.Person
                                     )
                                 },
@@ -533,6 +543,7 @@ private fun AlphabetJumpDialog(
                         label = {
                             Text(
                                 text = target.label,
+                                style = ListRowMetrics.TitleStyle,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -651,7 +662,6 @@ fun TrackListScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = "Play All",
-                                        tint = WristTunesPalette.OnSurface,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -730,7 +740,7 @@ fun TrackListScreen(
                                                 imageVector = Icons.Rounded.PushPin,
                                                 contentDescription = if (isPinned) "Unpin playlist" else "Pin playlist",
                                                 tint = if (isPinned) WristTunesPalette.Primary else WristTunesPalette.OnSurfaceMuted,
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
                                     )
@@ -825,18 +835,18 @@ private fun TrackRow(
                 handler()
             }
         },
-        contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        contentPadding = ListRowMetrics.TrackRowContentPadding,
         icon = {
             ArtworkThumb(
                 model = thumbModel,
                 contentDescription = null,
-                size = 28.dp
+                size = ListRowMetrics.TrackArtworkSize
             )
         },
         label = {
             Text(
                 text = track.title,
-                style = MaterialTheme.typography.titleSmall,
+                style = ListRowMetrics.TitleStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -845,7 +855,7 @@ private fun TrackRow(
             SecondaryMetaRow(
                 primaryText = track.artist,
                 trailingText = duration,
-                style = MaterialTheme.typography.bodySmall,
+                style = ListRowMetrics.SubtitleStyle,
                 modifier = Modifier.fillMaxWidth(),
                 leadingContent = if (ratingState != TrackRatingState.UNRATED || (isSaved && !isOfflineMode)) {
                     {
@@ -855,17 +865,17 @@ private fun TrackRow(
                                     imageVector = Icons.Rounded.Star,
                                     contentDescription = "Liked",
                                     tint = WristTunesPalette.Primary,
-                                    modifier = Modifier.size(11.dp)
+                                    modifier = Modifier.size(ListRowMetrics.MetaIconSize)
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
+                                Spacer(modifier = Modifier.width(ListRowMetrics.MetaIconGap))
                             }
                             TrackRatingState.DISLIKED -> {
                                 SlashedStarIcon(
                                     contentDescription = "Disliked",
                                     tint = WristTunesPalette.OnSurfaceMuted,
-                                    modifier = Modifier.size(11.dp)
+                                    modifier = Modifier.size(ListRowMetrics.MetaIconSize)
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
+                                Spacer(modifier = Modifier.width(ListRowMetrics.MetaIconGap))
                             }
                             TrackRatingState.UNRATED -> Unit
                         }
@@ -874,9 +884,9 @@ private fun TrackRow(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = "Offline",
                                 tint = WristTunesPalette.Primary,
-                                modifier = Modifier.size(11.dp)
+                                modifier = Modifier.size(ListRowMetrics.MetaIconSize)
                             )
-                            Spacer(modifier = Modifier.width(3.dp))
+                            Spacer(modifier = Modifier.width(ListRowMetrics.MetaIconGap))
                         }
                     }
                 } else {
