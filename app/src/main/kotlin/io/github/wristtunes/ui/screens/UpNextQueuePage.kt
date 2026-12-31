@@ -767,18 +767,18 @@ private fun QueueRow(
 
     Row(
         modifier = modifier
-            .heightIn(min = 50.dp)
+            .heightIn(min = 48.dp)
             .clip(QueueRowShape)
             .background(rowBg)
             .then(borderMod)
             .clickable(role = Role.Button, onClick = onJump)
-            .padding(start = 8.dp, end = if (onRemove != null) 2.dp else 8.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 6.dp, end = if (onRemove != null) 1.dp else 8.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isCurrent) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(26.dp)
                     .clip(QueueThumbClipShape)
                     .background(WristTunesPalette.Primary.copy(alpha = 0.25f)),
                 contentAlignment = Alignment.Center
@@ -787,21 +787,21 @@ private fun QueueRow(
                     imageVector = Icons.Rounded.GraphicEq,
                     contentDescription = "Now playing",
                     tint = WristTunesPalette.Primary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
         } else {
             ArtworkThumb(
                 model = item.artworkModel,
                 contentDescription = null,
-                size = 28.dp
+                size = 26.dp
             )
         }
         Spacer(modifier = Modifier.width(5.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.title,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleSmall,
                 color = if (isCurrent) {
                     WristTunesPalette.OnPrimaryContainer
                 } else {
@@ -810,47 +810,47 @@ private fun QueueRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isOffline) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Offline",
-                        tint = WristTunesPalette.Primary,
-                        modifier = Modifier.size(11.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                }
-                val sub = buildString {
-                    if (item.artist.isNotBlank()) append(item.artist)
-                    if (item.durationMs > 0L) {
-                        if (isNotEmpty()) append(" · ")
-                        append(FormatUtils.formatDuration(item.durationMs))
-                    }
-                }
-                Text(
-                    text = sub.ifBlank { if (isOffline) "Offline" else "Queued" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isCurrent) {
-                        WristTunesPalette.OnPrimaryContainer.copy(alpha = 0.80f)
-                    } else {
-                        WristTunesPalette.OnSurfaceMuted
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            val secondaryColor = if (isCurrent) {
+                WristTunesPalette.OnPrimaryContainer.copy(alpha = 0.88f)
+            } else {
+                WristTunesPalette.OnSurfaceMuted
             }
+            val durationText = item.durationMs.takeIf { it > 0L }?.let(FormatUtils::formatDuration)
+            val artistText = item.artist.ifBlank {
+                if (durationText != null) "" else if (isOffline) "Offline" else "Queued"
+            }
+            SecondaryMetaRow(
+                primaryText = artistText,
+                trailingText = durationText,
+                color = secondaryColor,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth(),
+                leadingContent = if (isOffline) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Offline",
+                            tint = WristTunesPalette.Primary,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                    }
+                } else {
+                    null
+                }
+            )
         }
         if (onRemove != null) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button, onClick = onRemove),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(22.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center
@@ -859,7 +859,7 @@ private fun QueueRow(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Remove ${item.title} from queue",
                         tint = WristTunesPalette.OnSurfaceMuted,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
@@ -960,7 +960,7 @@ private fun QueueFastScrollbarOverlay(
             ) {
                 Text(
                     text = "${FormatUtils.formatCount(previewTrackNumber)} / ${FormatUtils.formatCount(queueItems.size)}",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = primaryColor,
                     maxLines = 1

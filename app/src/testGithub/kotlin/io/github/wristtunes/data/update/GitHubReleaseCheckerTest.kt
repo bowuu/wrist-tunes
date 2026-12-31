@@ -1,6 +1,7 @@
 package io.github.wristtunes.data.update
 
 import io.github.wristtunes.data.api.ProtocolHeaders
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -213,5 +214,40 @@ class GitHubReleaseCheckerTest {
         assertTrue(checker.checkForUpdate("1.0.0") is ReleaseCheckResult.Failed)
         assertTrue(checker.checkForUpdate("1.0.0") is ReleaseCheckResult.Failed)
         assertTrue(checker.checkForUpdate("1.0.0") is ReleaseCheckResult.Failed)
+    }
+
+    @Test
+    fun `metadata check enforces snappy deadline and returns timeout message`() = runTest {
+        val fastTimeoutChecker = GitHubReleaseChecker(
+            httpClient = OkHttpClient.Builder().build(),
+            latestReleaseUrl = server.url("/repos/bowuu/wrist-tunes/releases/latest").toString(),
+            allowInsecureHttp = true,
+            metadataTimeoutMs = 250L
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeadersDelay(2, TimeUnit.SECONDS)
+                .setBody("""{"tag_name":"v1.1.2"}""")
+        )
+
+        val startMs = System.nanoTime() / 1_000_000L
+        val result = fastTimeoutChecker.checkForUpdate("1.1.1")
+        val elapsedMs = (System.nanoTime() / 1_000_000L) - startMs
+
+        assertTrue(result is ReleaseCheckResult.Failed)
+        assertEquals(GitHubReleaseChecker.TIMEOUT_MESSAGE, (result as ReleaseCheckResult.Failed).message)
+        assertTrue("Expected fast timeout under 1500ms, took ${elapsedMs}ms", elapsedMs < 1_500L)
+    }
+
+    @Test
+    fun `default metadata timeout constants stay snappy`() {
+        assertTrue(GitHubReleaseChecker.DEFAULT_CONNECT_TIMEOUT_SECONDS in 4L..8L)
+        assertTrue(GitHubReleaseChecker.DEFAULT_READ_TIMEOUT_SECONDS in 4L..10L)
+        assertTrue(GitHubReleaseChecker.DEFAULT_CALL_TIMEOUT_SECONDS in 8L..15L)
+        assertEquals(
+            GitHubReleaseChecker.DEFAULT_CALL_TIMEOUT_SECONDS * 1_000L,
+            GitHubReleaseChecker.DEFAULT_METADATA_TIMEOUT_MS
+        )
     }
 }

@@ -129,7 +129,7 @@ enum class PlayerBackgroundMode(val label: String, val subtitle: String) {
 
 enum class ProgressRingStyle(val label: String, val subtitle: String) {
     CLASSIC_DOT("Classic Dot", "Round dot marker"),
-    CLASSIC_FLAT("Classic Flat", "Radial tick marker"),
+    CLASSIC_FLAT("Classic Flat", "Line marker"),
     MINIMAL_RING("Minimal Ring", "Clean, no marker"),
     WAVE_RING("Wave Ring", "Wave while playing");
 

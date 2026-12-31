@@ -69,6 +69,7 @@ import io.github.wristtunes.data.model.MediaArtist
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
+import io.github.wristtunes.ui.util.FormatUtils
 import java.io.File
 
 @Composable
@@ -300,21 +301,28 @@ fun SearchScreen(
                                 }
                                 FilledTonalButton(
                                     onClick = { onPlayTrack(results.tracks, idx) },
+                                    contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                                     label = {
-                                        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    },
-                                    secondaryLabel = {
                                         Text(
-                                            text = track.artist,
+                                            text = track.title,
+                                            style = MaterialTheme.typography.titleSmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    secondaryLabel = {
+                                        SecondaryMetaRow(
+                                            primaryText = track.artist,
+                                            trailingText = track.durationMs.takeIf { it > 0L }?.let(FormatUtils::formatDuration),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     },
                                     icon = {
                                         ArtworkThumb(
                                             model = thumbModel,
                                             contentDescription = null,
-                                            size = 32.dp,
+                                            size = 30.dp,
                                             fallbackIcon = Icons.Rounded.MusicNote
                                         )
                                     },
@@ -336,14 +344,20 @@ fun SearchScreen(
                             items(results.artists, key = { "ar_${it.ratingKey}" }) { artist ->
                                 FilledTonalButton(
                                     onClick = { onArtistClick(artist) },
+                                    contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                                     label = {
-                                        Text(artist.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            text = artist.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     },
                                     icon = {
                                         ArtworkThumb(
                                             model = artworkUrlProvider(artist.thumbPath),
                                             contentDescription = null,
-                                            size = 32.dp,
+                                            size = 30.dp,
                                             fallbackIcon = Icons.Rounded.Person
                                         )
                                     },
@@ -365,21 +379,28 @@ fun SearchScreen(
                             items(results.albums, key = { "al_${it.ratingKey}" }) { album ->
                                 FilledTonalButton(
                                     onClick = { onAlbumClick(album) },
+                                    contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                                     label = {
-                                        Text(album.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    },
-                                    secondaryLabel = {
                                         Text(
-                                            text = album.artistName,
+                                            text = album.title,
+                                            style = MaterialTheme.typography.titleSmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    secondaryLabel = {
+                                        SecondaryMetaRow(
+                                            primaryText = album.artistName,
+                                            trailingText = album.year?.toString(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     },
                                     icon = {
                                         ArtworkThumb(
                                             model = artworkUrlProvider(album.thumbPath),
                                             contentDescription = null,
-                                            size = 32.dp,
+                                            size = 30.dp,
                                             fallbackIcon = Icons.Rounded.Album
                                         )
                                     },

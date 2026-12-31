@@ -124,9 +124,11 @@ fun PlaylistsScreen(
                                     onTogglePin(playlist)
                                 },
                                 colors = if (isPinned) {
-                                    ButtonDefaults.buttonColors(
+                                    ButtonDefaults.filledTonalButtonColors(
                                         containerColor = WristTunesPalette.SurfaceElevated,
-                                        contentColor = WristTunesPalette.OnSurface
+                                        contentColor = WristTunesPalette.OnSurface,
+                                        secondaryContentColor = WristTunesPalette.OnSurfaceMuted,
+                                        iconColor = WristTunesPalette.Primary
                                     )
                                 } else {
                                     ButtonDefaults.filledTonalButtonColors()
@@ -136,11 +138,12 @@ fun PlaylistsScreen(
                                 } else {
                                     null
                                 },
+                                contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                                 icon = {
                                     ArtworkThumb(
                                         model = artworkUrlProvider(playlist.thumbPath),
                                         contentDescription = null,
-                                        size = 38.dp,
+                                        size = 34.dp,
                                         fallbackIcon = Icons.AutoMirrored.Rounded.QueueMusic,
                                         containerColor = if (isPinned) {
                                             Color.Black.copy(alpha = 0.48f)
@@ -157,6 +160,7 @@ fun PlaylistsScreen(
                                 label = {
                                     Text(
                                         text = playlist.title,
+                                        style = MaterialTheme.typography.titleSmall,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -168,12 +172,13 @@ fun PlaylistsScreen(
                                                 imageVector = Icons.Rounded.PushPin,
                                                 contentDescription = "Pinned",
                                                 tint = WristTunesPalette.Primary,
-                                                modifier = Modifier.size(13.dp)
+                                                modifier = Modifier.size(12.dp)
                                             )
                                             Spacer(modifier = Modifier.width(3.dp))
                                         }
                                         Text(
                                             text = FormatUtils.formatTrackCount(playlist.trackCount),
+                                            style = MaterialTheme.typography.bodySmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -265,7 +270,7 @@ fun AlbumsScreen(
                                                 )
                                                 Text(
                                                     text = "Shuffle",
-                                                    style = MaterialTheme.typography.labelLarge,
+                                                    style = MaterialTheme.typography.titleSmall,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -316,21 +321,27 @@ fun AlbumsScreen(
                         items(state.data, key = { it.ratingKey }) { album ->
                             FilledTonalButton(
                                 onClick = { onAlbumClick(album) },
+                                contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                                 label = {
-                                    Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = album.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 },
                                 secondaryLabel = {
-                                    val sub = buildString {
-                                        append(album.artistName)
-                                        if (album.year != null) append(" · ${album.year}")
-                                    }
-                                    Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    SecondaryMetaRow(
+                                        primaryText = album.artistName,
+                                        trailingText = album.year?.toString(),
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
                                 },
                                 icon = {
                                     ArtworkThumb(
                                         model = artworkUrlProvider(album.thumbPath),
                                         contentDescription = null,
-                                        size = 38.dp,
+                                        size = 34.dp,
                                         fallbackIcon = Icons.Rounded.Album
                                     )
                                 },
@@ -442,14 +453,20 @@ fun ArtistsScreen(
                         items(state.data, key = { it.ratingKey }) { artist ->
                             FilledTonalButton(
                                 onClick = { onArtistClick(artist) },
+                                contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                                 label = {
-                                    Text(artist.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = artist.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 },
                                 icon = {
                                     ArtworkThumb(
                                         model = artworkUrlProvider(artist.thumbPath),
                                         contentDescription = null,
-                                        size = 38.dp,
+                                        size = 34.dp,
                                         fallbackIcon = Icons.Rounded.Person
                                     )
                                 },
@@ -799,7 +816,7 @@ private fun TrackRow(
     onLongPress: (() -> Unit)? = null
 ) {
     val haptics = LocalHapticFeedback.current
-    val duration = FormatUtils.formatDuration(track.durationMs)
+    val duration = track.durationMs.takeIf { it > 0L }?.let(FormatUtils::formatDuration)
     FilledTonalButton(
         onClick = onPlayClick,
         onLongClick = onLongPress?.let { handler ->
@@ -808,57 +825,64 @@ private fun TrackRow(
                 handler()
             }
         },
+        contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         icon = {
             ArtworkThumb(
                 model = thumbModel,
                 contentDescription = null,
-                size = 30.dp
+                size = 28.dp
             )
         },
         label = {
             Text(
                 text = track.title,
+                style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         },
         secondaryLabel = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                when (ratingState) {
-                    TrackRatingState.LIKED -> {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = "Liked",
-                            tint = WristTunesPalette.Primary,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
+            SecondaryMetaRow(
+                primaryText = track.artist,
+                trailingText = duration,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth(),
+                leadingContent = if (ratingState != TrackRatingState.UNRATED || (isSaved && !isOfflineMode)) {
+                    {
+                        when (ratingState) {
+                            TrackRatingState.LIKED -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = "Liked",
+                                    tint = WristTunesPalette.Primary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                            }
+                            TrackRatingState.DISLIKED -> {
+                                SlashedStarIcon(
+                                    contentDescription = "Disliked",
+                                    tint = WristTunesPalette.OnSurfaceMuted,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                            }
+                            TrackRatingState.UNRATED -> Unit
+                        }
+                        if (isSaved && !isOfflineMode) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Offline",
+                                tint = WristTunesPalette.Primary,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                        }
                     }
-                    TrackRatingState.DISLIKED -> {
-                        SlashedStarIcon(
-                            contentDescription = "Disliked",
-                            tint = WristTunesPalette.OnSurfaceMuted,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                    }
-                    TrackRatingState.UNRATED -> Unit
+                } else {
+                    null
                 }
-                if (isSaved && !isOfflineMode) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Offline",
-                        tint = WristTunesPalette.Primary,
-                        modifier = Modifier.size(11.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                }
-                Text(
-                    text = "${track.artist} · $duration",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            )
         },
         transformation = transformation,
         modifier = modifier

@@ -1,7 +1,10 @@
 package io.github.wristtunes.data.update
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -11,6 +14,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -28,7 +33,8 @@ class GitHubReleaseChecker(
     private val httpClient: OkHttpClient,
     private val latestReleaseUrl: String = DEFAULT_LATEST_RELEASE_URL,
     private val json: Json = DefaultJson,
-    private val allowInsecureHttp: Boolean = false
+    private val allowInsecureHttp: Boolean = false,
+    private val metadataTimeoutMs: Long = DEFAULT_METADATA_TIMEOUT_MS
 ) {
 
     suspend fun checkForUpdate(installedVersion: String): ReleaseCheckResult {
@@ -45,7 +51,14 @@ class GitHubReleaseChecker(
             .build()
 
         return try {
-            val (code, body) = executeRequest(request)
+            // Run on Dispatchers.IO so the coroutine deadline always uses real wall-clock time
+            // (never virtual TestDispatcher time) and guards against slow DNS lookups on cold boot.
+            val response = withContext(Dispatchers.IO) {
+                withTimeoutOrNull(metadataTimeoutMs) {
+                    executeRequest(request)
+                }
+            } ?: return ReleaseCheckResult.Failed(TIMEOUT_MESSAGE)
+            val (code, body) = response
             when {
                 code == 404 -> ReleaseCheckResult.Failed("No published release found yet.")
                 code == 403 || code == 429 -> ReleaseCheckResult.Failed("GitHub rate limit reached. Try later.")
@@ -57,6 +70,10 @@ class GitHubReleaseChecker(
             throw cancelled
         } catch (_: SerializationException) {
             ReleaseCheckResult.Failed("Unable to parse release metadata.")
+        } catch (_: SocketTimeoutException) {
+            ReleaseCheckResult.Failed(TIMEOUT_MESSAGE)
+        } catch (_: InterruptedIOException) {
+            ReleaseCheckResult.Failed(TIMEOUT_MESSAGE)
         } catch (_: IOException) {
             ReleaseCheckResult.Failed("Unable to reach GitHub. Check connection.")
         } catch (_: Exception) {
@@ -148,6 +165,13 @@ class GitHubReleaseChecker(
         const val VALUE_API_VERSION = "2022-11-28"
         const val HEADER_USER_AGENT = "User-Agent"
         const val VALUE_USER_AGENT = "WristTunes-WearOS"
+
+        const val DEFAULT_CONNECT_TIMEOUT_SECONDS = 6L
+        const val DEFAULT_READ_TIMEOUT_SECONDS = 8L
+        const val DEFAULT_WRITE_TIMEOUT_SECONDS = 6L
+        const val DEFAULT_CALL_TIMEOUT_SECONDS = 12L
+        const val DEFAULT_METADATA_TIMEOUT_MS = 12_000L
+        const val TIMEOUT_MESSAGE = "Update check timed out. Try again."
 
         val DefaultJson: Json = Json {
             ignoreUnknownKeys = true

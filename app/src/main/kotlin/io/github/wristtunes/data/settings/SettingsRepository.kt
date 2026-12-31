@@ -362,6 +362,21 @@ class SettingsRepository(
         }
     }
 
+    /**
+     * Atomically updates the last update check timestamp and cached release metadata in a single
+     * DataStore write so cold-boot update checks avoid back-to-back disk transactions.
+     */
+    suspend fun recordUpdateCheck(epochMs: Long, availableUpdate: AvailableUpdate?) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_LAST_UPDATE_CHECK_MS] = epochMs.coerceAtLeast(0L)
+            if (availableUpdate != null) {
+                prefs[KEY_CACHED_UPDATE_JSON] = json.encodeToString(availableUpdate)
+            } else {
+                prefs.remove(KEY_CACHED_UPDATE_JSON)
+            }
+        }
+    }
+
     val dataUsageStorage: DataUsageStorage = object : DataUsageStorage {
         override suspend fun load(): DataUsageSnapshot = readDataUsage()
 

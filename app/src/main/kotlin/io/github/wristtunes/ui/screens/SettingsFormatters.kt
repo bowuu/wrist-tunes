@@ -84,7 +84,7 @@ object UpdatePillFormatter {
 
         is UpdateState.RequiresPermission -> UpdatePillCopy(
             title = if (forHub) "App Updates" else "Allow Installs",
-            subtitle = if (forHub) "Permission needed" else "ADB grant needed",
+            subtitle = if (forHub) "Permission needed" else "Tap to allow",
             isError = true
         )
 
@@ -144,7 +144,7 @@ object SettingsSummaryFormatter {
             StreamQuality.HIGH -> "192k"
             StreamQuality.ORIGINAL -> "Original"
         }
-        val offload = if (settings.audioOffloadEnabled) "Offload On" else "Offload Off"
+        val offload = if (settings.audioOffloadEnabled) "Low Power" else "Standard"
         return "$quality · $offload"
     }
 

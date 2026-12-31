@@ -72,31 +72,45 @@ class AppSelfUpdater(
         autoCheckJob?.cancel()
         autoCheckJob = null
         val transportLabel = UpdateDownloadTransportPolicy.labelFor(transportProvider()) ?: "default"
+        val startNs = System.nanoTime()
         onDiagnosticEvent("Check ($transportLabel)")
         scope.launch {
             try {
-                when (val result = releaseChecker.checkForUpdate(installedVersion)) {
+                // Metadata-only check runs directly on whichever active network is already up
+                // (BT proxy, Wi-Fi, or LTE) — never acquire a Wi-Fi lease just for release JSON.
+                val result = releaseChecker.checkForUpdate(installedVersion)
+                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                when (result) {
                     is ReleaseCheckResult.UpdateAvailable -> {
-                        settingsRepository.setCachedAvailableUpdate(result.update)
-                        settingsRepository.setLastUpdateCheckEpochMs(System.currentTimeMillis())
                         lastFailedAutoCheckMs = 0L
                         _state.value = UpdateState.UpdateAvailable(result.update)
-                        onDiagnosticEvent("Found v${result.update.versionName}")
+                        onDiagnosticEvent("Found v${result.update.versionName} (${elapsedMs}ms)")
+                        persistUpdateCheckQuietly(System.currentTimeMillis(), result.update)
                     }
                     is ReleaseCheckResult.UpToDate -> {
-                        settingsRepository.clearCachedAvailableUpdate()
-                        settingsRepository.setLastUpdateCheckEpochMs(System.currentTimeMillis())
                         lastFailedAutoCheckMs = 0L
                         _state.value = UpdateState.UpToDate(result.currentVersion)
+                        onDiagnosticEvent("Up to date (${elapsedMs}ms)")
+                        persistUpdateCheckQuietly(System.currentTimeMillis(), null)
                     }
                     is ReleaseCheckResult.Failed -> {
                         _state.value = UpdateState.Error(result.message)
-                        onDiagnosticEvent("Check failed: ${result.message}")
+                        onDiagnosticEvent("Check failed (${elapsedMs}ms): ${result.message}")
                     }
                 }
             } finally {
                 onTransferComplete()
             }
+        }
+    }
+
+    private suspend fun persistUpdateCheckQuietly(epochMs: Long, availableUpdate: AvailableUpdate?) {
+        try {
+            settingsRepository.recordUpdateCheck(epochMs, availableUpdate)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // UI state already reflects the completed check; retry persistence on next check.
         }
     }
 
@@ -128,26 +142,28 @@ class AppSelfUpdater(
             return
         }
         val transportLabel = UpdateDownloadTransportPolicy.labelFor(transport) ?: "Unmetered"
+        val startNs = System.nanoTime()
         onDiagnosticEvent("Bg check ($transportLabel)")
         try {
-            when (val result = releaseChecker.checkForUpdate(installedVersion)) {
+            val result = releaseChecker.checkForUpdate(installedVersion)
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+            when (result) {
                 is ReleaseCheckResult.UpdateAvailable -> {
-                    settingsRepository.setCachedAvailableUpdate(result.update)
-                    settingsRepository.setLastUpdateCheckEpochMs(now)
                     lastFailedAutoCheckMs = 0L
                     if (_state.value is UpdateState.Idle || _state.value is UpdateState.UpToDate) {
                         _state.value = UpdateState.UpdateAvailable(result.update)
                     }
-                    onDiagnosticEvent("Bg found v${result.update.versionName}")
+                    onDiagnosticEvent("Bg found v${result.update.versionName} (${elapsedMs}ms)")
+                    persistUpdateCheckQuietly(now, result.update)
                 }
                 is ReleaseCheckResult.UpToDate -> {
-                    settingsRepository.clearCachedAvailableUpdate()
-                    settingsRepository.setLastUpdateCheckEpochMs(now)
                     lastFailedAutoCheckMs = 0L
+                    onDiagnosticEvent("Bg up to date (${elapsedMs}ms)")
+                    persistUpdateCheckQuietly(now, null)
                 }
                 is ReleaseCheckResult.Failed -> {
                     lastFailedAutoCheckMs = now
-                    onDiagnosticEvent("Bg check failed: ${result.message}")
+                    onDiagnosticEvent("Bg check failed (${elapsedMs}ms): ${result.message}")
                 }
             }
         } finally {
@@ -229,17 +245,15 @@ class AppSelfUpdater(
             try {
                 when (val result = releaseChecker.checkForUpdate(installedVersion)) {
                     is ReleaseCheckResult.UpdateAvailable -> {
-                        settingsRepository.setCachedAvailableUpdate(result.update)
-                        settingsRepository.setLastUpdateCheckEpochMs(checkNow)
                         lastFailedAutoCheckMs = 0L
                         if (_state.value is UpdateState.Idle || _state.value is UpdateState.UpToDate) {
                             _state.value = UpdateState.UpdateAvailable(result.update)
                         }
+                        persistUpdateCheckQuietly(checkNow, result.update)
                     }
                     is ReleaseCheckResult.UpToDate -> {
-                        settingsRepository.clearCachedAvailableUpdate()
-                        settingsRepository.setLastUpdateCheckEpochMs(checkNow)
                         lastFailedAutoCheckMs = 0L
+                        persistUpdateCheckQuietly(checkNow, null)
                     }
                     is ReleaseCheckResult.Failed -> {
                         lastFailedAutoCheckMs = checkNow

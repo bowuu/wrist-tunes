@@ -421,10 +421,18 @@ fun PlaybackSettingsScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleLoudnessLeveling()
                     },
-                    label = { Text("Loudness", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Even Volume",
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.loudnessLevelingEnabled) "Match track volume" else "Original track level",
+                            text = if (settings.loudnessLevelingEnabled) "Match track volume" else "Keep original level",
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -450,10 +458,18 @@ fun PlaybackSettingsScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleAudioOffload()
                     },
-                    label = { Text("Audio Offload", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Low Power",
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.audioOffloadEnabled) "DSP battery saver" else "Software audio",
+                            text = if (settings.audioOffloadEnabled) "Save via audio chip" else "Standard audio",
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -479,10 +495,18 @@ fun PlaybackSettingsScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleRequireBluetooth()
                     },
-                    label = { Text("Bluetooth Only", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Bluetooth Only",
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.requireBluetoothForPlayback) "Block speaker" else "Allow speaker",
+                            text = if (settings.requireBluetoothForPlayback) "Ask before speaker" else "Allow speaker",
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -736,10 +760,18 @@ fun StorageSettingsScreen(
             item(key = "clear_cache") {
                 FilledTonalButton(
                     onClick = { confirmClearCache = true },
-                    label = { Text("Clear Cache", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Clear Cache",
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
-                            text = "${FormatUtils.formatBytes(streamCacheBytes)} / 64.0 MB",
+                            text = "${FormatUtils.formatBytes(streamCacheBytes)} streamed",
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -765,10 +797,18 @@ fun StorageSettingsScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleDownloadOnWifiOnly()
                     },
-                    label = { Text("Wi-Fi Only", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Wi-Fi Only",
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.downloadOnWifiOnly) "No LTE downloads" else "Allow LTE downloads",
+                            text = if (settings.downloadOnWifiOnly) "Block LTE downloads" else "Allow LTE downloads",
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -794,10 +834,18 @@ fun StorageSettingsScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleWarnLargeLteDownloads()
                     },
-                    label = { Text("LTE Prompt", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "LTE Warning",
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.warnLargeLteDownloads) "Confirm 15+ track LTE" else "Download without asking",
+                            text = if (settings.warnLargeLteDownloads) "Ask before 16+ tracks" else "No download warning",
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -933,10 +981,18 @@ fun AppUpdatesScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleAutoCheckUpdates()
                     },
-                    label = { Text("Auto Check", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = "Auto-Check",
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     secondaryLabel = {
                         Text(
-                            text = if (autoCheckUpdates) "On charger and Wi-Fi" else "Manual checks only",
+                            text = if (autoCheckUpdates) "Daily when online" else "Manual checks only",
+                            style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -970,7 +1026,7 @@ fun AppUpdatesScreen(
                     ) {
                         Text(
                             text = "v${availableUpdate.versionName} Notes",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.titleSmall,
                             color = WristTunesPalette.Primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1096,7 +1152,7 @@ fun ServerSettingsScreen(
                         onClick = onRefreshLibrary,
                         label = { Text("Refresh Library", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
-                            Text("Reload library sections", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("Refresh library list", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         },
                         icon = {
                             Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -1273,7 +1329,7 @@ private fun RelayAlertCard(modifier: Modifier = Modifier) {
     ) {
         Text(
             text = "Relay Active",
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.titleSmall,
             color = WristTunesPalette.Primary,
             textAlign = TextAlign.Center,
             maxLines = 1,
@@ -1310,7 +1366,7 @@ private fun UpdateHelperCard(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.titleSmall,
             color = WristTunesPalette.Primary,
             textAlign = TextAlign.Center,
             maxLines = 1,

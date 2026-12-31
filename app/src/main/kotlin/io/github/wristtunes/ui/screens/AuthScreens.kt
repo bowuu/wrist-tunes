@@ -496,7 +496,7 @@ fun ServerPickerScreen(
                     item(key = "hdr_${server.clientIdentifier}") {
                         Text(
                             text = server.name + if (server.owned) "" else " (Shared)",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.titleSmall,
                             color = WristTunesPalette.Primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

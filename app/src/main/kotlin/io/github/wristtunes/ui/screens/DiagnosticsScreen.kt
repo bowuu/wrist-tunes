@@ -148,7 +148,7 @@ fun DiagnosticsScreen(
             item(key = "card_conn") {
                 DiagnosticsSummaryCard(modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)) {
                     DiagnosticsRow(
-                        label = "Transport",
+                        label = "Connection",
                         value = activeTransport.label,
                         valueColor = if (activeTransport == NetworkTransport.OFFLINE) {
                             WristTunesPalette.Error
@@ -166,7 +166,7 @@ fun DiagnosticsScreen(
                         }
                     )
                     DiagnosticsRow(
-                        label = "Audio Offload",
+                        label = "Low Power",
                         value = audioOffloadRuntimeState.label,
                         valueColor = when (audioOffloadRuntimeState) {
                             AudioOffloadRuntimeState.ACTIVE_DSP,
@@ -257,9 +257,9 @@ fun DiagnosticsScreen(
             item(key = "card_cache") {
                 DiagnosticsSummaryCard(modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)) {
                     DiagnosticsRow(
-                        label = "Sync Queue",
+                        label = "Pending Sync",
                         value = if (pendingTotal > 0) {
-                            "$pendingTotal ($pendingScrobbleCount sc / $pendingRatingCount rt)"
+                            "$pendingTotal ($pendingScrobbleCount play / $pendingRatingCount rate)"
                         } else {
                             "0 pending"
                         }

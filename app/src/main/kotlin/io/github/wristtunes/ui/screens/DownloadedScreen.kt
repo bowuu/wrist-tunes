@@ -209,15 +209,9 @@ fun DownloadedScreen(
                         item.localThumbPath?.takeIf { it.isNotBlank() }?.let(::File)
                     }
 
-                    val subtitleText = if (
-                        item.subtitle.isBlank() ||
-                        item.subtitle.endsWith(" tracks", ignoreCase = true) ||
-                        item.subtitle.endsWith(" track", ignoreCase = true)
-                    ) {
-                        FormatUtils.formatTrackCount(item.trackCount)
-                    } else {
-                        "${item.subtitle} · ${item.trackCount}"
-                    }
+                    val hasCustomSubtitle = item.subtitle.isNotBlank() &&
+                        !item.subtitle.endsWith(" tracks", ignoreCase = true) &&
+                        !item.subtitle.endsWith(" track", ignoreCase = true)
                     val actionTouchSize = if (isCompactRound) 30.dp else 32.dp
                     val actionCircleSize = if (isCompactRound) 26.dp else 28.dp
 
@@ -235,14 +229,29 @@ fun DownloadedScreen(
                                 bottom = 6.dp
                             ),
                             label = {
-                                Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            },
-                            secondaryLabel = {
                                 Text(
-                                    text = subtitleText,
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleSmall,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            },
+                            secondaryLabel = {
+                                if (hasCustomSubtitle) {
+                                    SecondaryMetaRow(
+                                        primaryText = item.subtitle,
+                                        trailingText = FormatUtils.formatCount(item.trackCount),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    Text(
+                                        text = FormatUtils.formatTrackCount(item.trackCount),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             },
                             icon = {
                                 ArtworkThumb(

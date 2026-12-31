@@ -37,6 +37,7 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.LocalContentColor
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
@@ -265,7 +266,7 @@ fun HomeScreen(
                         label = { Text("Connect Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
                             Text(
-                                text = "PIN or manual URL",
+                                text = "Link code or URL",
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -319,7 +320,7 @@ fun HomeScreen(
                     label = { Text("Radios & Mixes", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = "Sonic & stations",
+                            text = "Mixes & stations",
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -329,7 +330,11 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Radio,
                                 contentDescription = null,
-                                tint = WristTunesPalette.Secondary,
+                                tint = if (settings.hasServerCredentials) {
+                                    WristTunesPalette.Secondary
+                                } else {
+                                    LocalContentColor.current
+                                },
                                 modifier = Modifier.size(22.dp)
                             )
                         }

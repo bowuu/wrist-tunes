@@ -106,6 +106,16 @@ class SettingsFormattersTest {
         assertEquals("v0.9.14", confirm.subtitle)
         assertTrue(confirm.isPrimary)
 
+        val permScreen = UpdatePillFormatter.format(
+            UpdateState.RequiresPermission,
+            sampleRelease,
+            "0.9.13",
+            forHub = false
+        )
+        assertEquals("Allow Installs", permScreen.title)
+        assertEquals("Tap to allow", permScreen.subtitle)
+        assertTrue(permScreen.isError)
+
         val permHub = UpdatePillFormatter.format(
             UpdateState.RequiresPermission,
             sampleRelease,
@@ -158,7 +168,7 @@ class SettingsFormattersTest {
 
         val allCopies = listOf(
             idleHub, idleScreen, upToDate, checking, wifi, downloading,
-            clampedLow, clampedHigh, committing, confirm, permHub, sigError,
+            clampedLow, clampedHigh, committing, confirm, permScreen, permHub, sigError,
             genErrorHub, availableHub, availableNoSize
         )
         allCopies.forEach { copy ->
@@ -197,19 +207,19 @@ class SettingsFormattersTest {
     @Test
     fun `settings summary formatters produce compact hub labels`() {
         assertEquals(
-            "128k · Offload On",
+            "128k · Low Power",
             SettingsSummaryFormatter.playbackSummary(
                 AppSettings(streamQuality = StreamQuality.EFFICIENT, audioOffloadEnabled = true)
             )
         )
         assertEquals(
-            "192k · Offload Off",
+            "192k · Standard",
             SettingsSummaryFormatter.playbackSummary(
                 AppSettings(streamQuality = StreamQuality.HIGH, audioOffloadEnabled = false)
             )
         )
         assertEquals(
-            "Original · Offload On",
+            "Original · Low Power",
             SettingsSummaryFormatter.playbackSummary(
                 AppSettings(streamQuality = StreamQuality.ORIGINAL, audioOffloadEnabled = true)
             )

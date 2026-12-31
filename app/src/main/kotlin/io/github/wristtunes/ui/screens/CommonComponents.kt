@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +75,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButtonDefaults
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
+import androidx.wear.compose.material3.LocalContentColor
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.RadioButton
@@ -124,6 +127,52 @@ internal fun Modifier.m3ContentModifier(
         .fillMaxWidth()
         .transformedHeight(scope, transformationSpec)
         .minimumVerticalContentPadding(minVerticalPadding)
+}
+
+/**
+ * Renders `"Primary · Trailing"` inside a [Row] where [primaryText] shrinks and ellipsizes via
+ * `Modifier.weight(1f, fill = false)` while [trailingText] (duration, year, track count, codec)
+ * never wraps or truncates off screen.
+ */
+@Composable
+internal fun SecondaryMetaRow(
+    primaryText: String,
+    trailingText: String?,
+    modifier: Modifier = Modifier,
+    color: Color = LocalContentColor.current,
+    style: TextStyle = MaterialTheme.typography.bodySmall,
+    separator: String = " · ",
+    leadingContent: (@Composable RowScope.() -> Unit)? = null
+) {
+    val cleanPrimary = primaryText.trim()
+    val cleanTrailing = trailingText?.takeIf { it.isNotBlank() }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (leadingContent != null) {
+            leadingContent()
+        }
+        if (cleanPrimary.isNotEmpty()) {
+            Text(
+                text = cleanPrimary,
+                style = style,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+        }
+        if (cleanTrailing != null) {
+            Text(
+                text = if (cleanPrimary.isNotEmpty()) "$separator$cleanTrailing" else cleanTrailing,
+                style = style,
+                color = color,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
 }
 
 @Composable
@@ -455,29 +504,20 @@ fun TrackActionsDialog(
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = artist,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.titleSmall,
                                     color = WristTunesPalette.Primary,
                                     textAlign = TextAlign.Center,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            val metaLine = buildString {
-                                if (album.isNotBlank()) append(album)
-                                if (formatBadge.isNotBlank()) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append(formatBadge)
-                                }
-                            }
-                            if (metaLine.isNotBlank()) {
+                            if (album.isNotBlank() || formatBadge.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(1.dp))
-                                Text(
-                                    text = metaLine,
-                                    style = MaterialTheme.typography.bodyExtraSmall,
+                                SecondaryMetaRow(
+                                    primaryText = album,
+                                    trailingText = formatBadge,
                                     color = WristTunesPalette.OnSurfaceMuted,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    style = MaterialTheme.typography.bodyExtraSmall
                                 )
                             }
                         }
@@ -714,7 +754,7 @@ private fun TrackRatingControlCard(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.titleSmall,
             color = if (normalized != null) accent else WristTunesPalette.OnSurfaceMuted,
             textAlign = TextAlign.Center,
             maxLines = 1
