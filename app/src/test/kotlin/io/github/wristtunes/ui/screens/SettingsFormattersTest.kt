@@ -292,4 +292,52 @@ class SettingsFormattersTest {
         assertEquals("Testing…", SettingsSummaryFormatter.relayRetestLabel(true))
         assertEquals("Retest", SettingsSummaryFormatter.relayRetestLabel(false))
     }
+
+    @Test
+    fun `clampProgressFraction clamps bounds and non-finite values cleanly`() {
+        assertEquals(0f, clampProgressFraction(0f), 0.0001f)
+        assertEquals(0.01f, clampProgressFraction(0.01f), 0.0001f)
+        assertEquals(0.5f, clampProgressFraction(0.5f), 0.0001f)
+        assertEquals(0.99f, clampProgressFraction(0.99f), 0.0001f)
+        assertEquals(1f, clampProgressFraction(1f), 0.0001f)
+        assertEquals(0f, clampProgressFraction(-0.25f), 0.0001f)
+        assertEquals(1f, clampProgressFraction(1.75f), 0.0001f)
+        assertEquals(0f, clampProgressFraction(Float.NaN), 0.0001f)
+        assertEquals(0f, clampProgressFraction(Float.POSITIVE_INFINITY), 0.0001f)
+        assertEquals(0f, clampProgressFraction(Float.NEGATIVE_INFINITY), 0.0001f)
+    }
+
+    @Test
+    fun `download pill formatters preserve 1 to 99 percent and guard non-finite progress`() {
+        listOf(0f to 0, 0.01f to 1, 0.5f to 50, 0.99f to 99, 1f to 100).forEach { (fraction, pct) ->
+            val updateCopy = UpdatePillFormatter.format(
+                UpdateState.Downloading(sampleRelease, progress = fraction, transportLabel = "Wi-Fi"),
+                sampleRelease,
+                "1.1.3"
+            )
+            assertEquals("Updating $pct%", updateCopy.title)
+            assertEquals(fraction, updateCopy.progress, 0.0001f)
+            assertTrue(updateCopy.showDeterminateProgress)
+
+            val syncCopy = OfflineSyncPillFormatter.format(
+                DownloadQueueState(isDownloading = true, completedCount = 0, totalCount = 3, activeProgress = fraction)
+            )
+            assertEquals("$pct% · Cancel", syncCopy.subtitle)
+            assertEquals(fraction, syncCopy.progress, 0.0001f)
+        }
+
+        val nanUpdate = UpdatePillFormatter.format(
+            UpdateState.Downloading(sampleRelease, progress = Float.NaN, transportLabel = "Wi-Fi"),
+            sampleRelease,
+            "1.1.3"
+        )
+        assertEquals("Updating 0%", nanUpdate.title)
+        assertEquals(0f, nanUpdate.progress, 0.0001f)
+
+        val nanSync = OfflineSyncPillFormatter.format(
+            DownloadQueueState(isDownloading = true, completedCount = 0, totalCount = 2, activeProgress = Float.NaN)
+        )
+        assertEquals("0% · Cancel", nanSync.subtitle)
+        assertEquals(0f, nanSync.progress, 0.0001f)
+    }
 }

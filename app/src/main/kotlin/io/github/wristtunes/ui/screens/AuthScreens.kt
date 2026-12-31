@@ -55,7 +55,6 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
@@ -63,7 +62,6 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
@@ -201,12 +199,7 @@ fun PinAuthScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            CircularProgressIndicator(
-                                colors = ProgressIndicatorDefaults.colors(
-                                    indicatorColor = WristTunesPalette.Primary,
-                                    trackColor = WristTunesPalette.Surface
-                                ),
-                                strokeWidth = 2.dp,
+                            SmallIndeterminateSpinner(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -327,11 +320,8 @@ fun ManualServerScreen(
                 buttonSize = EdgeButtonSize.Medium
             ) {
                 if (isBusy) {
-                    CircularProgressIndicator(
-                        colors = ProgressIndicatorDefaults.colors(
-                            indicatorColor = WristTunesPalette.OnPrimary,
-                            trackColor = WristTunesPalette.OnPrimary.copy(alpha = 0.25f)
-                        ),
+                    SmallIndeterminateSpinner(
+                        indicatorColor = WristTunesPalette.Primary,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(16.dp)
                     )

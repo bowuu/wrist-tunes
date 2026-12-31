@@ -2,10 +2,18 @@ package io.github.wristtunes.ui.screens
 
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,11 +50,16 @@ import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -70,7 +83,6 @@ import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.ButtonGroup
-import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.Dialog
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
@@ -79,7 +91,6 @@ import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.LocalContentColor
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.RadioButton
 import androidx.wear.compose.material3.RadioButtonDefaults
 import androidx.wear.compose.material3.ScreenScaffold
@@ -299,6 +310,128 @@ fun ArtworkThumb(
     }
 }
 
+internal val DefaultSmallProgressStrokeWidth = 2.5.dp
+internal val DefaultSmallProgressTrackColor = Color.White.copy(alpha = 0.20f)
+private const val SMALL_SPINNER_ARC_SWEEP_DEG = 100f
+private const val SMALL_SPINNER_ROTATION_DURATION_MS = 1000
+
+/**
+ * Clamps a progress fraction into `[0f, 1f]`, mapping non-finite values (`NaN`/`Infinity`) to `0f`.
+ */
+internal fun clampProgressFraction(progress: Float): Float =
+    if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+
+/**
+ * Crisp determinate circular progress icon for small Wear OS buttons/rings (16dp-46dp).
+ * Draws directly via Canvas with zero M3 segmented gap so 1%-99% visibly fills clockwise
+ * from 12 o'clock (-90f) in the active accent color over a subtle neutral grey track.
+ */
+@Composable
+internal fun SmallCircularProgress(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    indicatorColor: Color = WristTunesPalette.Primary,
+    trackColor: Color = DefaultSmallProgressTrackColor,
+    strokeWidth: Dp = DefaultSmallProgressStrokeWidth
+) {
+    val clamped = clampProgressFraction(progress)
+    Canvas(modifier = modifier.progressSemantics(clamped)) {
+        val strokePx = strokeWidth.toPx()
+        val inset = strokePx / 2f
+        val minDim = minOf(size.width, size.height)
+        val diameter = (minDim - strokePx).coerceAtLeast(0f)
+        if (diameter <= 0f) return@Canvas
+        val topLeft = Offset(
+            x = inset + (size.width - minDim) / 2f,
+            y = inset + (size.height - minDim) / 2f
+        )
+        val arcSize = Size(diameter, diameter)
+        drawArc(
+            color = trackColor,
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx)
+        )
+        if (clamped > 0f) {
+            drawArc(
+                color = indicatorColor,
+                startAngle = -90f,
+                sweepAngle = clamped * 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+/**
+ * Crisp indeterminate spinner for small Wear OS buttons and inline loading states.
+ * Halts rotation and skips allocating an infinite transition while in Ambient Mode.
+ */
+@Composable
+internal fun SmallIndeterminateSpinner(
+    modifier: Modifier = Modifier,
+    indicatorColor: Color = WristTunesPalette.Primary,
+    trackColor: Color = DefaultSmallProgressTrackColor,
+    strokeWidth: Dp = DefaultSmallProgressStrokeWidth
+) {
+    val isAmbient = rememberIsAmbient()
+    val rotationDeg = if (isAmbient) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "small_spinner")
+        val animatedAngle by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = SMALL_SPINNER_ROTATION_DURATION_MS,
+                    easing = LinearEasing
+                ),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "small_spinner_rotation"
+        )
+        animatedAngle
+    }
+
+    Canvas(modifier = modifier.progressSemantics()) {
+        val strokePx = strokeWidth.toPx()
+        val inset = strokePx / 2f
+        val minDim = minOf(size.width, size.height)
+        val diameter = (minDim - strokePx).coerceAtLeast(0f)
+        if (diameter <= 0f) return@Canvas
+        val topLeft = Offset(
+            x = inset + (size.width - minDim) / 2f,
+            y = inset + (size.height - minDim) / 2f
+        )
+        val arcSize = Size(diameter, diameter)
+        drawArc(
+            color = trackColor,
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx)
+        )
+        drawArc(
+            color = indicatorColor,
+            startAngle = -90f + rotationDeg,
+            sweepAngle = SMALL_SPINNER_ARC_SWEEP_DEG,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+        )
+    }
+}
+
 @Composable
 fun LoadingStateItem(label: String = "Loading...") {
     Column(
@@ -308,12 +441,9 @@ fun LoadingStateItem(label: String = "Loading...") {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        CircularProgressIndicator(
-            colors = ProgressIndicatorDefaults.colors(
-                indicatorColor = WristTunesPalette.Primary,
-                trackColor = WristTunesPalette.SurfaceElevated
-            ),
-            modifier = Modifier.size(28.dp)
+        SmallIndeterminateSpinner(
+            modifier = Modifier.size(28.dp),
+            strokeWidth = DefaultSmallProgressStrokeWidth
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(

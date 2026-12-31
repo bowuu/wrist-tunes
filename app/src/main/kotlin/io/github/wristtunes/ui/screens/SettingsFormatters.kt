@@ -50,7 +50,8 @@ object UpdatePillFormatter {
         )
 
         is UpdateState.Downloading -> {
-            val pct = (updateState.progress * 100f).toInt().coerceIn(0, 100)
+            val clampedProgress = clampProgressFraction(updateState.progress)
+            val pct = (clampedProgress * 100f).toInt().coerceIn(0, 100)
             val version = "v${updateState.release.versionName}"
             if (updateState.isAcquiringWifi) {
                 UpdatePillCopy(
@@ -65,7 +66,7 @@ object UpdatePillFormatter {
                     subtitle = if (transport != null) "$version · $transport" else version,
                     isBusy = true,
                     showDeterminateProgress = true,
-                    progress = updateState.progress.coerceIn(0f, 1f)
+                    progress = clampedProgress
                 )
             }
         }
@@ -127,7 +128,7 @@ object OfflineSyncPillFormatter {
     fun format(downloadState: DownloadQueueState): OfflineSyncPillCopy {
         val total = downloadState.totalCount.coerceAtLeast(1)
         val currentIdx = (downloadState.completedCount + 1).coerceAtMost(total)
-        val clampedProgress = downloadState.activeProgress.coerceIn(0f, 1f)
+        val clampedProgress = clampProgressFraction(downloadState.activeProgress)
         val pct = (clampedProgress * 100f).toInt().coerceIn(0, 100)
         return OfflineSyncPillCopy(
             title = "Syncing $currentIdx/$total",

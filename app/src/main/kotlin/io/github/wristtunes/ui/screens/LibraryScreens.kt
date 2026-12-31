@@ -47,7 +47,6 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.ButtonGroup
-import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.Dialog
 import androidx.wear.compose.material3.FilledIconButton
@@ -57,7 +56,6 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
@@ -704,13 +702,8 @@ fun TrackListScreen(
                                             )
                                         }
                                         if (downloadState.isDownloading) {
-                                            CircularProgressIndicator(
-                                                progress = { downloadState.activeProgress.coerceIn(0f, 1f) },
-                                                colors = ProgressIndicatorDefaults.colors(
-                                                    indicatorColor = WristTunesPalette.Primary,
-                                                    trackColor = WristTunesPalette.SurfaceElevated
-                                                ),
-                                                strokeWidth = 2.dp,
+                                            SmallCircularProgress(
+                                                progress = downloadState.activeProgress,
                                                 modifier = Modifier.size(46.dp)
                                             )
                                         }

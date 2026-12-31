@@ -35,7 +35,6 @@ import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
 import androidx.wear.compose.material3.FilledTonalButton
@@ -43,7 +42,6 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
@@ -113,13 +111,10 @@ fun DiagnosticsScreen(
                 buttonSize = EdgeButtonSize.Medium
             ) {
                 if (isRetestingDirect) {
-                    CircularProgressIndicator(
-                        colors = ProgressIndicatorDefaults.colors(
-                            indicatorColor = WristTunesPalette.OnPrimary,
-                            trackColor = WristTunesPalette.OnPrimary.copy(alpha = 0.25f)
-                        ),
+                    SmallIndeterminateSpinner(
+                        indicatorColor = WristTunesPalette.Primary,
                         strokeWidth = 2.dp,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                 }
