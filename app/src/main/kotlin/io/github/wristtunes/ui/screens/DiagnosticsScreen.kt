@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -113,27 +112,19 @@ fun DiagnosticsScreen(
                 enabled = !isRetestingDirect,
                 buttonSize = EdgeButtonSize.Medium
             ) {
-                Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                    if (isRetestingDirect) {
-                        CircularProgressIndicator(
-                            colors = ProgressIndicatorDefaults.colors(
-                                indicatorColor = WristTunesPalette.OnPrimary,
-                                trackColor = WristTunesPalette.OnPrimary.copy(alpha = 0.25f)
-                            ),
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.NetworkCheck,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                if (isRetestingDirect) {
+                    CircularProgressIndicator(
+                        colors = ProgressIndicatorDefaults.colors(
+                            indicatorColor = WristTunesPalette.OnPrimary,
+                            trackColor = WristTunesPalette.OnPrimary.copy(alpha = 0.25f)
+                        ),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
-                Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = SettingsSummaryFormatter.retestDirectLabel(isRetestingDirect),
+                    text = SettingsSummaryFormatter.relayRetestLabel(isRetestingDirect),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -229,14 +220,14 @@ fun DiagnosticsScreen(
                     label = {
                         Text(
                             text = "Reset Counters",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     secondaryLabel = {
                         Text(
                             text = "Total: ${FormatUtils.formatBytes(dataUsage.totalBytes)}",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },

@@ -133,15 +133,10 @@ fun PinAuthScreen(
                     onClick = onRequestPin,
                     buttonSize = EdgeButtonSize.Medium
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = if (authState is AuthUiState.Error) "Retry" else "New Code",
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -244,8 +239,8 @@ fun PinAuthScreen(
             item(key = "manual") {
                 FilledTonalButton(
                     onClick = onOpenManual,
-                    label = { Text("Manual Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text("URL & token", maxLines = 1) },
+                    label = { Text("Manual Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text("URL & token", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                             Icon(
@@ -319,15 +314,13 @@ fun ManualServerScreen(
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(16.dp)
                     )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(if (isBusy) "Testing…" else "Connect", maxLines = 1)
+                Text(
+                    text = if (isBusy) "Testing…" else "Connect",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     ) { contentPadding ->
@@ -579,7 +572,7 @@ fun ServerPickerScreen(
                 FilledTonalButton(
                     onClick = onRescan,
                     enabled = !isScanning,
-                    label = { Text("Rescan Servers", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Rescan Servers", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                             Icon(
@@ -597,7 +590,7 @@ fun ServerPickerScreen(
             item(key = "manual") {
                 FilledTonalButton(
                     onClick = onOpenManual,
-                    label = { Text("Manual Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Manual Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                             Icon(

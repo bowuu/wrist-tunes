@@ -57,11 +57,11 @@ fun RadiosScreen(
             item(key = "library_radio") {
                 Button(
                     onClick = onStartLibraryShuffle,
-                    label = { Text("Library Radio", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Library Radio", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = "Shuffled sonic mix",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },

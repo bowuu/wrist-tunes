@@ -21,7 +21,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -95,12 +94,6 @@ fun DownloadedScreen(
                     },
                     buttonSize = EdgeButtonSize.Medium
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
                     Text("Play All", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -235,14 +228,19 @@ fun DownloadedScreen(
                         FilledTonalButton(
                             onClick = { onOpenCollection(item) },
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            contentPadding = PaddingValues(
+                                start = if (isCompactRound) 6.dp else 8.dp,
+                                end = if (isCompactRound) 4.dp else 6.dp,
+                                top = 6.dp,
+                                bottom = 6.dp
+                            ),
                             label = {
-                                Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             },
                             secondaryLabel = {
                                 Text(
                                     text = subtitleText,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
@@ -250,7 +248,7 @@ fun DownloadedScreen(
                                 ArtworkThumb(
                                     model = localThumb,
                                     contentDescription = null,
-                                    size = 24.dp,
+                                    size = if (isCompactRound) 22.dp else 24.dp,
                                     fallbackIcon = fallbackIcon
                                 )
                             }

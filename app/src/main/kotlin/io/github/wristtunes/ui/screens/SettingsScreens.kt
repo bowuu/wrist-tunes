@@ -375,9 +375,9 @@ fun PlaybackSettingsScreen(
             item(key = "stream_quality") {
                 FilledTonalButton(
                     onClick = onOpenStreamQuality,
-                    label = { Text("Stream Quality", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Stream Quality", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text(settings.streamQuality.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(settings.streamQuality.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -396,9 +396,9 @@ fun PlaybackSettingsScreen(
             item(key = "download_quality") {
                 FilledTonalButton(
                     onClick = onOpenDownloadQuality,
-                    label = { Text("Download Quality", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Download Quality", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text(settings.downloadQuality.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(settings.downloadQuality.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -421,11 +421,11 @@ fun PlaybackSettingsScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleLoudnessLeveling()
                     },
-                    label = { Text("Loudness", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Loudness", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.loudnessLevelingEnabled) "Match volume" else "Original level",
-                            maxLines = 1,
+                            text = if (settings.loudnessLevelingEnabled) "Match track volume" else "Original track level",
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -450,11 +450,11 @@ fun PlaybackSettingsScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleAudioOffload()
                     },
-                    label = { Text("Audio Offload", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Audio Offload", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = "Battery saver",
-                            maxLines = 1,
+                            text = if (settings.audioOffloadEnabled) "DSP battery saver" else "Software audio",
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -479,11 +479,11 @@ fun PlaybackSettingsScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleRequireBluetooth()
                     },
-                    label = { Text("Bluetooth Only", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Bluetooth Only", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = if (settings.requireBluetoothForPlayback) "Block speaker" else "Allow speaker",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -504,7 +504,7 @@ fun PlaybackSettingsScreen(
             item(key = "sleep_timer") {
                 FilledTonalButton(
                     onClick = onOpenSleepTimer,
-                    label = { Text("Sleep Timer", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Sleep Timer", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(sleepTimerState.formattedBadge(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
@@ -559,9 +559,9 @@ fun AppearanceSettingsScreen(
             item(key = "accent_color") {
                 FilledTonalButton(
                     onClick = onOpenAccentColor,
-                    label = { Text("Accent Color", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Accent Color", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text(settings.accentColor.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(settings.accentColor.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
                         Box(
@@ -585,9 +585,9 @@ fun AppearanceSettingsScreen(
             item(key = "player_background") {
                 FilledTonalButton(
                     onClick = onOpenPlayerBackground,
-                    label = { Text("Player Background", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Player Background", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text(settings.playerBackgroundMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(settings.playerBackgroundMode.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -606,9 +606,9 @@ fun AppearanceSettingsScreen(
             item(key = "progress_ring") {
                 FilledTonalButton(
                     onClick = onOpenProgressRing,
-                    label = { Text("Progress Ring", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Progress Ring", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text(settings.progressRingStyle.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(settings.progressRingStyle.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
                         Box(
@@ -629,9 +629,9 @@ fun AppearanceSettingsScreen(
             item(key = "rating_control") {
                 FilledTonalButton(
                     onClick = onOpenRatingControl,
-                    label = { Text("Rating Control", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Rating Control", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text(settings.ratingControlMode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(settings.ratingControlMode.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -678,7 +678,7 @@ fun StorageSettingsScreen(
                     transformation = SurfaceTransformation(transformationSpec),
                     modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
                 ) {
-                    Text("Storage & Offline", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Storage & Offline", maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -690,9 +690,9 @@ fun StorageSettingsScreen(
                 }
                 FilledTonalButton(
                     onClick = onOpenStorageLimit,
-                    label = { Text("Storage Limit", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Storage Limit", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text(limitText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(limitText, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -711,11 +711,11 @@ fun StorageSettingsScreen(
             item(key = "manage_downloads") {
                 FilledTonalButton(
                     onClick = onOpenManageDownloads,
-                    label = { Text("Downloads", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Downloads", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = "${FormatUtils.formatCount(storage.trackCount)} tracks · ${FormatUtils.formatBytes(storage.usedBytes)}",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -736,11 +736,11 @@ fun StorageSettingsScreen(
             item(key = "clear_cache") {
                 FilledTonalButton(
                     onClick = { confirmClearCache = true },
-                    label = { Text("Clear Cache", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Clear Cache", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = "${FormatUtils.formatBytes(streamCacheBytes)} / 64.0 MB",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -765,11 +765,11 @@ fun StorageSettingsScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleDownloadOnWifiOnly()
                     },
-                    label = { Text("Wi-Fi Only", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Wi-Fi Only", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.downloadOnWifiOnly) "Protect LTE data" else "Allow LTE",
-                            maxLines = 1,
+                            text = if (settings.downloadOnWifiOnly) "No LTE downloads" else "Allow LTE downloads",
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -794,11 +794,11 @@ fun StorageSettingsScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleWarnLargeLteDownloads()
                     },
-                    label = { Text("LTE Prompt", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("LTE Prompt", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.warnLargeLteDownloads) "Ask on 15+ tracks" else "No prompt",
-                            maxLines = 1,
+                            text = if (settings.warnLargeLteDownloads) "Confirm 15+ track LTE" else "Download without asking",
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -933,11 +933,11 @@ fun AppUpdatesScreen(
                         performWatchHaptic(view, isAmbient)
                         onToggleAutoCheckUpdates()
                     },
-                    label = { Text("Auto-Check", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Auto Check", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
-                            text = if (autoCheckUpdates) "Charger + Wi-Fi" else "Manual only",
-                            maxLines = 1,
+                            text = if (autoCheckUpdates) "On charger and Wi-Fi" else "Manual checks only",
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -1015,18 +1015,18 @@ fun ServerSettingsScreen(
                     transformation = SurfaceTransformation(transformationSpec),
                     modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
                 ) {
-                    Text("Server & Account", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Server & Account", maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                 }
             }
 
             item(key = "media_server") {
                 FilledTonalButton(
                     onClick = if (settings.savedServers.isNotEmpty()) onOpenServers else onOpenAuth,
-                    label = { Text("Media Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Media Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = settings.activeServerName.ifBlank { "Not connected" },
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -1047,9 +1047,9 @@ fun ServerSettingsScreen(
             item(key = "manual_server") {
                 FilledTonalButton(
                     onClick = onOpenManual,
-                    label = { Text("Manual Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Manual Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
-                        Text("URL & token", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Enter URL & token", maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -1069,11 +1069,11 @@ fun ServerSettingsScreen(
                 item(key = "music_library") {
                     FilledTonalButton(
                         onClick = onOpenMusicLibrary,
-                        label = { Text("Music Library", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = { Text("Music Library", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
                             Text(
                                 text = settings.activeSectionTitle.ifBlank { "Choose library" },
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
@@ -1094,9 +1094,9 @@ fun ServerSettingsScreen(
                 item(key = "refresh_library") {
                     FilledTonalButton(
                         onClick = onRefreshLibrary,
-                        label = { Text("Refresh Library", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = { Text("Refresh Library", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
-                            Text("Reload sections", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Reload library sections", maxLines = 2, overflow = TextOverflow.Ellipsis)
                         },
                         icon = {
                             Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -1120,7 +1120,7 @@ fun ServerSettingsScreen(
                     secondaryLabel = {
                         Text(
                             text = "v${BuildConfig.VERSION_NAME} · MIT",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -1285,7 +1285,7 @@ private fun RelayAlertCard(modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.bodyExtraSmall,
             color = WristTunesPalette.OnSurfaceMuted,
             textAlign = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }

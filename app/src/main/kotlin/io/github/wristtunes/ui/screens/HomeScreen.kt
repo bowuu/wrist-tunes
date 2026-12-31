@@ -235,11 +235,11 @@ fun HomeScreen(
             item(key = "downloaded") {
                 FilledTonalButton(
                     onClick = onOpenDownloaded,
-                    label = { Text("Downloaded", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Downloaded", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = if (offlineTrackCount > 0) "$offlineTrackCount offline" else "Offline ready",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -262,11 +262,11 @@ fun HomeScreen(
                 item(key = "connect_server") {
                     FilledTonalButton(
                         onClick = onOpenAuth,
-                        label = { Text("Connect Server", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = { Text("Connect Server", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         secondaryLabel = {
                             Text(
                                 text = "PIN or manual URL",
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
@@ -293,7 +293,7 @@ fun HomeScreen(
                     secondaryLabel = {
                         Text(
                             text = if (settings.hasServerCredentials) "Library & voice" else "Offline tracks",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -316,11 +316,11 @@ fun HomeScreen(
                 FilledTonalButton(
                     onClick = onOpenRadios,
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Radios & Mixes", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Radios & Mixes", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = {
                         Text(
                             text = "Sonic & stations",
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -361,7 +361,7 @@ fun HomeScreen(
             item(key = "recently_played") {
                 FilledTonalButton(
                     onClick = onOpenRecentlyPlayed,
-                    label = { Text("Recently Played", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Recently Played", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                             Icon(
@@ -380,7 +380,7 @@ fun HomeScreen(
                 FilledTonalButton(
                     onClick = onOpenRecentlyAdded,
                     enabled = settings.hasServerCredentials,
-                    label = { Text("Recently Added", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text("Recently Added", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                             Icon(

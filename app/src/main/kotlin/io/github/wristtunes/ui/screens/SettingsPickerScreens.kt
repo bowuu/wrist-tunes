@@ -84,9 +84,9 @@ fun StreamQualityScreen(
             }
             items(StreamQuality.entries, key = { it.name }) { preset ->
                 val subtitle = when (preset) {
-                    StreamQuality.EFFICIENT -> "Data saver"
-                    StreamQuality.HIGH -> "Recommended"
-                    StreamQuality.ORIGINAL -> "Direct source"
+                    StreamQuality.EFFICIENT -> "Lower data usage"
+                    StreamQuality.HIGH -> "Recommended balance"
+                    StreamQuality.ORIGINAL -> "Original source file"
                 }
                 RadioButton(
                     selected = selected == preset,
@@ -94,8 +94,8 @@ fun StreamQualityScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(preset.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     transformation = SurfaceTransformation(transformationSpec),
                     modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
@@ -130,9 +130,9 @@ fun DownloadQualityScreen(
             }
             items(DownloadQuality.entries, key = { it.name }) { preset ->
                 val subtitle = when (preset) {
-                    DownloadQuality.EFFICIENT -> "Saves storage"
-                    DownloadQuality.HIGH -> "Recommended"
-                    DownloadQuality.ORIGINAL -> "Source quality"
+                    DownloadQuality.EFFICIENT -> "Saves watch storage"
+                    DownloadQuality.HIGH -> "Recommended balance"
+                    DownloadQuality.ORIGINAL -> "Full source quality"
                 }
                 RadioButton(
                     selected = selected == preset,
@@ -140,8 +140,8 @@ fun DownloadQualityScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(preset.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     transformation = SurfaceTransformation(transformationSpec),
                     modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
@@ -181,7 +181,7 @@ fun StorageLimitScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(preset.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = if (preset == OfflineStorageLimit.FOUR_GB) {
                         { Text("Default", maxLines = 1) }
                     } else {
@@ -226,7 +226,7 @@ fun AccentColorScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(preset)
                     },
-                    label = { Text(preset.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(preset.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     secondaryLabel = if (preset == AccentColor.DEFAULT) {
                         { Text("Default", maxLines = 1) }
                     } else {
@@ -273,7 +273,7 @@ fun PlayerBackgroundScreen(
                     transformation = SurfaceTransformation(transformationSpec),
                     modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
                 ) {
-                    Text("Player Background", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Player Background", maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                 }
             }
             items(PlayerBackgroundMode.entries, key = { it.name }) { mode ->
@@ -283,8 +283,8 @@ fun PlayerBackgroundScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(mode)
                     },
-                    label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(mode.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(mode.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text(mode.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                             PlayerBackgroundSwatch(mode = mode, accent = accent)
@@ -387,8 +387,8 @@ fun ProgressRingStyleScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(style)
                     },
-                    label = { Text(style.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(style.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(style.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text(style.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                             ProgressRingSwatch(style = style, accent = accent)
@@ -524,8 +524,8 @@ fun RatingControlModeScreen(
                         performWatchHaptic(view, isAmbient)
                         onSelect(mode)
                     },
-                    label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    secondaryLabel = { Text(mode.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(mode.label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text(mode.subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     transformation = SurfaceTransformation(transformationSpec),
                     modifier = Modifier.m3ItemModifier(this, transformationSpec, RadioButtonDefaults.ContentPadding.calculateTopPadding())
                 )
@@ -584,7 +584,7 @@ fun MusicLibraryPickerScreen(
                                 label = {
                                     Text(
                                         text = section.title,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },

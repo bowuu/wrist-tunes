@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -43,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import io.github.wristtunes.data.model.TrackRatingState
@@ -223,7 +227,29 @@ fun WristTunesNavHost(
         currentRoutePattern != Routes.PLAYER &&
         !hasActiveOverlay
 
-    AppScaffold {
+    AppScaffold(
+        timeText = {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Opaque OLED-black band + soft fade scrim so scrolled text never bleeds
+                // behind TimeText (Wear M3 TimeTextDefaults.backgroundColor() uses 85% alpha).
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to Color.Black,
+                                0.52f to Color.Black,
+                                0.76f to Color.Black.copy(alpha = 0.58f),
+                                1.00f to Color.Transparent
+                            )
+                        )
+                )
+                TimeText(backgroundColor = Color.Transparent)
+            }
+        }
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

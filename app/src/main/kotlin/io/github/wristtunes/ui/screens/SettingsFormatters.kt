@@ -158,10 +158,10 @@ object SettingsSummaryFormatter {
             AccentColor.AQUA -> "Aqua"
         }
         val ring = when (settings.progressRingStyle) {
-            ProgressRingStyle.CLASSIC_DOT -> "Dot Ring"
-            ProgressRingStyle.CLASSIC_FLAT -> "Flat Ring"
+            ProgressRingStyle.CLASSIC_DOT -> "Dot"
+            ProgressRingStyle.CLASSIC_FLAT -> "Flat"
             ProgressRingStyle.MINIMAL_RING -> "Minimal"
-            ProgressRingStyle.WAVE_RING -> "Wave Ring"
+            ProgressRingStyle.WAVE_RING -> "Wave"
         }
         return "$accent · $ring"
     }

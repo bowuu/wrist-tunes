@@ -392,10 +392,10 @@ fun ArtistsScreen(
                 Button(
                     onClick = onShuffleAllLibrary,
                     label = {
-                        Text("Shuffle All", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Shuffle All", maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     secondaryLabel = {
-                        Text("Full library mix", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Full library mix", maxLines = 2, overflow = TextOverflow.Ellipsis)
                     },
                     icon = {
                         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {

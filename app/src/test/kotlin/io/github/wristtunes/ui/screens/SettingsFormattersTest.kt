@@ -216,7 +216,7 @@ class SettingsFormattersTest {
         )
 
         assertEquals(
-            "Autumn · Wave Ring",
+            "Autumn · Wave",
             SettingsSummaryFormatter.appearanceSummary(
                 AppSettings(accentColor = AccentColor.AUTUMN_ORANGE, progressRingStyle = ProgressRingStyle.WAVE_RING)
             )
