@@ -2015,7 +2015,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun clearStreamCache() {
         viewModelScope.launch {
             streamCacheManager.clear()
-            _toastMessage.value = "Cleared stream cache"
+            _toastMessage.value = "Cleared direct cache"
         }
     }
 

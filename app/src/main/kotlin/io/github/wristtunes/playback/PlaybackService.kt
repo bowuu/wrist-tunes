@@ -877,9 +877,13 @@ class PlaybackService : MediaLibraryService() {
                                     if (player.currentMediaItemIndex != failedIndex ||
                                         active.mediaId != failedMediaId ||
                                         StreamCacheKeys.isLocalScheme(active.localConfiguration?.uri?.scheme) ||
-                                        player.playerError == null ||
-                                        !hasRetryableNetwork()
+                                        player.playerError == null
                                     ) {
+                                        return@withContext
+                                    }
+                                    if (!hasRetryableNetwork()) {
+                                        // Hand off to pending network recovery so returning Wi-Fi/BT resumes automatically.
+                                        scheduleNetworkRetry(failedMediaId, failedPositionMs, emitTerminalWhenExhausted = false)
                                         return@withContext
                                     }
                                     replaceAndResumeWithOffsetAwareness(failedIndex, failedPositionMs, active)

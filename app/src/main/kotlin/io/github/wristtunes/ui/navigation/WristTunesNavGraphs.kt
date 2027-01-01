@@ -44,6 +44,7 @@ import io.github.wristtunes.ui.screens.StorageSettingsScreen
 import io.github.wristtunes.ui.screens.StreamQualityScreen
 import io.github.wristtunes.ui.screens.TrackListScreen
 import io.github.wristtunes.ui.screens.UpNextQueuePage
+import io.github.wristtunes.ui.screens.WalkLogExportScreen
 import io.github.wristtunes.ui.state.WristTunesViewModel
 import java.io.File
 
@@ -1003,7 +1004,36 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
             streamCacheBytes = streamCacheBytes,
             recentEvents = recentEvents,
             onRetestDirectConnections = { viewModel.retestDirectConnections() },
-            onResetDataUsage = { viewModel.resetDataUsage() }
+            onResetDataUsage = { viewModel.resetDataUsage() },
+            onOpenWalkLogExport = { navController.navigate(Routes.WALK_LOG_EXPORT) }
+        )
+    }
+
+    composable(Routes.WALK_LOG_EXPORT) {
+        val activeTransport by viewModel.activeTransport.collectAsStateWithLifecycle()
+        val endpointHealth by viewModel.endpointHealth.collectAsStateWithLifecycle()
+        val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val audioOffloadRuntimeState by viewModel.audioOffloadRuntimeState.collectAsStateWithLifecycle()
+        val dataUsage by viewModel.dataUsage.collectAsStateWithLifecycle()
+        val pendingScrobbleCount by viewModel.pendingScrobbleCount.collectAsStateWithLifecycle()
+        val pendingRatingCount by viewModel.pendingRatingCount.collectAsStateWithLifecycle()
+        val streamCacheBytes by viewModel.streamCacheUsedBytes.collectAsStateWithLifecycle()
+        val recentEvents by viewModel.recentDiagnosticEvents.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { viewModel.refreshDiagnosticsSnapshot() }
+        WalkLogExportScreen(
+            activeTransport = activeTransport,
+            endpointHealth = endpointHealth,
+            settings = settings,
+            audioOffloadRuntimeState = audioOffloadRuntimeState,
+            dataUsage = dataUsage,
+            pendingScrobbleCount = pendingScrobbleCount,
+            pendingRatingCount = pendingRatingCount,
+            streamCacheBytes = streamCacheBytes,
+            recentEvents = recentEvents,
+            onClose = {
+                onSuppressNextPop()
+                navController.popBackStack()
+            }
         )
     }
 

@@ -903,7 +903,7 @@ fun StorageSettingsScreen(
                     },
                     secondaryLabel = {
                         Text(
-                            text = "${FormatUtils.formatBytes(streamCacheBytes)} streamed",
+                            text = StorageSettingsCopyFormatter.clearCacheSubtitle(streamCacheBytes),
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -940,7 +940,7 @@ fun StorageSettingsScreen(
                     },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.downloadOnWifiOnly) "Block LTE downloads" else "Allow LTE downloads",
+                            text = StorageSettingsCopyFormatter.wifiOnlySubtitle(settings.downloadOnWifiOnly),
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -963,13 +963,14 @@ fun StorageSettingsScreen(
             item(key = "lte_prompt") {
                 SwitchButton(
                     checked = settings.warnLargeLteDownloads,
+                    enabled = !settings.downloadOnWifiOnly,
                     onCheckedChange = {
                         performWatchHaptic(view, isAmbient)
                         onToggleWarnLargeLteDownloads()
                     },
                     label = {
                         Text(
-                            text = "LTE Warning",
+                            text = StorageSettingsCopyFormatter.largeLteDownloadsTitle(),
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -977,7 +978,10 @@ fun StorageSettingsScreen(
                     },
                     secondaryLabel = {
                         Text(
-                            text = if (settings.warnLargeLteDownloads) "Ask before 16+ tracks" else "No download warning",
+                            text = StorageSettingsCopyFormatter.largeLteDownloadsSubtitle(
+                                wifiOnly = settings.downloadOnWifiOnly,
+                                warnEnabled = settings.warnLargeLteDownloads
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -1001,8 +1005,8 @@ fun StorageSettingsScreen(
 
     WatchConfirmAlertDialog(
         show = confirmClearCache,
-        title = "Clear stream cache?",
-        message = "Clears ${FormatUtils.formatBytes(streamCacheBytes)}. Downloads stay saved.",
+        title = StorageSettingsCopyFormatter.clearCacheDialogTitle(),
+        message = StorageSettingsCopyFormatter.clearCacheDialogMessage(streamCacheBytes),
         onConfirm = {
             confirmClearCache = false
             onClearStreamCache()

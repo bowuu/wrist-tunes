@@ -437,7 +437,7 @@ internal fun PlayerCircularPlayButton(
             )
         }
 
-        // Leaf Canvas composable isolates progress-tick and wave-phase reads strictly to the draw phase.
+        // Leaf Canvas composable isolates progress-tick reads strictly to the draw phase.
         PlayerProgressRingCanvas(
             hasActiveItem = hasActiveItem,
             isPlaying = isPlaying,
@@ -478,7 +478,6 @@ internal fun PlayerCircularPlayButton(
 private const val MINIMAL_RING_STROKE_MULTIPLIER = 1.28f
 private const val WAVE_RING_STROKE_MULTIPLIER = 0.72f
 private const val WAVE_RING_CYCLES = 10
-private const val WAVE_RING_PERIOD_SECONDS = 2.4
 private const val WAVE_RING_AMPLITUDE_DP = 1.75f
 private const val WAVE_RING_STEP_DEG = 2f
 private const val WAVE_RING_TAPER_DEG = 4f
@@ -513,41 +512,25 @@ private fun PlayerProgressRingCanvas(
     }
     val wavePath = remember { Path() }
     val waveAmpAnimatable = remember { Animatable(0f) }
-    val wavePhaseState = remember { mutableFloatStateOf(0f) }
 
-    val shouldAnimateWave = progressRingStyle == ProgressRingStyle.WAVE_RING &&
+    val shouldShowWave = progressRingStyle == ProgressRingStyle.WAVE_RING &&
         hasActiveItem &&
         isPlaying &&
         !isBuffering &&
         !isAmbient &&
         isPlayerVisible
 
-    LaunchedEffect(shouldAnimateWave, progressRingStyle, isAmbient) {
+    // One-shot amplitude settle between playing wave and paused flat ring; phase stays constant
+    // so there is zero continuous frame loop while playing, paused, or in Ambient Mode.
+    LaunchedEffect(shouldShowWave, progressRingStyle, isAmbient) {
         if (isAmbient || progressRingStyle != ProgressRingStyle.WAVE_RING) {
             waveAmpAnimatable.snapTo(0f)
             return@LaunchedEffect
         }
         waveAmpAnimatable.animateTo(
-            targetValue = if (shouldAnimateWave) 1f else 0f,
+            targetValue = if (shouldShowWave) 1f else 0f,
             animationSpec = tween(durationMillis = WAVE_AMP_ANIMATION_MS, easing = FastOutSlowInEasing)
         )
-    }
-
-    LaunchedEffect(shouldAnimateWave) {
-        if (!shouldAnimateWave) return@LaunchedEffect
-        var lastFrameNanos = 0L
-        val radPerSec = (2.0 * PI / WAVE_RING_PERIOD_SECONDS).toFloat()
-        val twoPi = (2.0 * PI).toFloat()
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (lastFrameNanos != 0L) {
-                    val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f)
-                        .coerceIn(0f, 0.05f)
-                    wavePhaseState.floatValue = (wavePhaseState.floatValue + dtSec * radPerSec) % twoPi
-                }
-                lastFrameNanos = frameNanos
-            }
-        }
     }
 
     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -681,7 +664,6 @@ private fun PlayerProgressRingCanvas(
                             style = Stroke(width = waveStroke, cap = StrokeCap.Round)
                         )
                     } else {
-                        val phase = wavePhaseState.floatValue
                         val taperSpan = minOf(WAVE_RING_TAPER_DEG, playedSweepDeg * 0.25f)
                         wavePath.reset()
                         var deg = 0f
@@ -692,7 +674,7 @@ private fun PlayerProgressRingCanvas(
                             val startEnv = if (taperSpan > 0f) (clampedDeg / taperSpan).coerceIn(0f, 1f) else 1f
                             val endEnv = if (taperSpan > 0f) ((playedSweepDeg - clampedDeg) / taperSpan).coerceIn(0f, 1f) else 1f
                             val env = minOf(startEnv, endEnv)
-                            val waveAngle = (clampedDeg / 360.0) * 2.0 * PI * WAVE_RING_CYCLES - phase
+                            val waveAngle = (clampedDeg / 360.0) * 2.0 * PI * WAVE_RING_CYCLES
                             val r = ringRadius + (effectiveAmpPx * env * sin(waveAngle)).toFloat()
                             val px = cx + (r * cos(theta)).toFloat()
                             val py = cy + (r * sin(theta)).toFloat()

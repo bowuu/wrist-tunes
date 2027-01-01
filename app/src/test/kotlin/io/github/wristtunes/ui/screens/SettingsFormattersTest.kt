@@ -340,4 +340,34 @@ class SettingsFormattersTest {
         assertEquals("0% · Cancel", nanSync.subtitle)
         assertEquals(0f, nanSync.progress, 0.0001f)
     }
+
+    @Test
+    fun `storage and cache copy formatters describe wifi only lte warning and direct cache clearly`() {
+        assertEquals("Block LTE downloads", StorageSettingsCopyFormatter.wifiOnlySubtitle(true))
+        assertEquals("Allow LTE downloads", StorageSettingsCopyFormatter.wifiOnlySubtitle(false))
+
+        assertEquals("Large LTE Downloads", StorageSettingsCopyFormatter.largeLteDownloadsTitle())
+        assertEquals(
+            "Off while Wi-Fi Only is on",
+            StorageSettingsCopyFormatter.largeLteDownloadsSubtitle(wifiOnly = true, warnEnabled = true)
+        )
+        assertEquals(
+            "Off while Wi-Fi Only is on",
+            StorageSettingsCopyFormatter.largeLteDownloadsSubtitle(wifiOnly = true, warnEnabled = false)
+        )
+        assertEquals(
+            "Ask for 16+ tracks",
+            StorageSettingsCopyFormatter.largeLteDownloadsSubtitle(wifiOnly = false, warnEnabled = true)
+        )
+        assertEquals(
+            "Download without asking",
+            StorageSettingsCopyFormatter.largeLteDownloadsSubtitle(wifiOnly = false, warnEnabled = false)
+        )
+
+        assertEquals("Direct Cache", StorageSettingsCopyFormatter.directCacheLabel())
+        assertEquals("Direct play · 0 B", StorageSettingsCopyFormatter.clearCacheSubtitle(0L))
+        assertEquals("Clear direct cache?", StorageSettingsCopyFormatter.clearCacheDialogTitle())
+        assertTrue(StorageSettingsCopyFormatter.clearCacheDialogMessage(0L).contains("Direct Play streams"))
+        assertTrue(StorageSettingsCopyFormatter.clearCacheDialogMessage(0L).contains("Downloads stay saved"))
+    }
 }

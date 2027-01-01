@@ -38,6 +38,7 @@ internal object Routes {
     const val RATING_CONTROL = "rating_control"
     const val MUSIC_LIBRARY = "music_library"
     const val DIAGNOSTICS = "diagnostics"
+    const val WALK_LOG_EXPORT = "walk_log_export"
     const val ABOUT = "about"
 
     fun artistAlbums(key: String, title: String) =

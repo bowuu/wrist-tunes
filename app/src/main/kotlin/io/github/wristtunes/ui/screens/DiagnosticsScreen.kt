@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,7 @@ import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.playback.AudioOffloadRuntimeState
 import io.github.wristtunes.playback.DiagnosticEvent
 import io.github.wristtunes.playback.DiagnosticTag
+import io.github.wristtunes.playback.PlaybackDiagnosticsStore
 import io.github.wristtunes.playback.PlaybackErrorDiagnostics
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
@@ -74,7 +76,8 @@ fun DiagnosticsScreen(
     streamCacheBytes: Long,
     recentEvents: List<DiagnosticEvent>,
     onRetestDirectConnections: () -> Unit,
-    onResetDataUsage: () -> Unit
+    onResetDataUsage: () -> Unit,
+    onOpenWalkLogExport: () -> Unit
 ) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -262,14 +265,59 @@ fun DiagnosticsScreen(
                         }
                     )
                     DiagnosticsRow(
-                        label = "Stream Cache",
+                        label = StorageSettingsCopyFormatter.directCacheLabel(),
                         value = "${FormatUtils.formatBytes(streamCacheBytes)} / 64.0 MB"
+                    )
+                    Text(
+                        text = "Caches Direct Play streams only",
+                        style = MaterialTheme.typography.bodyExtraSmall,
+                        color = WristTunesPalette.OnSurfaceMuted,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
                     )
                     DiagnosticsRow(
                         label = "App Version",
                         value = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
                     )
                 }
+            }
+
+            item(key = "share_walk_log") {
+                FilledTonalButton(
+                    onClick = {
+                        performWatchHaptic(view, isAmbient)
+                        onOpenWalkLogExport()
+                    },
+                    label = {
+                        Text(
+                            text = "Share Walk Log",
+                            style = ListRowMetrics.TitleStyle,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = "Export via Wi-Fi QR",
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    icon = {
+                        Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.QrCode2,
+                                contentDescription = null,
+                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
+                            )
+                        }
+                    },
+                    transformation = SurfaceTransformation(transformationSpec),
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ButtonDefaults.minimumVerticalListContentPadding)
+                )
             }
 
             item(key = "hdr_events") {
@@ -281,13 +329,14 @@ fun DiagnosticsScreen(
                 }
             }
 
-            if (recentEvents.isEmpty()) {
+            val visibleEvents = recentEvents.take(PlaybackDiagnosticsStore.ON_WRIST_MAX_EVENTS)
+            if (visibleEvents.isEmpty()) {
                 item(key = "empty_events") {
                     EmptyStateItem("No events yet")
                 }
             } else {
                 itemsIndexed(
-                    items = recentEvents,
+                    items = visibleEvents,
                     key = { index, evt -> "${evt.timestampMs}_${evt.tag.name}_$index" }
                 ) { _, event ->
                     DiagnosticEventRow(
@@ -295,6 +344,21 @@ fun DiagnosticsScreen(
                         timeText = timeFormatter.format(Date(event.timestampMs)),
                         modifier = Modifier.m3ContentModifier(this, transformationSpec, 3.dp)
                     )
+                }
+                if (recentEvents.size > visibleEvents.size) {
+                    item(key = "events_overflow_note") {
+                        Text(
+                            text = "Showing latest ${visibleEvents.size} of ${recentEvents.size} · Export for full log",
+                            style = MaterialTheme.typography.bodyExtraSmall,
+                            color = WristTunesPalette.OnSurfaceMuted,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .m3ContentModifier(this, transformationSpec, 2.dp)
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }
@@ -380,8 +444,9 @@ private fun DiagnosticEventRow(
     }
     Column(
         modifier = modifier
-            .background(WristTunesPalette.Surface, RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .padding(horizontal = 6.dp)
+            .background(WristTunesPalette.Surface, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -403,7 +468,7 @@ private fun DiagnosticEventRow(
                     text = event.tag.label,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 8.sp,
+                    fontSize = 9.sp,
                     color = badgeColor,
                     maxLines = 1
                 )
@@ -411,9 +476,9 @@ private fun DiagnosticEventRow(
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = event.message,
-            fontSize = 10.sp,
-            lineHeight = 13.sp,
+            text = event.displayMessage,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
             color = WristTunesPalette.OnSurface,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis

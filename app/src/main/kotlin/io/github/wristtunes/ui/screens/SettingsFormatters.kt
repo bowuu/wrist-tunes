@@ -196,3 +196,26 @@ object SettingsSummaryFormatter {
     fun relayRetestLabel(isRetesting: Boolean): String =
         if (isRetesting) "Testing…" else "Retest"
 }
+
+object StorageSettingsCopyFormatter {
+    fun wifiOnlySubtitle(wifiOnly: Boolean): String =
+        if (wifiOnly) "Block LTE downloads" else "Allow LTE downloads"
+
+    fun largeLteDownloadsTitle(): String = "Large LTE Downloads"
+
+    fun largeLteDownloadsSubtitle(wifiOnly: Boolean, warnEnabled: Boolean): String = when {
+        wifiOnly -> "Off while Wi-Fi Only is on"
+        warnEnabled -> "Ask for 16+ tracks"
+        else -> "Download without asking"
+    }
+
+    fun directCacheLabel(): String = "Direct Cache"
+
+    fun clearCacheSubtitle(cacheBytes: Long): String =
+        "Direct play · ${FormatUtils.formatBytes(cacheBytes)}"
+
+    fun clearCacheDialogTitle(): String = "Clear direct cache?"
+
+    fun clearCacheDialogMessage(cacheBytes: Long): String =
+        "Clears ${FormatUtils.formatBytes(cacheBytes)} of cached Direct Play streams. Downloads stay saved."
+}
