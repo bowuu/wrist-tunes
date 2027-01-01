@@ -9,7 +9,6 @@ A standalone, native Wear OS music client and offline sync player compatible wit
   <img src="docs/screenshots/home.png" width="160" alt="Material 3 Expressive Home screen with Now Playing pill" />
   <img src="docs/screenshots/player.png" width="160" alt="Now Playing screen with Autumn Orange Wave Ring" />
   <img src="docs/screenshots/player_ambient.png" width="160" alt="Now Playing screen in Ambient Glow mode with Classic Dot ring" />
-  <img src="docs/screenshots/queue.png" width="160" alt="Up Next queue screen with Material 3 ButtonGroup quick controls" />
 </p>
 <p align="center">
   <img src="docs/screenshots/settings.png" width="160" alt="Material 3 Expressive Settings hub with live summaries" />
