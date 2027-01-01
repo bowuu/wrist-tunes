@@ -257,7 +257,7 @@ fun SearchScreen(
                 UiLoadState.Idle -> {
                     item(key = "idle") {
                         EmptyStateItem(
-                            if (isOfflineMode) "Search offline" else "Type or speak"
+                            if (isOfflineMode) "Search saved" else "Type or speak"
                         )
                     }
                 }
@@ -279,7 +279,7 @@ fun SearchScreen(
                 is UiLoadState.Loaded -> {
                     val results = state.data
                     if (results.isEmpty) {
-                        item(key = "empty") { EmptyStateItem("No matches.") }
+                        item(key = "empty") { EmptyStateItem("No results found.") }
                     } else {
                         if (results.tracks.isNotEmpty()) {
                             item(key = "hdr_tracks") {

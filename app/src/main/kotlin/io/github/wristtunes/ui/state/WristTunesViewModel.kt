@@ -1175,7 +1175,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 _similarTracksState.value = UiLoadState.Loaded(it)
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
-                _similarTracksState.value = UiLoadState.Error(err.message ?: "Sonic lookup failed")
+                _similarTracksState.value = UiLoadState.Error(err.message ?: "Couldn't find similar tracks")
             }
         }
     }
@@ -1197,7 +1197,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 _similarAlbumsState.value = UiLoadState.Loaded(it)
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
-                _similarAlbumsState.value = UiLoadState.Error(err.message ?: "Sonic lookup failed")
+                _similarAlbumsState.value = UiLoadState.Error(err.message ?: "Couldn't find similar albums")
             }
         }
     }
@@ -1498,7 +1498,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val tracks = offlineRepository.getAllOfflineTracks()
             if (tracks.isEmpty()) {
-                _toastMessage.value = "No offline tracks"
+                _toastMessage.value = "No downloads yet"
                 return@launch
             }
             requestPlayTracks(tracks, startIndex = 0, offlineOnly = true, onStarted = onStarted)
@@ -1509,7 +1509,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val tracks = offlineRepository.getAllOfflineTracks()
             if (tracks.isEmpty()) {
-                _toastMessage.value = "No offline tracks"
+                _toastMessage.value = "No downloads yet"
                 return@launch
             }
             requestShuffleTracks(tracks, offlineOnly = true, onStarted = onStarted)
@@ -1764,7 +1764,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     _toastMessage.value = if (fullResult.isSuccess) {
                         "Downloading ${allTracks.size} tracks"
                     } else {
-                        "Full fetch failed; queuing ${allTracks.size} loaded"
+                        "Couldn't load all — queuing ${allTracks.size}"
                     }
                 }
             }
@@ -2027,7 +2027,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _retestingDirect.value = false
             val resultMessage = when {
                 health == null -> "Retest failed"
-                health.isRelay -> "Still on Relay — check port-forwarding"
+                health.isRelay -> "Still on Relay — check remote access"
                 else -> "Connected: ${health.type.label}"
             }
             _retestResultMessage.value = resultMessage

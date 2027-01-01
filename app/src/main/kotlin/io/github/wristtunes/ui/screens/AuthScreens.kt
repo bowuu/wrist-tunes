@@ -158,7 +158,7 @@ fun PinAuthScreen(
 
             when (authState) {
                 AuthUiState.Idle, AuthUiState.RequestingPin -> {
-                    item(key = "requesting") { LoadingStateItem("Getting 4-char code...") }
+                    item(key = "requesting") { LoadingStateItem("Getting link code…") }
                 }
 
                 is AuthUiState.WaitingForLink -> {
@@ -207,7 +207,7 @@ fun PinAuthScreen(
                 }
 
                 AuthUiState.DiscoveringServers -> {
-                    item(key = "discovering") { LoadingStateItem("Probing servers...") }
+                    item(key = "discovering") { LoadingStateItem("Finding servers…") }
                 }
 
                 AuthUiState.Linked -> {
@@ -215,7 +215,7 @@ fun PinAuthScreen(
                 }
 
                 AuthUiState.NeedsServerSelection -> {
-                    item(key = "choose") { LoadingStateItem("Choose a server...") }
+                    item(key = "choose") { LoadingStateItem("Choose a server…") }
                 }
 
                 is AuthUiState.Error -> {
@@ -497,11 +497,11 @@ fun ServerPickerScreen(
             }
 
             if (isScanning) {
-                item(key = "scanning") { LoadingStateItem("Probing endpoints...") }
+                item(key = "scanning") { LoadingStateItem("Checking servers…") }
             }
 
             if (settings.savedServers.isEmpty()) {
-                item(key = "empty") { EmptyStateItem("No discovered servers yet.") }
+                item(key = "empty") { EmptyStateItem("No servers found yet.") }
             } else {
                 settings.savedServers.forEach { server ->
                     item(key = "hdr_${server.clientIdentifier}") {

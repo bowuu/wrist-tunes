@@ -433,7 +433,7 @@ internal fun SmallIndeterminateSpinner(
 }
 
 @Composable
-fun LoadingStateItem(label: String = "Loading...") {
+fun LoadingStateItem(label: String = "Loading…") {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -801,7 +801,7 @@ fun TrackActionsDialog(
                                 },
                                 label = {
                                     Text(
-                                        text = "Sonically Similar",
+                                        text = "Similar Tracks",
                                         style = ListRowMetrics.TitleStyle,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis

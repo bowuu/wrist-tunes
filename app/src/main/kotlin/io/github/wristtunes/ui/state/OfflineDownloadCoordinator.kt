@@ -146,7 +146,7 @@ internal class OfflineDownloadCoordinator(
                 }
             }
         } else if (!silent && (diff.removedCount > 0 || diff.alreadyDownloadedElsewhere.isNotEmpty())) {
-            onToast("Synced (-${diff.removedCount}, linked ${diff.alreadyDownloadedElsewhere.size})")
+            onToast("Synced (-${diff.removedCount}, ${diff.alreadyDownloadedElsewhere.size} reused)")
         } else if (!silent) {
             onToast("Already in sync")
         }

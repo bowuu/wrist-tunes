@@ -196,7 +196,7 @@ internal object PlaybackErrorDiagnostics {
             return "Connection lost — couldn't resume stream"
         }
         if (errorCode in DECODER_ERROR_CODES) {
-            return "Audio decoder error"
+            return "Couldn't play audio on watch"
         }
         return "Playback failed"
     }

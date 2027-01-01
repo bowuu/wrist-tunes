@@ -5,15 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.runtime.Composable
@@ -33,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -44,7 +44,6 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.data.api.EndpointHealth
@@ -86,7 +85,7 @@ fun WalkLogExportScreen(
     val context = LocalContext.current.applicationContext
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
-    val scrollState = rememberScrollState()
+    val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
     val uiScope = rememberCoroutineScope()
 
     val serverRef = remember { AtomicReference<WalkLogExportServer?>(null) }
@@ -173,18 +172,35 @@ fun WalkLogExportScreen(
         }
     }
 
-    ScreenScaffold(scrollState = scrollState) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            when (status) {
-                WalkLogExportStatus.STARTING -> {
-                    Spacer(modifier = Modifier.height(24.dp))
+    val keepScreenOn = status == WalkLogExportStatus.SERVING && qrBitmap != null
+    DisposableEffect(view, keepScreenOn) {
+        view.keepScreenOn = keepScreenOn
+        onDispose {
+            view.keepScreenOn = false
+        }
+    }
+
+    val qrCardSize = if (isCompactRound) 74.dp else 94.dp
+    val qrInnerPadding = if (isCompactRound) 3.dp else 4.dp
+    val qrTopPadding = if (isCompactRound) 40.dp else 42.dp
+    val urlFontSize = if (isCompactRound) 7.5.sp else 9.sp
+    val urlLineHeight = if (isCompactRound) 9.sp else 11.sp
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        when (status) {
+            WalkLogExportStatus.STARTING -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
                     if (!isAmbient) {
                         SmallIndeterminateSpinner(modifier = Modifier.size(22.dp))
                     }
@@ -197,16 +213,28 @@ fun WalkLogExportScreen(
                         maxLines = 2
                     )
                 }
+            }
 
-                WalkLogExportStatus.SERVING -> {
-                    val currentUrl = exportUrl.orEmpty()
+            WalkLogExportStatus.SERVING -> {
+                val currentUrl = exportUrl.orEmpty()
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            start = if (isCompactRound) 10.dp else 16.dp,
+                            end = if (isCompactRound) 10.dp else 16.dp,
+                            top = qrTopPadding,
+                            bottom = if (isCompactRound) 10.dp else 12.dp
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     if (qrBitmap != null) {
                         Box(
                             modifier = Modifier
-                                .size(108.dp)
+                                .size(qrCardSize)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color.White)
-                                .padding(6.dp),
+                                .padding(qrInnerPadding),
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
@@ -217,55 +245,61 @@ fun WalkLogExportScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(if (isCompactRound) 3.dp else 4.dp))
                     }
                     Text(
-                        text = "Scan on same Wi-Fi",
+                        text = if (isCompactRound) "Same Wi-Fi · 3 min" else "Scan on same Wi-Fi · 3 min",
                         style = MaterialTheme.typography.labelSmall,
                         color = WristTunesPalette.OnSurface,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(1.dp))
                     Text(
                         text = currentUrl,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 9.sp,
-                        lineHeight = 11.sp,
+                        fontSize = urlFontSize,
+                        lineHeight = urlLineHeight,
                         color = WristTunesPalette.OnSurfaceMuted,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (isCompactRound) 4.dp else 10.dp)
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    FilledTonalButton(
+                    Spacer(modifier = Modifier.weight(1f))
+                    Button(
                         onClick = {
                             performWatchHaptic(view, isAmbient)
                             serverRef.getAndSet(null)?.close()
                             onClose()
                         },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier.height(if (isCompactRound) 32.dp else 36.dp),
                         label = {
                             Text(
                                 text = "Stop & Close",
+                                style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
                             )
-                        },
-                        modifier = Modifier.fillMaxWidth(0.84f)
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Auto-stops after 3 min",
-                        style = MaterialTheme.typography.bodyExtraSmall,
-                        color = WristTunesPalette.OnSurfaceMuted,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
+                        }
                     )
                 }
+            }
 
-                WalkLogExportStatus.NO_WIFI -> {
+            WalkLogExportStatus.NO_WIFI -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.WifiOff,
                         contentDescription = null,
@@ -294,12 +328,27 @@ fun WalkLogExportScreen(
                             performWatchHaptic(view, isAmbient)
                             onClose()
                         },
-                        label = { Text("Close", maxLines = 1) },
+                        label = {
+                            Text(
+                                text = "Close",
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(0.75f)
                     )
                 }
+            }
 
-                WalkLogExportStatus.EXPIRED -> {
+            WalkLogExportStatus.EXPIRED -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
                     Text(
                         text = "Link expired",
                         style = MaterialTheme.typography.titleSmall,
@@ -313,7 +362,14 @@ fun WalkLogExportScreen(
                             performWatchHaptic(view, isAmbient)
                             restartToken++
                         },
-                        label = { Text("Restart", maxLines = 1) },
+                        label = {
+                            Text(
+                                text = "Restart",
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(0.75f)
                     )
                     Spacer(modifier = Modifier.height(6.dp))
@@ -322,12 +378,27 @@ fun WalkLogExportScreen(
                             performWatchHaptic(view, isAmbient)
                             onClose()
                         },
-                        label = { Text("Close", maxLines = 1) },
+                        label = {
+                            Text(
+                                text = "Close",
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(0.75f)
                     )
                 }
+            }
 
-                WalkLogExportStatus.ERROR -> {
+            WalkLogExportStatus.ERROR -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
                     Text(
                         text = "Couldn't start link",
                         style = MaterialTheme.typography.titleSmall,
@@ -341,7 +412,14 @@ fun WalkLogExportScreen(
                             performWatchHaptic(view, isAmbient)
                             onClose()
                         },
-                        label = { Text("Close", maxLines = 1) },
+                        label = {
+                            Text(
+                                text = "Close",
+                                maxLines = 1,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(0.75f)
                     )
                 }

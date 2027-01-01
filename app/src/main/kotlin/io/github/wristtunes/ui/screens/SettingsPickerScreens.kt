@@ -735,7 +735,7 @@ fun AboutScreen() {
                     color = WristTunesPalette.OnSurfaceMuted,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
-                        .padding(horizontal = 12.dp)
+                        .padding(start = 22.dp, end = 22.dp, bottom = 14.dp)
                 )
             }
         }

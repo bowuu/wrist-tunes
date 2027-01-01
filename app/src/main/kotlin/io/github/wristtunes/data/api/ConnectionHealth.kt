@@ -30,7 +30,7 @@ data class EndpointHealth(
 object ConnectionHealth {
 
     const val RELAY_WARNING_MESSAGE =
-        "Warning: Connected via Plex Relay (throttled). Check remote port-forwarding."
+        "Connected via slower Plex Relay. Check remote access."
 
     const val RANK_REMOTE_DIRECT_HTTPS = 0
     const val RANK_REMOTE_DIRECT_HTTP = 1

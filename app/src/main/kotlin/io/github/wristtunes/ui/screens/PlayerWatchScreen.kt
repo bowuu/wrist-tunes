@@ -652,7 +652,7 @@ private fun NowPlayingPage(
                 WatchAudioOutput.Speaker -> Triple(
                     Icons.Rounded.Watch,
                     if (isAmbient) ambientDimIconTint else Color.White.copy(alpha = 0.80f),
-                    "Audio output: Watch"
+                    "Audio output: Speaker"
                 )
             }
             PlayerBottomIconButton(
@@ -707,8 +707,8 @@ private fun NowPlayingPage(
                     }
                 } else {
                     when (currentRatingState) {
-                        TrackRatingState.LIKED -> "Positively rated, tap to view or edit rating"
-                        TrackRatingState.DISLIKED -> "Negatively rated, tap to view or edit rating"
+                        TrackRatingState.LIKED -> "Liked, tap to edit rating"
+                        TrackRatingState.DISLIKED -> "Disliked, tap to edit rating"
                         TrackRatingState.UNRATED -> "Unrated, tap to rate track"
                     }
                 }

@@ -111,7 +111,7 @@ fun PlaylistsScreen(
                 is UiLoadState.Error -> item(key = "error") { ErrorStateItem(state.message, onAction = onRetry) }
                 is UiLoadState.Loaded -> {
                     if (sortedPlaylists.isEmpty()) {
-                        item(key = "empty") { EmptyStateItem("No audio playlists found.") }
+                        item(key = "empty") { EmptyStateItem("No playlists found.") }
                     } else {
                         items(sortedPlaylists, key = { it.ratingKey }) { playlist ->
                             val isPinned = playlist.ratingKey in pinnedKeys
@@ -744,7 +744,7 @@ fun TrackListScreen(
                         if (pagination.totalCount != null && pagination.totalCount > tracks.size) {
                             item(key = "pagination_hint") {
                                 Text(
-                                    text = "${FormatUtils.formatCount(tracks.size)}/${FormatUtils.formatCount(pagination.totalCount)} · Hold track",
+                                    text = "${FormatUtils.formatCount(tracks.size)}/${FormatUtils.formatCount(pagination.totalCount)} · Hold for menu",
                                     style = MaterialTheme.typography.bodyExtraSmall,
                                     color = WristTunesPalette.OnSurfaceMuted,
                                     textAlign = TextAlign.Center,
@@ -788,7 +788,7 @@ fun TrackListScreen(
 
                         if (pagination.isLoadingMore) {
                             item(key = "pagination_loading") {
-                                LoadingStateItem("Loading more...")
+                                LoadingStateItem("Loading more…")
                             }
                         } else if (pagination.loadMoreError != null) {
                             item(key = "pagination_error") {

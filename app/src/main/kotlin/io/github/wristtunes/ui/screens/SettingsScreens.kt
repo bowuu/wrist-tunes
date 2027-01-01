@@ -1325,7 +1325,7 @@ fun ServerSettingsScreen(
                         },
                         secondaryLabel = {
                             Text(
-                                text = "Refresh library list",
+                                text = "Check for new libraries",
                                 style = ListRowMetrics.SubtitleStyle,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -1520,7 +1520,7 @@ private fun RelayAlertCard(modifier: Modifier = Modifier) {
         )
         Spacer(modifier = Modifier.height(1.dp))
         Text(
-            text = "2 Mbps limit · Check forwarding",
+            text = "Slower 2 Mbps · Check remote access",
             style = MaterialTheme.typography.bodyExtraSmall,
             color = WristTunesPalette.OnSurfaceMuted,
             textAlign = TextAlign.Center,

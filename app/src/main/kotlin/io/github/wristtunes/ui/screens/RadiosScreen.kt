@@ -67,7 +67,7 @@ fun RadiosScreen(
                     },
                     secondaryLabel = {
                         Text(
-                            text = "Shuffled sonic mix",
+                            text = "Shuffled library mix",
                             style = ListRowMetrics.SubtitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -89,7 +89,7 @@ fun RadiosScreen(
 
             when (state) {
                 UiLoadState.Idle, UiLoadState.Loading -> item(key = "loading") {
-                    LoadingStateItem("Finding stations...")
+                    LoadingStateItem("Finding stations…")
                 }
                 is UiLoadState.Error -> item(key = "error") {
                     ErrorStateItem(

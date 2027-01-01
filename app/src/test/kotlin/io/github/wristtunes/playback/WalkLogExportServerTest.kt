@@ -27,8 +27,13 @@ class WalkLogExportServerTest {
     }
 
     @Test
-    fun `serves sanitized payload at matching nonce rejects wrong paths and methods and closes cleanly`() {
-        val samplePayload = "WristTunes Walk Log\nEvents (1, oldest first):\n  12:00:00.000 [NET] Switched LTE -> Wi-Fi"
+    fun `serves html viewer at nonce with copy button and escaped content raw text at raw suffix and 404 elsewhere`() {
+        val samplePayload = buildString {
+            appendLine("WristTunes Walk Log")
+            appendLine("Events (2, oldest first):")
+            appendLine("  12:00:00.000 [NET] Switched LTE -> Wi-Fi")
+            append("  12:00:01.000 [ERR] <script>alert(\"x\")</script> & 'quote'")
+        }
         val loopback = InetAddress.getByName("127.0.0.1")
         val server = WalkLogExportServer(
             bindAddress = loopback,
@@ -39,32 +44,84 @@ class WalkLogExportServerTest {
         try {
             assertEquals("http://127.0.0.1:${server.port}/log/abc12345", server.url)
 
-            val okConn = URI.create(server.url).toURL().openConnection() as HttpURLConnection
-            okConn.requestMethod = "GET"
-            okConn.connectTimeout = 2_000
-            okConn.readTimeout = 2_000
-            assertEquals(200, okConn.responseCode)
-            assertEquals("text/plain; charset=utf-8", okConn.getHeaderField("Content-Type"))
-            assertEquals("no-store", okConn.getHeaderField("Cache-Control"))
-            val body = okConn.inputStream.use { String(it.readBytes(), StandardCharsets.UTF_8) }
-            assertEquals(samplePayload, body)
-            okConn.disconnect()
+            // 1. HTML viewer at /log/<nonce>
+            val htmlConn = URI.create(server.url).toURL().openConnection() as HttpURLConnection
+            htmlConn.requestMethod = "GET"
+            htmlConn.connectTimeout = 2_000
+            htmlConn.readTimeout = 2_000
+            assertEquals(200, htmlConn.responseCode)
+            assertEquals("text/html; charset=utf-8", htmlConn.getHeaderField("Content-Type"))
+            assertEquals("no-store", htmlConn.getHeaderField("Cache-Control"))
+            assertEquals("nosniff", htmlConn.getHeaderField("X-Content-Type-Options"))
+            assertEquals("no-referrer", htmlConn.getHeaderField("Referrer-Policy"))
+            val csp = htmlConn.getHeaderField("Content-Security-Policy").orEmpty()
+            assertTrue(csp.contains("default-src 'none'"))
+            assertTrue(csp.contains("script-src 'nonce-"))
+            assertTrue(csp.contains("style-src 'nonce-"))
+            assertTrue(csp.contains("frame-ancestors 'none'"))
+            val htmlBody = htmlConn.inputStream.use { String(it.readBytes(), StandardCharsets.UTF_8) }
+            assertTrue(htmlBody.contains("Copy Walk Log"))
+            assertTrue(htmlBody.contains("execCommand('copy')"))
+            assertTrue(htmlBody.contains("Copied!"))
+            assertTrue(htmlBody.contains("href=\"/log/abc12345/raw\""))
+            assertTrue(htmlBody.contains("Raw Text"))
+            assertTrue(htmlBody.contains("Switched LTE -&gt; Wi-Fi"))
+            assertTrue(htmlBody.contains("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;quote&#39;"))
+            assertFalse(htmlBody.contains("<script>alert("))
+            assertFalse(htmlBody.contains("X-Plex-Token="))
+            htmlConn.disconnect()
 
-            val wrongPathConn = URI.create("http://127.0.0.1:${server.port}/log/wrong999")
-                .toURL().openConnection() as HttpURLConnection
-            wrongPathConn.requestMethod = "GET"
-            assertEquals(404, wrongPathConn.responseCode)
-            wrongPathConn.disconnect()
+            // 2. Plain text at /log/<nonce>/raw
+            val rawConn = URI.create("${server.url}/raw").toURL().openConnection() as HttpURLConnection
+            rawConn.requestMethod = "GET"
+            rawConn.connectTimeout = 2_000
+            rawConn.readTimeout = 2_000
+            assertEquals(200, rawConn.responseCode)
+            assertEquals("text/plain; charset=utf-8", rawConn.getHeaderField("Content-Type"))
+            assertEquals("no-store", rawConn.getHeaderField("Cache-Control"))
+            assertEquals("nosniff", rawConn.getHeaderField("X-Content-Type-Options"))
+            val rawBody = rawConn.inputStream.use { String(it.readBytes(), StandardCharsets.UTF_8) }
+            assertEquals(samplePayload, rawBody)
+            rawConn.disconnect()
 
-            val postConn = URI.create(server.url).toURL().openConnection() as HttpURLConnection
-            postConn.requestMethod = "POST"
-            assertEquals(404, postConn.responseCode)
-            postConn.disconnect()
+            // 3. Invalid paths and methods return 404
+            for (badPath in listOf(
+                "/log/wrong999",
+                "/log/wrong999/raw",
+                "/log/abc12345/other",
+                "/log/abc12345/",
+                "/log/abc12345?x=1",
+                "/"
+            )) {
+                val wrongPathConn = URI.create("http://127.0.0.1:${server.port}$badPath")
+                    .toURL().openConnection() as HttpURLConnection
+                wrongPathConn.requestMethod = "GET"
+                assertEquals("Expected 404 for $badPath", 404, wrongPathConn.responseCode)
+                wrongPathConn.disconnect()
+            }
+
+            val postHtmlConn = URI.create(server.url).toURL().openConnection() as HttpURLConnection
+            postHtmlConn.requestMethod = "POST"
+            assertEquals(404, postHtmlConn.responseCode)
+            postHtmlConn.disconnect()
+
+            val postRawConn = URI.create("${server.url}/raw").toURL().openConnection() as HttpURLConnection
+            postRawConn.requestMethod = "POST"
+            assertEquals(404, postRawConn.responseCode)
+            postRawConn.disconnect()
         } finally {
             server.close()
             server.awaitStopForTest(1_000L)
         }
         assertTrue(server.isClosed)
+    }
+
+    @Test
+    fun `escapeHtml escapes all five special HTML characters`() {
+        assertEquals(
+            "&amp;&lt;&gt;&quot;&#39;",
+            WalkLogExportServer.escapeHtml("&<>\"'")
+        )
     }
 
     @Test

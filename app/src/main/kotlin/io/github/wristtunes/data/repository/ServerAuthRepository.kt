@@ -70,7 +70,7 @@ class ServerAuthRepository(
                 throw cancelled
             } catch (httpErr: MediaServerApiException) {
                 if (httpErr.statusCode in TERMINAL_PIN_STATUS_CODES) {
-                    emit(PinPollState.Error("PIN expired or rejected (HTTP ${httpErr.statusCode}). Request a new code."))
+                    emit(PinPollState.Error("Link code expired or rejected (HTTP ${httpErr.statusCode}). Request a new code."))
                     return@flow
                 }
                 null
@@ -85,7 +85,7 @@ class ServerAuthRepository(
                 }
             }
         }
-        emit(PinPollState.Error("PIN expired before linking. Please request a new code."))
+        emit(PinPollState.Error("Link code expired. Request a new code."))
     }
 
     suspend fun discoverAndConnectBestServer(accountToken: String): ServerSelectionResult {
