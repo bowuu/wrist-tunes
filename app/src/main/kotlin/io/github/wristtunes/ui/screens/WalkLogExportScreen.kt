@@ -2,6 +2,7 @@ package io.github.wristtunes.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.runtime.Composable
@@ -28,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
@@ -40,16 +45,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
+import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.network.DataUsageSnapshot
 import io.github.wristtunes.data.network.NetworkTransport
+import io.github.wristtunes.data.network.WifiIpv4Lease
+import io.github.wristtunes.data.network.WifiNetworkBinder
 import io.github.wristtunes.playback.AudioOffloadRuntimeState
 import io.github.wristtunes.playback.DiagnosticEvent
 import io.github.wristtunes.playback.WalkLogExportFormatter
@@ -89,10 +99,15 @@ fun WalkLogExportScreen(
     val uiScope = rememberCoroutineScope()
 
     val serverRef = remember { AtomicReference<WalkLogExportServer?>(null) }
+    val wifiLeaseRef = remember { AtomicReference<WifiIpv4Lease?>(null) }
+    val wifiBinder = remember(context) { WifiNetworkBinder(context) }
     var status by remember { mutableStateOf(WalkLogExportStatus.STARTING) }
     var exportUrl by remember { mutableStateOf<String?>(null) }
     var restartToken by remember { mutableIntStateOf(0) }
+    val scrollState = rememberScrollState()
+    val focusRequester = remember { FocusRequester() }
 
+    val latestActiveTransport by rememberUpdatedState(activeTransport)
     val latestEndpointHealth by rememberUpdatedState(endpointHealth)
     val latestSettings by rememberUpdatedState(settings)
     val latestOffloadState by rememberUpdatedState(audioOffloadRuntimeState)
@@ -102,22 +117,34 @@ fun WalkLogExportScreen(
     val latestCacheBytes by rememberUpdatedState(streamCacheBytes)
     val latestEvents by rememberUpdatedState(recentEvents)
 
-    val isWifiActive = activeTransport == NetworkTransport.WIFI
-
-    LaunchedEffect(isWifiActive, restartToken) {
+    fun releaseSessionResources() {
         serverRef.getAndSet(null)?.close()
+        wifiLeaseRef.getAndSet(null)?.release()
+    }
+
+    // Keyed strictly on restartToken (not activeTransport) so Wear OS switching default network
+    // from BT-proxy to Wi-Fi after requestNetwork wakes the radio never restarts the HTTP server
+    // or rotates the QR URL mid-scan.
+    LaunchedEffect(restartToken) {
+        releaseSessionResources()
         exportUrl = null
-        if (!isWifiActive) {
+        status = WalkLogExportStatus.STARTING
+        scrollState.scrollTo(0)
+
+        val acquiredLease = wifiBinder.acquireLocalWifiIpv4(
+            timeoutMs = WifiNetworkBinder.DEFAULT_LOCAL_WIFI_TIMEOUT_MS
+        )
+        if (acquiredLease == null) {
             status = WalkLogExportStatus.NO_WIFI
             return@LaunchedEffect
         }
-        status = WalkLogExportStatus.STARTING
+        wifiLeaseRef.getAndSet(acquiredLease)?.release()
 
         val payload = WalkLogExportFormatter.formatWalkLogExport(
             versionName = BuildConfig.VERSION_NAME,
             versionCode = BuildConfig.VERSION_CODE,
             exportedAtMs = System.currentTimeMillis(),
-            activeTransport = activeTransport,
+            activeTransport = latestActiveTransport,
             endpointHealth = latestEndpointHealth,
             streamQualityLabel = latestSettings.streamQuality.label,
             audioOffloadSettingEnabled = latestSettings.audioOffloadEnabled,
@@ -130,15 +157,13 @@ fun WalkLogExportScreen(
         )
 
         val started = withContext(Dispatchers.IO) {
-            val wifiIp = WalkLogExportServer.findPrivateWifiIpv4(context)
-                ?: return@withContext null
             runCatching {
                 WalkLogExportServer(
-                    bindAddress = wifiIp,
+                    bindAddress = acquiredLease.address,
                     payload = payload,
                     onExpired = {
                         uiScope.launch {
-                            serverRef.set(null)
+                            releaseSessionResources()
                             exportUrl = null
                             status = WalkLogExportStatus.EXPIRED
                         }
@@ -148,21 +173,26 @@ fun WalkLogExportScreen(
         }
 
         if (started == null) {
-            val hasWifiIp = withContext(Dispatchers.IO) {
-                WalkLogExportServer.findPrivateWifiIpv4(context) != null
-            }
-            status = if (hasWifiIp) WalkLogExportStatus.ERROR else WalkLogExportStatus.NO_WIFI
+            releaseSessionResources()
+            status = WalkLogExportStatus.ERROR
         } else {
-            val previous = serverRef.getAndSet(started)
-            previous?.close()
+            serverRef.getAndSet(started)?.close()
             exportUrl = started.url
             status = WalkLogExportStatus.SERVING
         }
     }
 
+    LaunchedEffect(status) {
+        try {
+            focusRequester.requestFocus()
+        } catch (_: IllegalStateException) {
+            // Focus target not attached yet.
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
-            serverRef.getAndSet(null)?.close()
+            releaseSessionResources()
         }
     }
 
@@ -180,248 +210,315 @@ fun WalkLogExportScreen(
         }
     }
 
-    val qrCardSize = if (isCompactRound) 74.dp else 94.dp
-    val qrInnerPadding = if (isCompactRound) 3.dp else 4.dp
-    val qrTopPadding = if (isCompactRound) 40.dp else 42.dp
-    val urlFontSize = if (isCompactRound) 7.5.sp else 9.sp
-    val urlLineHeight = if (isCompactRound) 9.sp else 11.sp
+    val qrCardSize = if (isCompactRound) 72.dp else 82.dp
+    val qrInnerPadding = 3.dp
+    val qrTopPadding = if (isCompactRound) 28.dp else 32.dp
+    val qrBottomPadding = if (isCompactRound) 22.dp else 24.dp
+    val urlFontSize = if (isCompactRound) 7.5.sp else 8.5.sp
+    val urlLineHeight = if (isCompactRound) 9.sp else 10.sp
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-        contentAlignment = Alignment.Center
-    ) {
-        when (status) {
-            WalkLogExportStatus.STARTING -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    if (!isAmbient) {
-                        SmallIndeterminateSpinner(modifier = Modifier.size(22.dp))
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Starting Wi-Fi link…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = WristTunesPalette.OnSurfaceMuted,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2
-                    )
-                }
+    ScreenScaffold(scrollState = scrollState) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .rotaryScrollable(
+                    behavior = RotaryScrollableDefaults.behavior(scrollState),
+                    focusRequester = focusRequester
+                )
+                .focusRequester(focusRequester)
+                .focusable()
+                .verticalScroll(scrollState),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = if (status == WalkLogExportStatus.SERVING) {
+                Arrangement.Top
+            } else {
+                Arrangement.Center
             }
-
-            WalkLogExportStatus.SERVING -> {
-                val currentUrl = exportUrl.orEmpty()
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(
-                            start = if (isCompactRound) 10.dp else 16.dp,
-                            end = if (isCompactRound) 10.dp else 16.dp,
-                            top = qrTopPadding,
-                            bottom = if (isCompactRound) 10.dp else 12.dp
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    if (qrBitmap != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(qrCardSize)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White)
-                                .padding(qrInnerPadding),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                bitmap = qrBitmap,
-                                contentDescription = "Walk log QR code",
-                                filterQuality = FilterQuality.None,
-                                contentScale = ContentScale.FillBounds,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(if (isCompactRound) 3.dp else 4.dp))
-                    }
-                    Text(
-                        text = if (isCompactRound) "Same Wi-Fi · 3 min" else "Scan on same Wi-Fi · 3 min",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = WristTunesPalette.OnSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(1.dp))
-                    Text(
-                        text = currentUrl,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = urlFontSize,
-                        lineHeight = urlLineHeight,
-                        color = WristTunesPalette.OnSurfaceMuted,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+        ) {
+            when (status) {
+                WalkLogExportStatus.STARTING -> {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = if (isCompactRound) 4.dp else 10.dp)
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Button(
-                        onClick = {
-                            performWatchHaptic(view, isAmbient)
-                            serverRef.getAndSet(null)?.close()
-                            onClose()
-                        },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                        modifier = Modifier.height(if (isCompactRound) 32.dp else 36.dp),
-                        label = {
-                            Text(
-                                text = "Stop & Close",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
+                            .padding(horizontal = 16.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        if (!isAmbient) {
+                            SmallIndeterminateSpinner(modifier = Modifier.size(22.dp))
                         }
-                    )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Connecting to Wi-Fi…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WristTunesPalette.OnSurfaceMuted,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                performWatchHaptic(view, isAmbient)
+                                releaseSessionResources()
+                                onClose()
+                            },
+                            label = {
+                                Text(
+                                    text = "Close",
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(0.75f)
+                        )
+                    }
                 }
-            }
 
-            WalkLogExportStatus.NO_WIFI -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.WifiOff,
-                        contentDescription = null,
-                        tint = WristTunesPalette.OnSurfaceMuted,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Connect to Wi-Fi",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = WristTunesPalette.OnSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Join the same Wi-Fi as your phone to export.",
-                        style = MaterialTheme.typography.bodyExtraSmall,
-                        color = WristTunesPalette.OnSurfaceMuted,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    FilledTonalButton(
-                        onClick = {
-                            performWatchHaptic(view, isAmbient)
-                            onClose()
-                        },
-                        label = {
-                            Text(
-                                text = "Close",
-                                maxLines = 1,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(0.75f)
-                    )
+                WalkLogExportStatus.SERVING -> {
+                    val currentUrl = exportUrl.orEmpty()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = if (isCompactRound) 10.dp else 16.dp,
+                                end = if (isCompactRound) 10.dp else 16.dp,
+                                top = qrTopPadding,
+                                bottom = qrBottomPadding
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (qrBitmap != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(qrCardSize)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White)
+                                    .padding(qrInnerPadding),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = qrBitmap,
+                                    contentDescription = "Walk log QR code",
+                                    filterQuality = FilterQuality.None,
+                                    contentScale = ContentScale.FillBounds,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                        Text(
+                            text = if (isCompactRound) "Same Wi-Fi · 3 min" else "Scan on same Wi-Fi · 3 min",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WristTunesPalette.OnSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(1.dp))
+                        Text(
+                            text = currentUrl,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = urlFontSize,
+                            lineHeight = urlLineHeight,
+                            color = WristTunesPalette.OnSurfaceMuted,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (isCompactRound) 4.dp else 10.dp)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Button(
+                            onClick = {
+                                performWatchHaptic(view, isAmbient)
+                                releaseSessionResources()
+                                onClose()
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            modifier = Modifier.height(if (isCompactRound) 32.dp else 36.dp),
+                            label = {
+                                Text(
+                                    text = "Stop & Close",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        )
+                    }
                 }
-            }
 
-            WalkLogExportStatus.EXPIRED -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = "Link expired",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = WristTunesPalette.OnSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            performWatchHaptic(view, isAmbient)
-                            restartToken++
-                        },
-                        label = {
-                            Text(
-                                text = "Restart",
-                                maxLines = 1,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(0.75f)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FilledTonalButton(
-                        onClick = {
-                            performWatchHaptic(view, isAmbient)
-                            onClose()
-                        },
-                        label = {
-                            Text(
-                                text = "Close",
-                                maxLines = 1,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(0.75f)
-                    )
+                WalkLogExportStatus.NO_WIFI -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WifiOff,
+                            contentDescription = null,
+                            tint = WristTunesPalette.OnSurfaceMuted,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Connect to Wi-Fi",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = WristTunesPalette.OnSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Join the same Wi-Fi as your phone to export.",
+                            style = MaterialTheme.typography.bodyExtraSmall,
+                            color = WristTunesPalette.OnSurfaceMuted,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                performWatchHaptic(view, isAmbient)
+                                restartToken++
+                            },
+                            label = {
+                                Text(
+                                    text = "Retry",
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(0.75f)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                performWatchHaptic(view, isAmbient)
+                                releaseSessionResources()
+                                onClose()
+                            },
+                            label = {
+                                Text(
+                                    text = "Close",
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(0.75f)
+                        )
+                    }
                 }
-            }
 
-            WalkLogExportStatus.ERROR -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = "Couldn't start link",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = WristTunesPalette.Error,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    FilledTonalButton(
-                        onClick = {
-                            performWatchHaptic(view, isAmbient)
-                            onClose()
-                        },
-                        label = {
-                            Text(
-                                text = "Close",
-                                maxLines = 1,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(0.75f)
-                    )
+                WalkLogExportStatus.EXPIRED -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "Link expired",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = WristTunesPalette.OnSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                performWatchHaptic(view, isAmbient)
+                                restartToken++
+                            },
+                            label = {
+                                Text(
+                                    text = "Restart",
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(0.75f)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                performWatchHaptic(view, isAmbient)
+                                releaseSessionResources()
+                                onClose()
+                            },
+                            label = {
+                                Text(
+                                    text = "Close",
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(0.75f)
+                        )
+                    }
+                }
+
+                WalkLogExportStatus.ERROR -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "Couldn't start link",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = WristTunesPalette.Error,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                performWatchHaptic(view, isAmbient)
+                                restartToken++
+                            },
+                            label = {
+                                Text(
+                                    text = "Retry",
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(0.75f)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                performWatchHaptic(view, isAmbient)
+                                releaseSessionResources()
+                                onClose()
+                            },
+                            label = {
+                                Text(
+                                    text = "Close",
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(0.75f)
+                        )
+                    }
                 }
             }
         }

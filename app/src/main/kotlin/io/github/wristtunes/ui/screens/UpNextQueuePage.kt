@@ -425,13 +425,15 @@ internal fun UpNextQueuePage(
                         ) {
                             ButtonGroup(
                                 modifier = Modifier.fillMaxWidth(),
-                                spacing = 4.dp,
+                                spacing = 6.dp,
+                                expansionWidth = 8.dp,
                                 contentPadding = PaddingValues(horizontal = 4.dp)
                             ) {
                                 val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .minWidth(28.dp)
                                         .animateWidth(repeatInteraction)
                                         .height(38.dp)
                                         .clip(CircleShape)
@@ -468,6 +470,7 @@ internal fun UpNextQueuePage(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .minWidth(28.dp)
                                         .animateWidth(shuffleInteraction)
                                         .height(38.dp)
                                         .clip(CircleShape)
@@ -500,6 +503,7 @@ internal fun UpNextQueuePage(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .minWidth(28.dp)
                                         .animateWidth(downloadInteraction)
                                         .height(38.dp)
                                         .clip(CircleShape)
@@ -539,6 +543,7 @@ internal fun UpNextQueuePage(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .minWidth(28.dp)
                                         .animateWidth(sleepInteraction)
                                         .height(38.dp)
                                         .clip(CircleShape)

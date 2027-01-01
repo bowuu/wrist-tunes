@@ -147,11 +147,17 @@ internal class PlaybackLibraryCallback(
                     val current = player.getMediaItemAt(idx)
                     val uri = current.localConfiguration?.uri?.toString().orEmpty()
                     val isTranscode = MediaUrlBuilder.isUniversalTranscodeUrl(uri)
-                    val hasOffset = (current.mediaMetadata.extras?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L) > 0L
+                    val streamOffsetMs = current.mediaMetadata.extras
+                        ?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+                    val hasOffset = streamOffsetMs > 0L
                     if (isTranscode || hasOffset) {
                         val wasPlaying = player.playWhenReady
                         val metaDurationMs = current.mediaMetadata.extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
-                        val durationMs = PlaybackDurationResolver.resolveDurationMs(player.duration, metaDurationMs)
+                        val durationMs = PlaybackDurationResolver.resolveDurationMs(
+                            playerDurationMs = player.duration,
+                            metadataDurationMs = metaDurationMs,
+                            streamOffsetMs = streamOffsetMs
+                        )
                         val maxTranscodePos = if (durationMs > 2_000L) durationMs - 1_000L else requestedPosMs
                         val safeTargetMs = requestedPosMs.coerceAtMost(maxTranscodePos).coerceAtLeast(0L)
                         val (updatedItem, seekMs) = if (safeTargetMs < 1_000L) {

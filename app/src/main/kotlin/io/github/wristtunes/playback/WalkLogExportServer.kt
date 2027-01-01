@@ -2,6 +2,8 @@ package io.github.wristtunes.playback
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
 import java.io.BufferedOutputStream
 import java.io.Closeable
@@ -343,39 +345,53 @@ class WalkLogExportServer(
         }
 
         /**
-         * Resolves the watch's active private RFC1918 Wi-Fi IPv4 address.
-         * Returns null when Wi-Fi is not active or no private IPv4 address is bound.
+         * Extracts the first private RFC1918 IPv4 address from [linkProperties], or null if none.
          */
-        fun findPrivateWifiIpv4(context: Context): Inet4Address? {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return null
-            val active = cm.activeNetwork ?: return null
-            val caps = cm.getNetworkCapabilities(active) ?: return null
-            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null
-
-            val fromLinkProps = runCatching {
-                cm.getLinkProperties(active)?.linkAddresses
+        fun findPrivateWifiIpv4FromLinkProperties(linkProperties: LinkProperties?): Inet4Address? =
+            runCatching {
+                linkProperties?.linkAddresses
                     ?.mapNotNull { it.address as? Inet4Address }
                     ?.firstOrNull(::isPrivateRfc1918Ipv4)
             }.getOrNull()
-            if (fromLinkProps != null) return fromLinkProps
 
-            return runCatching {
-                val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
-                while (interfaces.hasMoreElements()) {
-                    val nif = interfaces.nextElement()
-                    if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
-                    if (!nif.name.startsWith("wlan", ignoreCase = true)) continue
-                    val addrs = nif.inetAddresses
-                    while (addrs.hasMoreElements()) {
-                        val addr = addrs.nextElement()
-                        if (addr is Inet4Address && isPrivateRfc1918Ipv4(addr)) {
-                            return@runCatching addr
-                        }
+        /**
+         * Scans active non-loopback `wlan*` interfaces for a private RFC1918 IPv4 address.
+         */
+        fun findPrivateWifiIpv4OnWlanInterface(): Inet4Address? = runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
+            while (interfaces.hasMoreElements()) {
+                val nif = interfaces.nextElement()
+                if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
+                if (!nif.name.startsWith("wlan", ignoreCase = true)) continue
+                val addrs = nif.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is Inet4Address && isPrivateRfc1918Ipv4(addr)) {
+                        return@runCatching addr
                     }
                 }
-                null
+            }
+            null
+        }.getOrNull()
+
+        /**
+         * Resolves the watch's private RFC1918 Wi-Fi IPv4 address from [wifiNetwork] (preferred,
+         * so Wear OS BT-proxy remaining the default active network does not hide an acquired Wi-Fi
+         * link) or from `ConnectivityManager.activeNetwork` when [wifiNetwork] is null.
+         */
+        fun findPrivateWifiIpv4(context: Context, wifiNetwork: Network? = null): Inet4Address? {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return null
+            val target = wifiNetwork ?: cm.activeNetwork ?: return null
+            val caps = cm.getNetworkCapabilities(target) ?: return null
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return null
+
+            val fromLinkProps = runCatching {
+                findPrivateWifiIpv4FromLinkProperties(cm.getLinkProperties(target))
             }.getOrNull()
+            if (fromLinkProps != null) return fromLinkProps
+
+            return findPrivateWifiIpv4OnWlanInterface()
         }
     }
 }

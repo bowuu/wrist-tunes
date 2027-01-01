@@ -12,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -39,10 +40,16 @@ class WifiNetworkBinderTest {
             requireValidated: Boolean,
             onAvailable: (WifiNetworkHandle) -> Unit,
             onUnavailable: () -> Unit
-        ) -> () -> Unit = { _, _, _, _ -> {} }
+        ) -> () -> Unit = { _, _, _, _ -> {} },
+        var onRequestLocalIpv4: (
+            timeoutMs: Long,
+            onIpv4Available: (Inet4Address) -> Unit,
+            onUnavailable: () -> Unit
+        ) -> () -> Unit = { _, _, _ -> {} }
     ) : WifiNetworkTransport {
         val activeChecks = AtomicInteger(0)
         val requestCalls = AtomicInteger(0)
+        val localIpv4RequestCalls = AtomicInteger(0)
         val lastRequireValidated = AtomicReference<Boolean?>(null)
         val lastTimeoutMs = AtomicReference<Long?>(null)
 
@@ -62,6 +69,16 @@ class WifiNetworkBinderTest {
             lastTimeoutMs.set(timeoutMs)
             lastRequireValidated.set(requireValidated)
             return onRequest(timeoutMs, requireValidated, onAvailable, onUnavailable)
+        }
+
+        override fun requestWifiLocalIpv4(
+            timeoutMs: Long,
+            onIpv4Available: (Inet4Address) -> Unit,
+            onUnavailable: () -> Unit
+        ): () -> Unit {
+            localIpv4RequestCalls.incrementAndGet()
+            lastTimeoutMs.set(timeoutMs)
+            return onRequestLocalIpv4(timeoutMs, onIpv4Available, onUnavailable)
         }
     }
 
@@ -224,5 +241,60 @@ class WifiNetworkBinderTest {
         job.cancel()
         delay(10)
         assertEquals(1, unregisterCalls.get())
+    }
+
+    @Test
+    fun `acquireLocalWifiIpv4 requests wifi even when active and releases lease idempotently`() = runTest {
+        val wifiIp = InetAddress.getByName("192.168.1.42") as Inet4Address
+        val unregisterCalls = AtomicInteger(0)
+        val transport = FakeWifiNetworkTransport(
+            activeSatisfied = true,
+            onRequestLocalIpv4 = { _, onIpv4Available, _ ->
+                onIpv4Available(wifiIp)
+                onIpv4Available(InetAddress.getByName("192.168.1.99") as Inet4Address)
+                val unregister: () -> Unit = { unregisterCalls.incrementAndGet() }
+                unregister
+            }
+        )
+        val binder = WifiNetworkBinder(transport)
+
+        val lease = binder.acquireLocalWifiIpv4(timeoutMs = 15_000L)
+        assertNotNull(lease)
+        lease!!
+        assertEquals(wifiIp, lease.address)
+        assertEquals(1, transport.localIpv4RequestCalls.get())
+        assertEquals(0, transport.activeChecks.get())
+        assertFalse(lease.isReleased)
+
+        lease.release()
+        lease.close()
+        assertTrue(lease.isReleased)
+        assertEquals(1, unregisterCalls.get())
+    }
+
+    @Test
+    fun `acquireLocalWifiIpv4 returns null and unregisters on timeout or cancel`() = runTest {
+        val timeoutUnregister = AtomicInteger(0)
+        val timeoutTransport = FakeWifiNetworkTransport(
+            onRequestLocalIpv4 = { _, _, _ ->
+                val unregister: () -> Unit = { timeoutUnregister.incrementAndGet() }
+                unregister
+            }
+        )
+        assertNull(WifiNetworkBinder(timeoutTransport).acquireLocalWifiIpv4(timeoutMs = 200L))
+        assertEquals(1, timeoutUnregister.get())
+
+        val cancelUnregister = AtomicInteger(0)
+        val cancelTransport = FakeWifiNetworkTransport(
+            onRequestLocalIpv4 = { _, _, _ ->
+                val unregister: () -> Unit = { cancelUnregister.incrementAndGet() }
+                unregister
+            }
+        )
+        val job = async { WifiNetworkBinder(cancelTransport).acquireLocalWifiIpv4(timeoutMs = 15_000L) }
+        testScheduler.runCurrent()
+        job.cancel()
+        delay(10)
+        assertEquals(1, cancelUnregister.get())
     }
 }

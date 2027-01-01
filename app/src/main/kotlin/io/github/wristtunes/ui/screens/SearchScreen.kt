@@ -87,7 +87,9 @@ fun SearchScreen(
 ) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
-    val buttonHeight = if (LocalConfiguration.current.screenWidthDp >= 210) 46.dp else 42.dp
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val isCompactRound = screenWidthDp < 200
+    val buttonHeight = if (screenWidthDp >= 210) 46.dp else 42.dp
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val voiceLauncher = rememberLauncherForActivityResult(
@@ -189,7 +191,8 @@ fun SearchScreen(
                 ButtonGroup(
                     modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
                         .padding(vertical = 2.dp),
-                    spacing = 6.dp,
+                    spacing = if (isCompactRound) 6.dp else 8.dp,
+                    expansionWidth = if (isCompactRound) 8.dp else 10.dp,
                     contentPadding = PaddingValues(horizontal = 4.dp)
                 ) {
                     FilledIconButton(
@@ -197,6 +200,7 @@ fun SearchScreen(
                         interactionSource = searchInteraction,
                         modifier = Modifier
                             .weight(1f)
+                            .minWidth(34.dp)
                             .animateWidth(searchInteraction)
                             .height(buttonHeight)
                     ) {
@@ -224,6 +228,7 @@ fun SearchScreen(
                         interactionSource = voiceInteraction,
                         modifier = Modifier
                             .weight(1f)
+                            .minWidth(34.dp)
                             .animateWidth(voiceInteraction)
                             .height(buttonHeight)
                     ) {
@@ -240,6 +245,7 @@ fun SearchScreen(
                             interactionSource = clearInteraction,
                             modifier = Modifier
                                 .weight(1f)
+                                .minWidth(34.dp)
                                 .animateWidth(clearInteraction)
                                 .height(buttonHeight)
                         ) {

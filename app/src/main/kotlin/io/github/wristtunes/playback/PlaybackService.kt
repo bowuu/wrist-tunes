@@ -684,6 +684,17 @@ class PlaybackService : MediaLibraryService() {
                     updateIdleStopSchedule()
                     return
                 }
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && mediaItem != null) {
+                    val cleared = clearTranscodeOffset(mediaItem)
+                    if (cleared !== mediaItem) {
+                        val idx = player.currentMediaItemIndex
+                        val wasPlaying = player.playWhenReady
+                        player.replaceMediaItem(idx, cleared)
+                        player.seekTo(idx, 0L)
+                        player.prepare()
+                        if (wasPlaying) player.play() else player.pause()
+                    }
+                }
                 if (mediaItem?.mediaId != failoverMediaId) {
                     failoverJob?.cancel()
                     failoverJob = null
@@ -773,7 +784,8 @@ class PlaybackService : MediaLibraryService() {
                 // triggering a wasteful transcode/direct fallback on the last few seconds.
                 val currentPosMs = currentEffectivePositionMs(player)
                 val metaDurationMs = extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
-                if (PlaybackServiceHelpers.isNearEndOfTrack(currentPosMs, player.duration, metaDurationMs)) {
+                val streamOffsetMs = extras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+                if (PlaybackServiceHelpers.isNearEndOfTrack(currentPosMs, player.duration, metaDurationMs, streamOffsetMs)) {
                     recordDiagError(PlaybackRecoveryBranch.NEAR_EOF_ADVANCE, httpStatus, error.errorCodeName)
                     Log.w(
                         TAG,
@@ -1570,11 +1582,18 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun currentEffectivePositionMs(exoPlayer: ExoPlayer): Long {
-        val streamOffsetMs = exoPlayer.currentMediaItem?.mediaMetadata?.extras
-            ?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+        val extras = exoPlayer.currentMediaItem?.mediaMetadata?.extras
+        val streamOffsetMs = extras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+        val metaDurationMs = extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
+        val fullDurationMs = PlaybackDurationResolver.resolveDurationMs(
+            playerDurationMs = exoPlayer.duration,
+            metadataDurationMs = metaDurationMs,
+            streamOffsetMs = streamOffsetMs
+        )
         return PlaybackPositionResolver.effectivePositionMs(
             playerPositionMs = exoPlayer.currentPosition,
-            streamOffsetMs = streamOffsetMs
+            streamOffsetMs = streamOffsetMs,
+            durationMs = fullDurationMs
         )
     }
 
@@ -1691,11 +1710,14 @@ class PlaybackService : MediaLibraryService() {
             cancelLookaheadPreCache()
             return
         }
-        val metaDurationMs = current.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
+        val currentExtras = current.mediaMetadata.extras
+        val metaDurationMs = currentExtras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L
+        val streamOffsetMs = currentExtras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
         val delayToFullMs = LookaheadPreCachePolicy.delayBeforeFullLookaheadMs(
             positionMs = currentEffectivePositionMs(player),
             playerDurationMs = player.duration,
-            metadataDurationMs = metaDurationMs
+            metadataDurationMs = metaDurationMs,
+            streamOffsetMs = streamOffsetMs
         )
         preCacheController.schedule(
             mediaId = current.mediaId,
@@ -1929,9 +1951,13 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem ?: return
         val ratingKey = item.mediaId.takeIf { it.isNotBlank() } ?: return
         val timeMs = currentEffectivePositionMs(player)
-        val durationMs = (player.duration.takeIf { it > 0L }
-            ?: item.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L)
-            ?: 0L).coerceAtLeast(0L)
+        val itemExtras = item.mediaMetadata.extras
+        val streamOffsetMs = itemExtras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+        val durationMs = PlaybackDurationResolver.resolveDurationMs(
+            playerDurationMs = player.duration,
+            metadataDurationMs = itemExtras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L,
+            streamOffsetMs = streamOffsetMs
+        )
         app.container.appScope.launch {
             try {
                 authRepository.executeWithFailover { url, token ->
@@ -1979,9 +2005,13 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem ?: return
         val ratingKey = item.mediaId.takeIf { it.isNotBlank() } ?: return
         if (scrobbledMediaKey == ratingKey) return
-        val durationMs = player.duration.takeIf { it > 0L }
-            ?: item.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L)
-            ?: 0L
+        val itemExtras = item.mediaMetadata.extras
+        val streamOffsetMs = itemExtras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+        val durationMs = PlaybackDurationResolver.resolveDurationMs(
+            playerDurationMs = player.duration,
+            metadataDurationMs = itemExtras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L,
+            streamOffsetMs = streamOffsetMs
+        )
         val waitMs = ScrobbleCompletionTracker.remainingMsUntilThreshold(
             positionMs = currentEffectivePositionMs(player),
             durationMs = durationMs
@@ -2007,9 +2037,13 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem ?: return
         val ratingKey = item.mediaId.takeIf { it.isNotBlank() } ?: return
         if (scrobbledMediaKey == ratingKey) return
-        val durationMs = player.duration.takeIf { it > 0L }
-            ?: item.mediaMetadata.extras?.getLong(EXTRA_DURATION_MS, 0L)
-            ?: 0L
+        val itemExtras = item.mediaMetadata.extras
+        val streamOffsetMs = itemExtras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+        val durationMs = PlaybackDurationResolver.resolveDurationMs(
+            playerDurationMs = player.duration,
+            metadataDurationMs = itemExtras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L,
+            streamOffsetMs = streamOffsetMs
+        )
         val positionMs = currentEffectivePositionMs(player)
         if (!ScrobbleCompletionTracker.shouldScrobble(positionMs, durationMs, ended)) return
         scrobbledMediaKey = ratingKey

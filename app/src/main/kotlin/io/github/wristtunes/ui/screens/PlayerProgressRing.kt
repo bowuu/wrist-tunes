@@ -476,11 +476,11 @@ internal fun PlayerCircularPlayButton(
 }
 
 private const val MINIMAL_RING_STROKE_MULTIPLIER = 1.28f
-private const val WAVE_RING_STROKE_MULTIPLIER = 0.72f
+private const val WAVE_RING_STROKE_MULTIPLIER = 0.68f
 private const val WAVE_RING_CYCLES = 10
-private const val WAVE_RING_AMPLITUDE_DP = 1.75f
-private const val WAVE_RING_STEP_DEG = 2f
-private const val WAVE_RING_TAPER_DEG = 4f
+private const val WAVE_RING_AMPLITUDE_DP = 1.6f
+private const val WAVE_RING_STEP_DEG = 1f
+private const val WAVE_RING_TAPER_DEG = 18f
 private const val WAVE_AMP_ANIMATION_MS = 260
 
 @Composable
@@ -664,15 +664,25 @@ private fun PlayerProgressRingCanvas(
                             style = Stroke(width = waveStroke, cap = StrokeCap.Round)
                         )
                     } else {
-                        val taperSpan = minOf(WAVE_RING_TAPER_DEG, playedSweepDeg * 0.25f)
+                        val taperSpan = minOf(WAVE_RING_TAPER_DEG, playedSweepDeg * 0.45f)
                         wavePath.reset()
                         var deg = 0f
                         var firstPoint = true
-                        while (deg <= playedSweepDeg) {
+                        while (true) {
                             val clampedDeg = deg.coerceAtMost(playedSweepDeg)
                             val theta = (-90.0 + clampedDeg) * PI / 180.0
-                            val startEnv = if (taperSpan > 0f) (clampedDeg / taperSpan).coerceIn(0f, 1f) else 1f
-                            val endEnv = if (taperSpan > 0f) ((playedSweepDeg - clampedDeg) / taperSpan).coerceIn(0f, 1f) else 1f
+                            val startEnv = if (taperSpan > 0f) {
+                                val t = (clampedDeg / taperSpan).coerceIn(0f, 1f)
+                                0.5f * (1f - cos(PI * t).toFloat())
+                            } else {
+                                1f
+                            }
+                            val endEnv = if (taperSpan > 0f) {
+                                val t = ((playedSweepDeg - clampedDeg) / taperSpan).coerceIn(0f, 1f)
+                                0.5f * (1f - cos(PI * t).toFloat())
+                            } else {
+                                1f
+                            }
                             val env = minOf(startEnv, endEnv)
                             val waveAngle = (clampedDeg / 360.0) * 2.0 * PI * WAVE_RING_CYCLES
                             val r = ringRadius + (effectiveAmpPx * env * sin(waveAngle)).toFloat()
@@ -685,7 +695,7 @@ private fun PlayerProgressRingCanvas(
                                 wavePath.lineTo(px, py)
                             }
                             if (clampedDeg >= playedSweepDeg) break
-                            deg = (deg + WAVE_RING_STEP_DEG).coerceAtMost(playedSweepDeg)
+                            deg += WAVE_RING_STEP_DEG
                         }
                         drawPath(
                             path = wavePath,

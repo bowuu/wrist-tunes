@@ -430,9 +430,14 @@ object LookaheadPreCachePolicy {
     fun delayBeforeFullLookaheadMs(
         positionMs: Long,
         playerDurationMs: Long,
-        metadataDurationMs: Long
+        metadataDurationMs: Long,
+        streamOffsetMs: Long = 0L
     ): Long? {
-        val effectiveDuration = PlaybackDurationResolver.resolveDurationMs(playerDurationMs, metadataDurationMs)
+        val effectiveDuration = PlaybackDurationResolver.resolveDurationMs(
+            playerDurationMs = playerDurationMs,
+            metadataDurationMs = metadataDurationMs,
+            streamOffsetMs = streamOffsetMs
+        )
         if (effectiveDuration <= 0L) return null
         val safePos = positionMs.coerceAtLeast(0L)
         return (effectiveDuration - safePos - END_LOOKAHEAD_WINDOW_MS).coerceAtLeast(0L)

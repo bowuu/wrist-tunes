@@ -2,14 +2,17 @@ package io.github.wristtunes.data.network
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import io.github.wristtunes.playback.WalkLogExportServer
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.ConnectionPool
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,6 +40,42 @@ internal interface WifiNetworkTransport {
         onAvailable: (WifiNetworkHandle) -> Unit,
         onUnavailable: () -> Unit
     ): () -> Unit
+    fun requestWifiLocalIpv4(
+        timeoutMs: Long,
+        onIpv4Available: (Inet4Address) -> Unit,
+        onUnavailable: () -> Unit
+    ): () -> Unit = { }
+}
+
+/**
+ * Holds a live `TRANSPORT_WIFI` [ConnectivityManager.NetworkCallback] lease keeping the watch's
+ * Wi-Fi radio awake while a local LAN server (such as the Walk Log QR export server) is open,
+ * even when Bluetooth proxy remains the default active network.
+ *
+ * Calling [close] or [release] is idempotent and immediately unregisters the callback so Wear OS
+ * can put Wi-Fi back to sleep.
+ */
+class WifiIpv4Lease internal constructor(
+    val address: Inet4Address,
+    private val onUnregister: () -> Unit
+) : AutoCloseable {
+    private val released = AtomicBoolean(false)
+
+    val isReleased: Boolean
+        get() = released.get()
+
+    fun release() {
+        if (!released.compareAndSet(false, true)) return
+        try {
+            onUnregister()
+        } catch (_: IllegalArgumentException) {
+            // Already unregistered by ConnectivityManager.
+        } catch (_: RuntimeException) {
+            // Guard against platform binder failures during teardown.
+        }
+    }
+
+    override fun close() = release()
 }
 
 /**
@@ -196,8 +235,97 @@ class WifiNetworkBinder internal constructor(
         return lease
     }
 
+    /**
+     * Explicitly requests a `TRANSPORT_WIFI` network and waits until it exposes a private
+     * RFC1918 IPv4 address via `LinkProperties` (or `wlan*` interface fallback).
+     *
+     * Unlike [acquire], this always registers and returns a live [WifiIpv4Lease] even if Wi-Fi
+     * is already connected so Wear OS does not sleep the radio mid-export, and works while
+     * Bluetooth proxy remains `ConnectivityManager.activeNetwork`.
+     */
+    suspend fun acquireLocalWifiIpv4(
+        timeoutMs: Long = DEFAULT_LOCAL_WIFI_TIMEOUT_MS
+    ): WifiIpv4Lease? {
+        if (timeoutMs <= 0L) return null
+
+        val pendingLease = AtomicReference<WifiIpv4Lease?>(null)
+        val lease = withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine<WifiIpv4Lease?> { cont ->
+                val resumed = AtomicBoolean(false)
+                val unregistered = AtomicBoolean(false)
+                val unregisterRef = AtomicReference<(() -> Unit)?>(null)
+
+                fun safeUnregister() {
+                    if (!unregistered.compareAndSet(false, true)) return
+                    val fn = unregisterRef.get() ?: return
+                    try {
+                        fn()
+                    } catch (_: IllegalArgumentException) {
+                        // Already unregistered by ConnectivityManager.
+                    } catch (_: RuntimeException) {
+                        // Guard against platform binder failures during teardown.
+                    }
+                }
+
+                val cancelRequest = transport.requestWifiLocalIpv4(
+                    timeoutMs = timeoutMs,
+                    onIpv4Available = { ipv4 ->
+                        if (!resumed.compareAndSet(false, true)) return@requestWifiLocalIpv4
+                        val created = WifiIpv4Lease(
+                            address = ipv4,
+                            onUnregister = ::safeUnregister
+                        )
+                        pendingLease.set(created)
+                        if (cont.isActive) {
+                            cont.resume(created)
+                        } else {
+                            pendingLease.compareAndSet(created, null)
+                            created.release()
+                        }
+                    },
+                    onUnavailable = {
+                        if (!resumed.compareAndSet(false, true)) return@requestWifiLocalIpv4
+                        safeUnregister()
+                        if (cont.isActive) {
+                            cont.resume(null)
+                        }
+                    }
+                )
+                unregisterRef.set(cancelRequest)
+
+                cont.invokeOnCancellation {
+                    val orphaned = pendingLease.getAndSet(null)
+                    if (orphaned != null) {
+                        orphaned.release()
+                    } else if (!resumed.get()) {
+                        safeUnregister()
+                    }
+                }
+
+                // Handle synchronous onUnavailable / cancellation firing before unregisterRef was set.
+                if (unregistered.get()) {
+                    try {
+                        cancelRequest()
+                    } catch (_: IllegalArgumentException) {
+                        // Already unregistered by ConnectivityManager.
+                    } catch (_: RuntimeException) {
+                        // Guard against platform binder failures during teardown.
+                    }
+                }
+            }
+        }
+
+        if (lease == null) {
+            pendingLease.getAndSet(null)?.release()
+            return null
+        }
+        pendingLease.compareAndSet(lease, null)
+        return lease
+    }
+
     companion object {
         const val DEFAULT_ACQUIRE_TIMEOUT_MS = 10_000L
+        const val DEFAULT_LOCAL_WIFI_TIMEOUT_MS = 15_000L
         private const val DEFAULT_MAX_IDLE_CONNECTIONS = 1
         private const val DEFAULT_KEEP_ALIVE_SECONDS = 30L
     }
@@ -256,6 +384,69 @@ private class AndroidWifiNetworkTransport(
                 networkCapabilities: NetworkCapabilities
             ) {
                 maybeDeliver(network, networkCapabilities)
+            }
+
+            override fun onUnavailable() {
+                onUnavailable()
+            }
+        }
+
+        val noop: () -> Unit = {}
+        return try {
+            cm.requestNetwork(
+                request,
+                callback,
+                timeoutMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            )
+            val unregister: () -> Unit = { cm.unregisterNetworkCallback(callback) }
+            unregister
+        } catch (_: SecurityException) {
+            onUnavailable()
+            noop
+        } catch (_: RuntimeException) {
+            onUnavailable()
+            noop
+        }
+    }
+
+    override fun requestWifiLocalIpv4(
+        timeoutMs: Long,
+        onIpv4Available: (Inet4Address) -> Unit,
+        onUnavailable: () -> Unit
+    ): () -> Unit {
+        val cm = connectivityManager ?: run {
+            onUnavailable()
+            return {}
+        }
+
+        // Request TRANSPORT_WIFI without requiring NET_CAPABILITY_INTERNET or VALIDATED so LAN-only
+        // Wi-Fi routers work; RFC1918 filtering ensures only private LAN IPv4 addresses are accepted.
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private fun maybeDeliver(network: Network, linkProperties: LinkProperties?) {
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                if (caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return
+                val ipv4 = WalkLogExportServer.findPrivateWifiIpv4FromLinkProperties(linkProperties)
+                    ?: runCatching {
+                        WalkLogExportServer.findPrivateWifiIpv4FromLinkProperties(cm.getLinkProperties(network))
+                    }.getOrNull()
+                    ?: WalkLogExportServer.findPrivateWifiIpv4OnWlanInterface()
+                if (ipv4 != null) {
+                    onIpv4Available(ipv4)
+                }
+            }
+
+            override fun onAvailable(network: Network) {
+                // DHCP IPv4 assignment may arrive slightly later in onLinkPropertiesChanged; wait
+                // for a valid RFC1918 address rather than failing early on null LinkProperties.
+                maybeDeliver(network, null)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                maybeDeliver(network, linkProperties)
             }
 
             override fun onUnavailable() {

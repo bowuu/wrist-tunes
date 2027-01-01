@@ -372,9 +372,14 @@ internal object PlaybackServiceHelpers {
     fun isNearEndOfTrack(
         positionMs: Long,
         playerDurationMs: Long,
-        metadataDurationMs: Long
+        metadataDurationMs: Long,
+        streamOffsetMs: Long = 0L
     ): Boolean {
-        val effectiveDuration = PlaybackDurationResolver.resolveDurationMs(playerDurationMs, metadataDurationMs)
+        val effectiveDuration = PlaybackDurationResolver.resolveDurationMs(
+            playerDurationMs = playerDurationMs,
+            metadataDurationMs = metadataDurationMs,
+            streamOffsetMs = streamOffsetMs
+        )
         if (effectiveDuration <= 0L) return false
         val safePos = positionMs.coerceAtLeast(0L)
         return safePos >= (effectiveDuration - NEAR_EOF_TOLERANCE_MS) ||

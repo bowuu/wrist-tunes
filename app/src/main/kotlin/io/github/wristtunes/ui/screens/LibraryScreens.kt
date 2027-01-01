@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -240,13 +241,15 @@ fun AlbumsScreen(
                     } else {
                         if (hasActionRow) {
                             item(key = "album_actions") {
+                                val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
                                 val shuffleInteraction = remember { MutableInteractionSource() }
                                 val playInteraction = remember { MutableInteractionSource() }
                                 ButtonGroup(
                                     modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
                                         .padding(vertical = 2.dp),
-                                    spacing = 6.dp,
-                                    contentPadding = PaddingValues(horizontal = 4.dp)
+                                    spacing = if (isCompactRound) 6.dp else 8.dp,
+                                    expansionWidth = if (isCompactRound) 8.dp else 10.dp,
+                                    contentPadding = PaddingValues(horizontal = if (isCompactRound) 4.dp else 8.dp)
                                 ) {
                                     if (onShuffleCollection != null) {
                                         FilledIconButton(
@@ -254,6 +257,7 @@ fun AlbumsScreen(
                                             interactionSource = shuffleInteraction,
                                             modifier = Modifier
                                                 .weight(1.35f)
+                                                .minWidth(72.dp)
                                                 .animateWidth(shuffleInteraction)
                                                 .height(44.dp)
                                         ) {
@@ -281,6 +285,7 @@ fun AlbumsScreen(
                                             interactionSource = playInteraction,
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .minWidth(42.dp)
                                                 .animateWidth(playInteraction)
                                                 .height(44.dp)
                                         ) {
@@ -623,25 +628,34 @@ fun TrackListScreen(
                         item(key = "empty") { EmptyStateItem("No tracks found.") }
                     } else {
                         item(key = "track_actions") {
+                            val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
+                            val buttonSize = if (isCompactRound) 46.dp else 52.dp
                             val showDownloadAction = !isOfflineMode && onDownloadAll != null
                             val allLoadedDownloaded = isCollectionSynced ||
                                 (tracks.isNotEmpty() && tracks.all { it.ratingKey in downloadedKeys || it.isOfflineAvailable })
                             val shuffleInteraction = remember { MutableInteractionSource() }
                             val playInteraction = remember { MutableInteractionSource() }
                             val downloadInteraction = remember { MutableInteractionSource() }
+                            val horizontalPadding = if (showDownloadAction) {
+                                if (isCompactRound) 6.dp else 12.dp
+                            } else {
+                                if (isCompactRound) 20.dp else 32.dp
+                            }
                             ButtonGroup(
                                 modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
                                     .padding(vertical = 2.dp),
-                                spacing = 6.dp,
-                                contentPadding = PaddingValues(horizontal = 4.dp)
+                                spacing = if (isCompactRound) 8.dp else 10.dp,
+                                expansionWidth = if (isCompactRound) 8.dp else 10.dp,
+                                contentPadding = PaddingValues(horizontal = horizontalPadding)
                             ) {
                                 FilledIconButton(
                                     onClick = { onShufflePlay(tracks) },
                                     interactionSource = shuffleInteraction,
                                     modifier = Modifier
-                                        .weight(1.15f)
+                                        .weight(1f)
+                                        .minWidth(34.dp)
                                         .animateWidth(shuffleInteraction)
-                                        .height(46.dp)
+                                        .height(buttonSize)
                                 ) {
                                     Icon(
                                         imageVector = PlayerIcons.Shuffle,
@@ -654,8 +668,9 @@ fun TrackListScreen(
                                     interactionSource = playInteraction,
                                     modifier = Modifier
                                         .weight(1f)
+                                        .minWidth(34.dp)
                                         .animateWidth(playInteraction)
-                                        .height(46.dp)
+                                        .height(buttonSize)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
@@ -667,8 +682,9 @@ fun TrackListScreen(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
+                                            .minWidth(34.dp)
                                             .animateWidth(downloadInteraction)
-                                            .height(46.dp),
+                                            .height(buttonSize),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         FilledTonalIconButton(
@@ -704,7 +720,7 @@ fun TrackListScreen(
                                         if (downloadState.isDownloading) {
                                             SmallCircularProgress(
                                                 progress = downloadState.activeProgress,
-                                                modifier = Modifier.size(46.dp)
+                                                modifier = Modifier.fillMaxSize()
                                             )
                                         }
                                     }

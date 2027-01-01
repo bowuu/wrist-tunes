@@ -1075,12 +1075,14 @@ private fun TrackRatingControlCard(
 
                 ButtonGroup(
                     modifier = Modifier.fillMaxWidth(),
-                    spacing = 4.dp,
+                    spacing = 6.dp,
+                    expansionWidth = 8.dp,
                     contentPadding = PaddingValues(horizontal = 2.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .minWidth(36.dp)
                             .animateWidth(minusInteraction)
                             .height(34.dp)
                             .clip(RoundedCornerShape(50))
@@ -1114,7 +1116,8 @@ private fun TrackRatingControlCard(
                     }
                     Box(
                         modifier = Modifier
-                            .weight(0.7f)
+                            .weight(0.75f)
+                            .minWidth(28.dp)
                             .animateWidth(clearInteraction)
                             .height(34.dp)
                             .clip(CircleShape)
@@ -1144,6 +1147,7 @@ private fun TrackRatingControlCard(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .minWidth(36.dp)
                             .animateWidth(plusInteraction)
                             .height(34.dp)
                             .clip(RoundedCornerShape(50))
