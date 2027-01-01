@@ -1,5 +1,9 @@
 package io.github.wristtunes.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -45,6 +49,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.wear.compose.foundation.rotary.RotaryScrollableDefaults
 import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.Button
@@ -92,8 +99,11 @@ fun WalkLogExportScreen(
     recentEvents: List<DiagnosticEvent>,
     onClose: () -> Unit
 ) {
-    val context = LocalContext.current.applicationContext
+    val hostContext = LocalContext.current
+    val context = hostContext.applicationContext
+    val activity = remember(hostContext) { hostContext.findActivity() }
     val view = LocalView.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isAmbient = rememberIsAmbient()
     val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
     val uiScope = rememberCoroutineScope()
@@ -202,10 +212,19 @@ fun WalkLogExportScreen(
         }
     }
 
-    val keepScreenOn = status == WalkLogExportStatus.SERVING && qrBitmap != null
-    DisposableEffect(view, keepScreenOn) {
-        view.keepScreenOn = keepScreenOn
+    val keepScreenOn = status == WalkLogExportStatus.SERVING &&
+        qrBitmap != null &&
+        lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    DisposableEffect(activity, view, keepScreenOn) {
+        val window = activity?.window
+        if (keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            view.keepScreenOn = false
+        }
         onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             view.keepScreenOn = false
         }
     }
@@ -523,4 +542,10 @@ fun WalkLogExportScreen(
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

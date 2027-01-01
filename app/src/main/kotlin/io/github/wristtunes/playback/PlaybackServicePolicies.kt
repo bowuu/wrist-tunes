@@ -1,8 +1,10 @@
 package io.github.wristtunes.playback
 
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -412,5 +414,71 @@ internal object PlaybackServiceHelpers {
             errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
             errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+    }
+}
+
+/**
+ * Pure policy mapping ExoPlayer playback state to the minimum required Media3 wake mode.
+ * Drops strictly to [C.WAKE_MODE_NONE] whenever paused, suppressed, idle, ended, errored, or
+ * waiting for a remote network that is currently unavailable so CPU/Wi-Fi locks never leak overnight.
+ */
+internal object PlaybackWakeModePolicy {
+    fun resolveWakeMode(
+        isPlaying: Boolean,
+        playWhenReady: Boolean,
+        playbackState: Int,
+        isRemote: Boolean,
+        hasRetryableNetwork: Boolean = true
+    ): Int {
+        val activelyBuffering = playWhenReady &&
+            playbackState == Player.STATE_BUFFERING &&
+            (!isRemote || hasRetryableNetwork)
+        val activelyStreaming = isPlaying || activelyBuffering
+        return when {
+            !activelyStreaming -> C.WAKE_MODE_NONE
+            isRemote -> C.WAKE_MODE_NETWORK
+            else -> C.WAKE_MODE_LOCAL
+        }
+    }
+}
+
+/**
+ * Controls when [PlaybackService] stays alive vs. releases foreground and shuts down after an
+ * idle pause or task removal so short walk pauses remain instant-resume without draining overnight.
+ */
+internal object PlaybackIdlePolicy {
+    const val IDLE_STOP_DELAY_MS = 15L * 60L * 1_000L
+
+    fun shouldStayActive(
+        isPlaying: Boolean,
+        playWhenReady: Boolean,
+        playbackState: Int,
+        isRemote: Boolean,
+        hasRetryableNetwork: Boolean = true
+    ): Boolean {
+        if (isPlaying) return true
+        return playWhenReady &&
+            playbackState == Player.STATE_BUFFERING &&
+            (!isRemote || hasRetryableNetwork)
+    }
+
+    fun shouldStopOnTaskRemoved(
+        isPlaying: Boolean,
+        playWhenReady: Boolean,
+        playbackState: Int,
+        mediaItemCount: Int,
+        isRemote: Boolean,
+        hasRetryableNetwork: Boolean = true
+    ): Boolean {
+        if (mediaItemCount <= 0 || playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+            return true
+        }
+        return !shouldStayActive(
+            isPlaying = isPlaying,
+            playWhenReady = playWhenReady,
+            playbackState = playbackState,
+            isRemote = isRemote,
+            hasRetryableNetwork = hasRetryableNetwork
+        )
     }
 }

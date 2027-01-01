@@ -3,15 +3,22 @@ package io.github.wristtunes.ui.util
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+enum class QueueScrollDirection {
+    NONE,
+    UP,
+    DOWN
+}
+
 /**
- * Pure math helpers for navigating long Up Next queues (e.g., 1,000+ track shuffled playlists)
- * on round Wear OS displays without bogging down the watch CPU/GPU.
+ * Pure math helpers for navigating Up Next queues on round Wear OS displays without bogging
+ * down the watch CPU/GPU.
  */
 object QueueScrollHelper {
     const val QUICK_SCROLL_THRESHOLD = 40
     const val ROTARY_BOOST_THRESHOLD = 15
     const val SCROLL_TO_TOP_THRESHOLD = 15
     const val SCROLL_TO_TOP_MIN_INDEX_OFFSET = 3
+    const val SCROLL_TO_BOTTOM_MIN_REMAINING = 3
     const val MAX_EVENT_EXTRA_DELTA_PX = 240f
     const val MAX_FRAME_EXTRA_DELTA_PX = 360f
     const val MIN_ARC_SWEEP_DEG = 10f
@@ -77,20 +84,46 @@ object QueueScrollHelper {
         (queueSize / 40).coerceAtLeast(1)
 
     /**
-     * Shows the floating scroll-to-top button only on long queues, away from the header,
-     * during/right after scrolling, and never while the right-edge scrub pill is visible.
+     * Shows the floating scroll-to-top button only on scrollable queues, when scrolling UP,
+     * away from the top edge, and never while the right-edge scrub pill is visible.
      */
     fun shouldShowScrollToTop(
         queueSize: Int,
         centerItemIndex: Int,
         headerItemsCount: Int,
         isScrubbing: Boolean,
-        isRecentlyScrolling: Boolean
+        isRecentlyScrolling: Boolean,
+        scrollDirection: QueueScrollDirection = QueueScrollDirection.UP,
+        canScrollBackward: Boolean = true
     ): Boolean =
         queueSize >= SCROLL_TO_TOP_THRESHOLD &&
             !isScrubbing &&
             isRecentlyScrolling &&
+            scrollDirection == QueueScrollDirection.UP &&
+            canScrollBackward &&
             centerItemIndex >= headerItemsCount + SCROLL_TO_TOP_MIN_INDEX_OFFSET
+
+    /**
+     * Shows the floating scroll-to-bottom button only on scrollable queues, when scrolling DOWN,
+     * away from the bottom edge, and never simultaneously with scroll-to-top or scrubbing.
+     */
+    fun shouldShowScrollToBottom(
+        queueSize: Int,
+        centerItemIndex: Int,
+        headerItemsCount: Int,
+        isScrubbing: Boolean,
+        isRecentlyScrolling: Boolean,
+        scrollDirection: QueueScrollDirection,
+        canScrollForward: Boolean
+    ): Boolean {
+        val lastItemIndex = (headerItemsCount + queueSize - 1).coerceAtLeast(0)
+        return queueSize >= SCROLL_TO_TOP_THRESHOLD &&
+            !isScrubbing &&
+            isRecentlyScrolling &&
+            scrollDirection == QueueScrollDirection.DOWN &&
+            canScrollForward &&
+            centerItemIndex <= lastItemIndex - SCROLL_TO_BOTTOM_MIN_REMAINING
+    }
 
     /**
      * Returns true when a touch-down coordinate lands inside the right-edge scrollbar strip.

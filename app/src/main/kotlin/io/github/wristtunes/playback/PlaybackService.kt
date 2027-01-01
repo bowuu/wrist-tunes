@@ -234,13 +234,19 @@ class PlaybackService : MediaLibraryService() {
                 if (shouldEvict) {
                     app.container.httpClient.connectionPool.evictAll()
                 }
-                if (switched || isValidated) {
-                    opportunisticallyFlushOfflineSync()
+                val hasActiveIntent = withContext(Dispatchers.Main.immediate) {
+                    ::player.isInitialized && (player.isPlaying || player.playWhenReady)
                 }
-                maybeScheduleRelayDirectRetest(network, caps)
+                if (hasActiveIntent) {
+                    if (switched || isValidated) {
+                        opportunisticallyFlushOfflineSync()
+                    }
+                    maybeScheduleRelayDirectRetest(network, caps)
+                }
                 withContext(Dispatchers.Main.immediate) {
                     if (!::player.isInitialized) return@withContext
                     updateWakeModeFor(player.currentMediaItem)
+                    updateIdleStopSchedule()
                     if (shouldRetry) {
                         retryPendingStreamAfterNetworkSwitch(network, newTransport)
                     }
@@ -312,11 +318,16 @@ class PlaybackService : MediaLibraryService() {
                 if (shouldEvict) {
                     app.container.httpClient.connectionPool.evictAll()
                 }
-                if (regainedInternet || (transportChanged && (newTransport == NetworkTransport.WIFI || newTransport == NetworkTransport.BLUETOOTH))) {
-                    maybeScheduleRelayDirectRetest(network, networkCapabilities)
+                val hasActiveIntent = withContext(Dispatchers.Main.immediate) {
+                    ::player.isInitialized && (player.isPlaying || player.playWhenReady)
                 }
-                if (regainedInternet) {
-                    opportunisticallyFlushOfflineSync()
+                if (hasActiveIntent) {
+                    if (regainedInternet || (transportChanged && (newTransport == NetworkTransport.WIFI || newTransport == NetworkTransport.BLUETOOTH))) {
+                        maybeScheduleRelayDirectRetest(network, networkCapabilities)
+                    }
+                    if (regainedInternet) {
+                        opportunisticallyFlushOfflineSync()
+                    }
                 }
                 withContext(Dispatchers.Main.immediate) {
                     if (!isValidated || transportChanged) {
@@ -325,6 +336,7 @@ class PlaybackService : MediaLibraryService() {
                     }
                     if (::player.isInitialized) {
                         updateWakeModeFor(player.currentMediaItem)
+                        updateIdleStopSchedule()
                         if (shouldRetry) {
                             retryPendingStreamAfterNetworkSwitch(network, newTransport)
                         }
@@ -359,6 +371,7 @@ class PlaybackService : MediaLibraryService() {
                 retriedOnTransport = null
                 if (::player.isInitialized) {
                     updateWakeModeFor(player.currentMediaItem)
+                    updateIdleStopSchedule()
                 }
             }
         }
@@ -438,9 +451,9 @@ class PlaybackService : MediaLibraryService() {
         // In Media3 1.11.2, offload scheduling is enabled automatically when audio offload is
         // enabled and only audio renderers are active. DefaultAudioSink routes player.volume
         // directly to AudioOutput.setVolume(), preserving LoudnessLeveling.
-        // Builder starts with C.WAKE_MODE_NETWORK for reliable screen-off LTE streaming, while
-        // updateWakeModeFor() switches down to C.WAKE_MODE_LOCAL for offline file:// playback
-        // and C.WAKE_MODE_NONE when paused/idle/ended.
+        // Builder starts with C.WAKE_MODE_NONE; updateWakeModeFor() enables C.WAKE_MODE_NETWORK
+        // strictly while actively streaming/buffering remote HTTP(S) tracks, C.WAKE_MODE_LOCAL for
+        // active offline file:// playback, and drops back to C.WAKE_MODE_NONE when paused/idle/ended.
 
         serviceScope.launch {
             settingsRepository.settingsFlow
@@ -541,6 +554,13 @@ class PlaybackService : MediaLibraryService() {
                     cancelLookaheadPreCache()
                     stopOnlineTimelineReporting()
                     cancelScrobbleThresholdCheck()
+                    if (!player.playWhenReady) {
+                        cancelNetworkRetryJob()
+                        synchronized(relayRetestLock) {
+                            relayRetestJob?.cancel()
+                            relayRetestJob = null
+                        }
+                    }
                     if (player.playbackState == Player.STATE_READY) {
                         reportCurrentTimelineState("paused")
                     }
@@ -548,6 +568,11 @@ class PlaybackService : MediaLibraryService() {
                     flushDataUsageAsync()
                 }
                 pushComplicationSnapshot()
+                updateWakeModeFor(player.currentMediaItem)
+                updateIdleStopSchedule()
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
                 updateWakeModeFor(player.currentMediaItem)
                 updateIdleStopSchedule()
             }
@@ -611,6 +636,10 @@ class PlaybackService : MediaLibraryService() {
                 )
                 if (!playWhenReady) {
                     cancelNetworkRetryJob()
+                    synchronized(relayRetestLock) {
+                        relayRetestJob?.cancel()
+                        relayRetestJob = null
+                    }
                 }
                 pushComplicationSnapshot()
                 updateWakeModeFor(player.currentMediaItem)
@@ -777,6 +806,8 @@ class PlaybackService : MediaLibraryService() {
                             isOfflineNoNetwork = false
                         )
                     )
+                    updateWakeModeFor(current)
+                    updateIdleStopSchedule()
                     return
                 }
 
@@ -832,6 +863,8 @@ class PlaybackService : MediaLibraryService() {
                         )
                         broadcastTerminalPlaybackError(userMessage)
                         scheduleNetworkRetry(current.mediaId, currentPosMs, emitTerminalWhenExhausted = false)
+                        updateWakeModeFor(current)
+                        updateIdleStopSchedule()
                         return
                     }
 
@@ -1037,6 +1070,8 @@ class PlaybackService : MediaLibraryService() {
                             isOfflineNoNetwork = false
                         )
                     )
+                    updateWakeModeFor(current)
+                    updateIdleStopSchedule()
                     return
                 }
 
@@ -1076,6 +1111,8 @@ class PlaybackService : MediaLibraryService() {
                     )
                 )
                 broadcastTerminalPlaybackError(terminalMessage)
+                updateWakeModeFor(current)
+                updateIdleStopSchedule()
             }
         })
 
@@ -1112,6 +1149,9 @@ class PlaybackService : MediaLibraryService() {
             .setSessionActivity(sessionActivity)
             .setBitmapLoader(bitmapLoader)
             .build()
+
+        // Ensure passive service binds (e.g. app open with nothing playing) still stop cleanly.
+        updateIdleStopSchedule()
     }
 
     @OptIn(UnstableApi::class)
@@ -1676,20 +1716,20 @@ class PlaybackService : MediaLibraryService() {
         return ids
     }
 
-    private fun updateWakeModeFor(mediaItem: MediaItem?) {
-        val isRemote = mediaItem?.localConfiguration?.uri?.scheme
+    private fun isRemoteMediaItem(mediaItem: MediaItem?): Boolean =
+        mediaItem?.localConfiguration?.uri?.scheme
             ?.let { it.equals("http", ignoreCase = true) || it.equals("https", ignoreCase = true) }
             ?: false
-        val activelyStreaming = player.playWhenReady &&
-            player.playbackState != Player.STATE_IDLE &&
-            player.playbackState != Player.STATE_ENDED
-        // Keep WAKE_MODE_NETWORK whenever actively streaming over Wi-Fi OR LTE so CPU/radio do
-        // not sleep mid-track; use WAKE_MODE_LOCAL strictly for local file:// playback.
-        val targetMode = when {
-            !activelyStreaming -> C.WAKE_MODE_NONE
-            isRemote -> C.WAKE_MODE_NETWORK
-            else -> C.WAKE_MODE_LOCAL
-        }
+
+    private fun updateWakeModeFor(mediaItem: MediaItem?) {
+        val isRemote = isRemoteMediaItem(mediaItem)
+        val targetMode = PlaybackWakeModePolicy.resolveWakeMode(
+            isPlaying = player.isPlaying,
+            playWhenReady = player.playWhenReady,
+            playbackState = player.playbackState,
+            isRemote = isRemote,
+            hasRetryableNetwork = if (isRemote) hasRetryableNetwork() else true
+        )
         player.setWakeMode(targetMode)
     }
 
@@ -2060,25 +2100,55 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun updateIdleStopSchedule() {
+        val isRemote = ::player.isInitialized && isRemoteMediaItem(player.currentMediaItem)
         val active = ::player.isInitialized &&
-            (player.isPlaying ||
-                (player.playWhenReady &&
-                    player.playbackState != Player.STATE_IDLE &&
-                    player.playbackState != Player.STATE_ENDED))
+            PlaybackIdlePolicy.shouldStayActive(
+                isPlaying = player.isPlaying,
+                playWhenReady = player.playWhenReady,
+                playbackState = player.playbackState,
+                isRemote = isRemote,
+                hasRetryableNetwork = if (isRemote) hasRetryableNetwork() else true
+            )
         if (active) {
             idleStopJob?.cancel()
             idleStopJob = null
         } else if (idleStopJob?.isActive != true) {
             idleStopJob = serviceScope.launch(Dispatchers.Main.immediate) {
-                delay(IDLE_STOP_DELAY_MS)
+                delay(PlaybackIdlePolicy.IDLE_STOP_DELAY_MS)
                 if (!::player.isInitialized) return@launch
-                val stillIdle = !player.isPlaying &&
-                    (!player.playWhenReady ||
-                        player.playbackState == Player.STATE_IDLE ||
-                        player.playbackState == Player.STATE_ENDED)
-                if (stillIdle) {
+                val currentRemote = isRemoteMediaItem(player.currentMediaItem)
+                val stillActive = PlaybackIdlePolicy.shouldStayActive(
+                    isPlaying = player.isPlaying,
+                    playWhenReady = player.playWhenReady,
+                    playbackState = player.playbackState,
+                    isRemote = currentRemote,
+                    hasRetryableNetwork = if (currentRemote) hasRetryableNetwork() else true
+                )
+                if (!stillActive) {
                     player.setWakeMode(C.WAKE_MODE_NONE)
-                    stopForeground(STOP_FOREGROUND_DETACH)
+                    cancelNetworkRetryJob()
+                    synchronized(relayRetestLock) {
+                        relayRetestJob?.cancel()
+                        relayRetestJob = null
+                    }
+                    cancelLookaheadPreCache()
+                    stopOnlineTimelineReporting()
+                    cancelScrobbleThresholdCheck()
+                    persistActiveQueueSnapshot(immediate = true)
+                    serviceScope.launch {
+                        try {
+                            app.container.httpClient.connectionPool.evictAll()
+                        } catch (_: Exception) {
+                            // Best-effort idle socket cleanup.
+                        }
+                    }
+                    // Notify same-process backgrounded MediaController to release its binding so
+                    // onDestroy() actually runs and unregisters networkCallback + releases ExoPlayer.
+                    mediaLibrarySession?.broadcastCustomCommand(
+                        SessionCommand(ACTION_IDLE_STOPPING, Bundle.EMPTY),
+                        Bundle.EMPTY
+                    )
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
             }
@@ -2091,11 +2161,22 @@ class PlaybackService : MediaLibraryService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         persistActiveQueueSnapshot(immediate = true)
         val currentPlayer = mediaLibrarySession?.player
-        if (currentPlayer == null ||
-            !currentPlayer.playWhenReady ||
-            currentPlayer.mediaItemCount == 0 ||
-            currentPlayer.playbackState == Player.STATE_ENDED
-        ) {
+        val shouldStop = if (currentPlayer == null) {
+            true
+        } else {
+            val isRemote = isRemoteMediaItem(currentPlayer.currentMediaItem)
+            PlaybackIdlePolicy.shouldStopOnTaskRemoved(
+                isPlaying = currentPlayer.isPlaying,
+                playWhenReady = currentPlayer.playWhenReady,
+                playbackState = currentPlayer.playbackState,
+                mediaItemCount = currentPlayer.mediaItemCount,
+                isRemote = isRemote,
+                hasRetryableNetwork = if (isRemote) hasRetryableNetwork() else true
+            )
+        }
+        if (shouldStop) {
+            (currentPlayer as? ExoPlayer)?.setWakeMode(C.WAKE_MODE_NONE)
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
     }
@@ -2162,6 +2243,7 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_SEEK_TO_POSITION = "io.github.wristtunes.action.SEEK_TO_POSITION"
         const val ACTION_TERMINAL_PLAYBACK_ERROR = "io.github.wristtunes.action.TERMINAL_PLAYBACK_ERROR"
         const val ACTION_CLEAR_PLAYBACK_ERROR = "io.github.wristtunes.action.CLEAR_PLAYBACK_ERROR"
+        const val ACTION_IDLE_STOPPING = "io.github.wristtunes.action.IDLE_STOPPING"
         const val EXTRA_ERROR_MESSAGE = "extra_error_message"
         const val EXTRA_RATING_KEY = "extra_rating_key"
         const val EXTRA_RATING_VALUE = "extra_rating_value"
@@ -2203,7 +2285,6 @@ class PlaybackService : MediaLibraryService() {
         private const val BUFFER_FOR_PLAYBACK_MS = 750
         private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_500
         private const val TARGET_BUFFER_BYTES = 6 * 1024 * 1024
-        private const val IDLE_STOP_DELAY_MS = 5 * 60 * 1_000L
         private const val PERSIST_DEBOUNCE_MS = 750L
         private const val TIMELINE_REPORT_INTERVAL_MS = 30_000L
         private const val BUFFER_STALL_LOG_THRESHOLD_MS = 300L

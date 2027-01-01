@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
@@ -70,6 +71,13 @@ class MainActivity : ComponentActivity() {
                 appContent()
             }
         }
+    }
+
+    override fun onPause() {
+        // Guarantee a stuck screen-on flag can never linger on Now Playing or any paused screen.
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.decorView.keepScreenOn = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {

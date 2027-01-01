@@ -3,6 +3,7 @@ package io.github.wristtunes.playback
 import android.media.AudioDeviceInfo
 import android.os.Build
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import androidx.media3.common.C
 import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -900,5 +901,226 @@ class PlaybackReliabilityAndFeaturesTest {
                 startedOnActiveWifi = false
             )
         )
+    }
+
+    @Test
+    fun `wake mode policy drops to none when idle paused suppressed ended or offline buffering`() {
+        // Idle -> WAKE_MODE_NONE
+        assertEquals(
+            C.WAKE_MODE_NONE,
+            PlaybackWakeModePolicy.resolveWakeMode(
+                isPlaying = false,
+                playWhenReady = false,
+                playbackState = Player.STATE_IDLE,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        // Remote buffering with retryable network -> WAKE_MODE_NETWORK
+        assertEquals(
+            C.WAKE_MODE_NETWORK,
+            PlaybackWakeModePolicy.resolveWakeMode(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_BUFFERING,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        // Remote buffering with NO retryable network -> WAKE_MODE_NONE (never hold lock offline overnight)
+        assertEquals(
+            C.WAKE_MODE_NONE,
+            PlaybackWakeModePolicy.resolveWakeMode(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_BUFFERING,
+                isRemote = true,
+                hasRetryableNetwork = false
+            )
+        )
+        // Active remote playback -> WAKE_MODE_NETWORK
+        assertEquals(
+            C.WAKE_MODE_NETWORK,
+            PlaybackWakeModePolicy.resolveWakeMode(
+                isPlaying = true,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        // Suppressed (playWhenReady=true, STATE_READY, isPlaying=false) -> WAKE_MODE_NONE
+        assertEquals(
+            C.WAKE_MODE_NONE,
+            PlaybackWakeModePolicy.resolveWakeMode(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        // Paused (even while STATE_BUFFERING) -> WAKE_MODE_NONE
+        assertEquals(
+            C.WAKE_MODE_NONE,
+            PlaybackWakeModePolicy.resolveWakeMode(
+                isPlaying = false,
+                playWhenReady = false,
+                playbackState = Player.STATE_BUFFERING,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        // Ended -> WAKE_MODE_NONE
+        assertEquals(
+            C.WAKE_MODE_NONE,
+            PlaybackWakeModePolicy.resolveWakeMode(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_ENDED,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        // Offline local file:// playing or buffering in airplane mode -> WAKE_MODE_LOCAL
+        assertEquals(
+            C.WAKE_MODE_LOCAL,
+            PlaybackWakeModePolicy.resolveWakeMode(
+                isPlaying = true,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                isRemote = false,
+                hasRetryableNetwork = false
+            )
+        )
+        assertEquals(
+            C.WAKE_MODE_LOCAL,
+            PlaybackWakeModePolicy.resolveWakeMode(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_BUFFERING,
+                isRemote = false,
+                hasRetryableNetwork = false
+            )
+        )
+    }
+
+    @Test
+    fun `idle policy stops paused or suppressed service while preserving active playback`() {
+        assertEquals(15L * 60L * 1_000L, PlaybackIdlePolicy.IDLE_STOP_DELAY_MS)
+        assertTrue(
+            PlaybackIdlePolicy.shouldStayActive(
+                isPlaying = true,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        assertTrue(
+            PlaybackIdlePolicy.shouldStayActive(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_BUFFERING,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        assertFalse(
+            PlaybackIdlePolicy.shouldStayActive(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        assertFalse(
+            PlaybackIdlePolicy.shouldStayActive(
+                isPlaying = false,
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                isRemote = false,
+                hasRetryableNetwork = false
+            )
+        )
+        assertFalse(
+            PlaybackIdlePolicy.shouldStayActive(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_BUFFERING,
+                isRemote = true,
+                hasRetryableNetwork = false
+            )
+        )
+        // onTaskRemoved stops idle/paused/ended/stalled services but preserves active playback.
+        assertFalse(
+            PlaybackIdlePolicy.shouldStopOnTaskRemoved(
+                isPlaying = true,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 10,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        assertTrue(
+            PlaybackIdlePolicy.shouldStopOnTaskRemoved(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 10,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        assertTrue(
+            PlaybackIdlePolicy.shouldStopOnTaskRemoved(
+                isPlaying = false,
+                playWhenReady = true,
+                playbackState = Player.STATE_IDLE,
+                mediaItemCount = 10,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+        assertTrue(
+            PlaybackIdlePolicy.shouldStopOnTaskRemoved(
+                isPlaying = true,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 0,
+                isRemote = true,
+                hasRetryableNetwork = true
+            )
+        )
+    }
+
+    @Test
+    fun `watch queue policy caps sequential and shuffled queues consistently at 100`() {
+        assertEquals(100, WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE)
+
+        val small = (0 until 25).toList()
+        val (smallWindow, smallStart) = WatchQueuePolicy.capSequentialWindow(small, startIndex = 7)
+        assertEquals(25, smallWindow.size)
+        assertEquals(7, smallStart)
+        assertEquals(25, WatchQueuePolicy.capShuffledSample(small, random = kotlin.random.Random(42)).size)
+
+        val medium = (0 until 1_261).toList()
+        val (medWindow, medStart) = WatchQueuePolicy.capSequentialWindow(medium, startIndex = 10)
+        assertEquals(100, medWindow.size)
+        assertEquals(0, medStart)
+        assertEquals(10, medWindow.first())
+        assertEquals(109, medWindow.last())
+        assertEquals(100, WatchQueuePolicy.capShuffledSample(medium, random = kotlin.random.Random(42)).size)
+
+        val tailWindow = WatchQueuePolicy.capSequentialWindow(medium, startIndex = 1_250)
+        assertEquals(11, tailWindow.first.size)
+        assertEquals(0, tailWindow.second)
+        assertEquals(1_250, tailWindow.first.first())
+
+        assertEquals(40, WatchQueuePolicy.remainingAppendCapacity(60))
+        assertEquals(0, WatchQueuePolicy.remainingAppendCapacity(100))
+        assertEquals(0, WatchQueuePolicy.remainingAppendCapacity(250))
     }
 }

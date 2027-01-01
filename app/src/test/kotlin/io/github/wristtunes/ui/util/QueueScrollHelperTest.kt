@@ -83,14 +83,124 @@ class QueueScrollHelperTest {
                 isRecentlyScrolling = true
             )
         )
-        // Visible when scrolling down a long queue.
+        // Visible when scrolling up a long queue away from top.
         assertTrue(
             QueueScrollHelper.shouldShowScrollToTop(
                 queueSize = 100,
                 centerItemIndex = 5,
                 headerItemsCount = 2,
                 isScrubbing = false,
-                isRecentlyScrolling = true
+                isRecentlyScrolling = true,
+                scrollDirection = QueueScrollDirection.UP,
+                canScrollBackward = true
+            )
+        )
+        // Hidden when scrolling down or already at top.
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToTop(
+                queueSize = 100,
+                centerItemIndex = 30,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = true,
+                scrollDirection = QueueScrollDirection.DOWN,
+                canScrollBackward = true
+            )
+        )
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToTop(
+                queueSize = 100,
+                centerItemIndex = 30,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = true,
+                scrollDirection = QueueScrollDirection.UP,
+                canScrollBackward = false
+            )
+        )
+    }
+
+    @Test
+    fun `scroll to bottom visibility is mutually exclusive with scroll to top and hides near end`() {
+        // Shown only when scrolling DOWN, not at bottom, on a scrollable queue.
+        assertTrue(
+            QueueScrollHelper.shouldShowScrollToBottom(
+                queueSize = 100,
+                centerItemIndex = 20,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = true,
+                scrollDirection = QueueScrollDirection.DOWN,
+                canScrollForward = true
+            )
+        )
+        // Never shown simultaneously with scroll-to-top (direction UP).
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToBottom(
+                queueSize = 100,
+                centerItemIndex = 20,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = true,
+                scrollDirection = QueueScrollDirection.UP,
+                canScrollForward = true
+            )
+        )
+        // Hidden near bottom or when cannot scroll forward.
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToBottom(
+                queueSize = 100,
+                centerItemIndex = 99,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = true,
+                scrollDirection = QueueScrollDirection.DOWN,
+                canScrollForward = true
+            )
+        )
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToBottom(
+                queueSize = 100,
+                centerItemIndex = 20,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = true,
+                scrollDirection = QueueScrollDirection.DOWN,
+                canScrollForward = false
+            )
+        )
+        // Hidden on short queue, idle timeout, or while scrubbing.
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToBottom(
+                queueSize = 10,
+                centerItemIndex = 2,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = true,
+                scrollDirection = QueueScrollDirection.DOWN,
+                canScrollForward = true
+            )
+        )
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToBottom(
+                queueSize = 100,
+                centerItemIndex = 20,
+                headerItemsCount = 2,
+                isScrubbing = true,
+                isRecentlyScrolling = true,
+                scrollDirection = QueueScrollDirection.DOWN,
+                canScrollForward = true
+            )
+        )
+        assertFalse(
+            QueueScrollHelper.shouldShowScrollToBottom(
+                queueSize = 100,
+                centerItemIndex = 20,
+                headerItemsCount = 2,
+                isScrubbing = false,
+                isRecentlyScrolling = false,
+                scrollDirection = QueueScrollDirection.DOWN,
+                canScrollForward = true
             )
         )
     }

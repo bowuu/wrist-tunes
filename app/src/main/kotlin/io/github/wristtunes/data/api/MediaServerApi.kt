@@ -234,18 +234,23 @@ class MediaServerApi(
         token: String,
         playlistRatingKey: String,
         start: Int = 0,
-        size: Int = DEFAULT_PLAYLIST_PAGE_SIZE
+        size: Int = DEFAULT_PLAYLIST_PAGE_SIZE,
+        sort: String? = null
     ): TrackPage {
         val safeStart = start.coerceAtLeast(0)
         val safeSize = size.coerceAtLeast(1)
+        val params = buildList {
+            if (!sort.isNullOrBlank()) {
+                add("sort" to sort)
+            }
+            add("X-Plex-Container-Start" to safeStart.toString())
+            add("X-Plex-Container-Size" to safeSize.toString())
+        }
         val envelope = getContainer(
             url = buildEndpointUrl(
                 baseUrl = baseUrl,
                 segments = listOf("playlists", playlistRatingKey, "items"),
-                queryParams = listOf(
-                    "X-Plex-Container-Start" to safeStart.toString(),
-                    "X-Plex-Container-Size" to safeSize.toString()
-                )
+                queryParams = params
             ),
             token = token
         )

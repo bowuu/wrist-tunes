@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,7 +32,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.FloatState
@@ -56,6 +56,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -87,6 +90,7 @@ import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
 import io.github.wristtunes.ui.util.QueueRotaryBooster
+import io.github.wristtunes.ui.util.QueueScrollDirection
 import io.github.wristtunes.ui.util.QueueScrollHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -130,10 +134,27 @@ internal fun UpNextQueuePage(
     val scrubFractionState = remember { mutableFloatStateOf(0f) }
     var isScrubbing by remember { mutableStateOf(false) }
     var isRecentlyScrolling by remember { mutableStateOf(false) }
+    var scrollDirection by remember { mutableStateOf(QueueScrollDirection.NONE) }
     var lastHapticBucket by remember { mutableIntStateOf(-1) }
     var lastHapticTimeMs by remember { mutableLongStateOf(0L) }
     val rotaryBooster = remember { QueueRotaryBooster() }
     val rotaryState = remember { QueueRotaryExtraState() }
+    val scrollDirectionConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (consumed.y > 0.5f) {
+                    scrollDirection = QueueScrollDirection.UP
+                } else if (consumed.y < -0.5f) {
+                    scrollDirection = QueueScrollDirection.DOWN
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     val showScrollToTop by remember(queueItems.size, headerItemsCount) {
         derivedStateOf {
@@ -142,7 +163,22 @@ internal fun UpNextQueuePage(
                 centerItemIndex = listState.anchorItemIndex,
                 headerItemsCount = headerItemsCount,
                 isScrubbing = isScrubbing,
-                isRecentlyScrolling = isRecentlyScrolling
+                isRecentlyScrolling = isRecentlyScrolling,
+                scrollDirection = scrollDirection,
+                canScrollBackward = listState.canScrollBackward
+            )
+        }
+    }
+    val showScrollToBottom by remember(queueItems.size, headerItemsCount) {
+        derivedStateOf {
+            QueueScrollHelper.shouldShowScrollToBottom(
+                queueSize = queueItems.size,
+                centerItemIndex = listState.anchorItemIndex,
+                headerItemsCount = headerItemsCount,
+                isScrubbing = isScrubbing,
+                isRecentlyScrolling = isRecentlyScrolling,
+                scrollDirection = scrollDirection,
+                canScrollForward = listState.canScrollForward
             )
         }
     }
@@ -152,6 +188,7 @@ internal fun UpNextQueuePage(
             rotaryBooster.reset()
             rotaryState.cancelAndReset()
             isScrubbing = false
+            scrollDirection = QueueScrollDirection.NONE
             return@LaunchedEffect
         }
         if (!listState.isScrollInProgress &&
@@ -189,6 +226,7 @@ internal fun UpNextQueuePage(
         } else if (isRecentlyScrolling) {
             delay(2_200L)
             isRecentlyScrolling = false
+            scrollDirection = QueueScrollDirection.NONE
         }
     }
 
@@ -212,6 +250,7 @@ internal fun UpNextQueuePage(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .nestedScroll(scrollDirectionConnection)
             .onPreRotaryScrollEvent { event ->
                 if (isPageActive && !hasActiveOverlay) {
                     if (isScrubbing) {
@@ -219,6 +258,11 @@ internal fun UpNextQueuePage(
                         isScrubbing = false
                     }
                     val deltaPx = event.verticalScrollPixels
+                    if (deltaPx > 0.5f) {
+                        scrollDirection = QueueScrollDirection.DOWN
+                    } else if (deltaPx < -0.5f) {
+                        scrollDirection = QueueScrollDirection.UP
+                    }
                     val extraDelta = rotaryBooster.computeExtraDelta(
                         deltaPx = deltaPx,
                         eventTimeMs = event.uptimeMillis,
@@ -403,12 +447,33 @@ internal fun UpNextQueuePage(
                                 }
                             )
                     ) {
-                        val subtitle = if (queueItems.isNotEmpty()) {
-                            "Up Next · ${FormatUtils.formatCount((currentQueueIndex + 1).coerceAtMost(queueItems.size))}/${FormatUtils.formatCount(queueItems.size)}"
-                        } else {
-                            "Up Next"
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Up Next",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = WristTunesPalette.OnSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (queueItems.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                val position = (currentQueueIndex + 1).coerceIn(1, queueItems.size)
+                                Text(
+                                    text = "${FormatUtils.formatCount(position)} / ${FormatUtils.formatCount(queueItems.size)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WristTunesPalette.OnSurfaceMuted,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -628,44 +693,82 @@ internal fun UpNextQueuePage(
             )
         }
 
-        // Compact Scroll-to-Top button shown briefly while scrolling down in long queues.
-        // Positioned below TimeText so it never collides with the right-edge scrollbar or row X buttons.
+        // Minimalist icon-only Scroll-to-Top button tucked high below TimeText while scrolling up.
         AnimatedVisibility(
             visible = showScrollToTop,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 26.dp)
+                .padding(top = 14.dp)
         ) {
-            Row(
+            Box(
                 modifier = Modifier
-                    .heightIn(min = 34.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.Black.copy(alpha = 0.88f))
-                    .border(1.dp, WristTunesPalette.Primary.copy(alpha = 0.78f), RoundedCornerShape(50))
+                    .size(40.dp)
+                    .clip(CircleShape)
                     .clickable(role = Role.Button) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         isRecentlyScrolling = false
-                        scope.launch { listState.scrollToItem(0) }
-                    }
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        scrollDirection = QueueScrollDirection.NONE
+                        scope.launch { listState.animateScrollToItem(0) }
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowUp,
-                    contentDescription = "Scroll to top",
-                    tint = WristTunesPalette.Primary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "Top",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = WristTunesPalette.Primary,
-                    maxLines = 1
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .border(1.dp, WristTunesPalette.Primary.copy(alpha = 0.60f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerticalAlignTop,
+                        contentDescription = "Scroll to top",
+                        tint = WristTunesPalette.Primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        // Matching icon-only Scroll-to-Bottom button positioned cleanly above HorizontalPageIndicator.
+        AnimatedVisibility(
+            visible = showScrollToBottom,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 18.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        isRecentlyScrolling = false
+                        scrollDirection = QueueScrollDirection.NONE
+                        val lastItemIndex = (headerItemsCount + queueItems.size - 1).coerceAtLeast(0)
+                        scope.launch { listState.animateScrollToItem(lastItemIndex) }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .border(1.dp, WristTunesPalette.Primary.copy(alpha = 0.60f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerticalAlignBottom,
+                        contentDescription = "Scroll to bottom",
+                        tint = WristTunesPalette.Primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }
@@ -690,19 +793,26 @@ private fun UpNextAmbientView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        val header = if (queueItems.isNotEmpty()) {
-            "Up Next · ${FormatUtils.formatCount((currentQueueIndex + 1).coerceAtMost(queueItems.size))}/${FormatUtils.formatCount(queueItems.size)}"
-        } else {
-            "Up Next"
-        }
         Text(
-            text = header,
-            style = MaterialTheme.typography.bodySmall,
-            color = secondaryColor,
+            text = "Up Next",
+            style = MaterialTheme.typography.titleMedium,
+            color = primaryColor,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        if (queueItems.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            val position = (currentQueueIndex + 1).coerceIn(1, queueItems.size)
+            Text(
+                text = "${FormatUtils.formatCount(position)} / ${FormatUtils.formatCount(queueItems.size)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = secondaryColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = currentItem?.title ?: "Queue is empty",

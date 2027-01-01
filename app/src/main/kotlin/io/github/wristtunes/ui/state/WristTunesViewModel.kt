@@ -48,6 +48,7 @@ import io.github.wristtunes.playback.PlaybackUiState
 import io.github.wristtunes.playback.QueueItemUi
 import io.github.wristtunes.playback.SleepTimerPreset
 import io.github.wristtunes.playback.SleepTimerState
+import io.github.wristtunes.playback.WatchQueuePolicy
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,7 +64,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.random.Random
 
 class WristTunesViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -1062,10 +1062,22 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun cancelPendingPlaybackLoads() {
+        playlistExpandJob?.cancel()
+        playlistExpandJob = null
+        collectionActionJob?.cancel()
+        collectionActionJob = null
+        radioStartJob?.cancel()
+        radioStartJob = null
+    }
+
+    override fun onCleared() {
+        cancelPendingPlaybackLoads()
+    }
+
     fun startLibraryRadio(onStarted: () -> Unit = {}) {
         runWithSpeakerGuard {
-            playlistExpandJob?.cancel()
-            radioStartJob?.cancel()
+            cancelPendingPlaybackLoads()
             radioStartJob = viewModelScope.launch {
                 container.ensureInitialized()
                 val current = settingsRepository.settingsFlow.first()
@@ -1101,8 +1113,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         runWithSpeakerGuard {
-            playlistExpandJob?.cancel()
-            radioStartJob?.cancel()
+            cancelPendingPlaybackLoads()
             radioStartJob = viewModelScope.launch {
                 _toastMessage.value = "Starting ${station.title}…"
                 val tracks = radioStationResolver.resolveStationTracks(
@@ -1133,8 +1144,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         runWithSpeakerGuard {
-            playlistExpandJob?.cancel()
-            radioStartJob?.cancel()
+            cancelPendingPlaybackLoads()
             radioStartJob = viewModelScope.launch {
                 _toastMessage.value = "Starting Track Radio…"
                 val tracks = radioStationResolver.resolveTrackRadioTracks(
@@ -1268,41 +1278,53 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         playlistPaginationKey: String? = null,
         onStarted: () -> Unit = {}
     ) {
+        if (tracks.isEmpty()) return
         val pagination = _trackPagination.value
-        val shouldExpandPlaylist = !offlineOnly &&
+        val (windowTracks, windowStartIndex) = if (enableShuffle && startIndex == 0 && tracks.size > WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE) {
+            WatchQueuePolicy.capShuffledSample(tracks, WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE) to 0
+        } else {
+            WatchQueuePolicy.capSequentialWindow(tracks, startIndex, WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE)
+        }
+        val shouldTopUpWindow = !offlineOnly &&
+            !enableShuffle &&
             playlistPaginationKey != null &&
             pagination.isPlaylist &&
             pagination.playlistKey == playlistPaginationKey &&
-            pagination.hasMore
+            pagination.hasMore &&
+            windowTracks.size < WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
 
         runWithSpeakerGuard {
-            playlistExpandJob?.cancel()
+            cancelPendingPlaybackLoads()
             playlistExpandJob = viewModelScope.launch {
                 val result = playbackController.playTracks(
-                    tracks = tracks,
-                    startIndex = startIndex,
+                    tracks = windowTracks,
+                    startIndex = windowStartIndex,
                     offlineOnly = offlineOnly,
                     enableShuffle = enableShuffle
                 )
                 result.onSuccess { queueGen ->
                     onStarted()
-                    if (shouldExpandPlaylist) {
-                        val allTracks = runCatching {
-                            fetchAllPlaylistTracks(
-                                playlistKey = playlistPaginationKey,
-                                initial = tracks,
-                                totalHint = pagination.totalCount
-                            )
-                        }.getOrNull() ?: return@launch
-                        val remaining = PlaylistPaginationHelper.remainingTracksOutsideWindow(
-                            allTracks = allTracks,
-                            windowStart = 0,
-                            windowCount = tracks.size
-                        )
-                        if (remaining.isNotEmpty()) {
+                    if (shouldTopUpWindow) {
+                        val tail = PlaylistPaginationHelper.fetchBoundedSequentialTail(
+                            alreadyLoadedAfterStart = windowTracks,
+                            nextOffset = tracks.size,
+                            totalHint = pagination.totalCount,
+                            maxSize = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
+                        ) { start, size ->
+                            authRepository.executeWithFailover { url, token ->
+                                api.getPlaylistTracksPage(
+                                    baseUrl = url,
+                                    token = token,
+                                    playlistRatingKey = playlistPaginationKey,
+                                    start = start,
+                                    size = size
+                                )
+                            }
+                        }
+                        if (tail.isNotEmpty()) {
                             playbackController.appendTracksIfQueueMatches(
                                 expectedGeneration = queueGen,
-                                tracks = remaining,
+                                tracks = tail,
                                 offlineOnly = false
                             )
                         }
@@ -1322,62 +1344,43 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         if (loadedTracks.isEmpty()) return
         val pagination = _trackPagination.value
-        val pageSize = MediaServerApi.DEFAULT_PLAYLIST_PAGE_SIZE
-        val total = pagination.totalCount ?: 0
-
-        if (!offlineOnly &&
+        val isRemotePaginated = !offlineOnly &&
             playlistPaginationKey != null &&
             pagination.isPlaylist &&
             pagination.playlistKey == playlistPaginationKey &&
-            pagination.hasMore &&
-            total > pageSize
-        ) {
+            pagination.hasMore
+
+        if (isRemotePaginated) {
             runWithSpeakerGuard {
-                playlistExpandJob?.cancel()
+                cancelPendingPlaybackLoads()
                 playlistExpandJob = viewModelScope.launch {
-                    val maxStart = (total - pageSize).coerceAtLeast(0)
-                    val randomStart = Random.nextInt(maxStart + 1)
-                    val fetchedWindow = runCatching {
+                    val sample = PlaylistPaginationHelper.fetchBoundedRandomSlice(
+                        totalSize = pagination.totalCount,
+                        referenceTracks = loadedTracks,
+                        maxSize = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
+                    ) { start, size, sort ->
                         authRepository.executeWithFailover { url, token ->
                             api.getPlaylistTracksPage(
                                 baseUrl = url,
                                 token = token,
                                 playlistRatingKey = playlistPaginationKey,
-                                start = randomStart,
-                                size = pageSize
+                                start = start,
+                                size = size,
+                                sort = sort
                             )
-                        }.tracks
-                    }.getOrNull()?.takeIf { it.isNotEmpty() }
-
-                    val windowStart = if (fetchedWindow != null) randomStart else 0
-                    val sample = fetchedWindow ?: loadedTracks
-
+                        }
+                    }
+                    if (sample.isEmpty()) {
+                        _toastMessage.value = "Playback failed"
+                        return@launch
+                    }
                     playbackController.playTracks(
-                        tracks = sample.shuffled(),
+                        tracks = sample,
                         startIndex = 0,
                         offlineOnly = false,
                         enableShuffle = true
-                    ).onSuccess { queueGen ->
+                    ).onSuccess {
                         onStarted()
-                        val allTracks = runCatching {
-                            fetchAllPlaylistTracks(
-                                playlistKey = playlistPaginationKey,
-                                initial = emptyList(),
-                                totalHint = pagination.totalCount
-                            )
-                        }.getOrNull() ?: return@launch
-                        val remaining = PlaylistPaginationHelper.remainingTracksOutsideWindow(
-                            allTracks = allTracks,
-                            windowStart = windowStart,
-                            windowCount = sample.size
-                        )
-                        if (remaining.isNotEmpty()) {
-                            playbackController.appendTracksIfQueueMatches(
-                                expectedGeneration = queueGen,
-                                tracks = remaining.shuffled(),
-                                offlineOnly = false
-                            )
-                        }
                     }.onFailure { err ->
                         _toastMessage.value = err.message ?: "Playback failed"
                     }
@@ -1385,7 +1388,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             }
         } else {
             requestPlayTracks(
-                tracks = loadedTracks.shuffled(),
+                tracks = WatchQueuePolicy.capShuffledSample(loadedTracks, WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE),
                 startIndex = 0,
                 offlineOnly = offlineOnly,
                 enableShuffle = true,
@@ -1436,7 +1439,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                         token = token,
                         playlistRatingKey = cleanKey,
                         start = 0,
-                        size = MediaServerApi.DEFAULT_PLAYLIST_PAGE_SIZE
+                        size = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
                     )
                 }
             }.getOrNull()
@@ -1444,53 +1447,12 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 _toastMessage.value = "Unable to load playlist"
                 return@launch
             }
-            val hasMore = if (page.totalSize != null) {
-                page.tracks.size < page.totalSize
-            } else {
-                page.tracks.size >= MediaServerApi.DEFAULT_PLAYLIST_PAGE_SIZE
-            }
-            if (!hasMore) {
-                requestPlayTracks(
-                    tracks = page.tracks,
-                    startIndex = 0,
-                    offlineOnly = false,
-                    onStarted = onStarted
-                )
-                return@launch
-            }
-            runWithSpeakerGuard {
-                playlistExpandJob?.cancel()
-                playlistExpandJob = viewModelScope.launch {
-                    playbackController.playTracks(
-                        tracks = page.tracks,
-                        startIndex = 0,
-                        offlineOnly = false
-                    ).onSuccess { queueGen ->
-                        onStarted()
-                        val allTracks = runCatching {
-                            fetchAllPlaylistTracks(
-                                playlistKey = cleanKey,
-                                initial = page.tracks,
-                                totalHint = page.totalSize
-                            )
-                        }.getOrNull() ?: return@launch
-                        val remaining = PlaylistPaginationHelper.remainingTracksOutsideWindow(
-                            allTracks = allTracks,
-                            windowStart = 0,
-                            windowCount = page.tracks.size
-                        )
-                        if (remaining.isNotEmpty()) {
-                            playbackController.appendTracksIfQueueMatches(
-                                expectedGeneration = queueGen,
-                                tracks = remaining,
-                                offlineOnly = false
-                            )
-                        }
-                    }.onFailure { err ->
-                        _toastMessage.value = err.message ?: "Playback failed"
-                    }
-                }
-            }
+            requestPlayTracks(
+                tracks = page.tracks.take(WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE),
+                startIndex = 0,
+                offlineOnly = false,
+                onStarted = onStarted
+            )
         }
     }
 
@@ -1523,21 +1485,31 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         runWithSpeakerGuard {
-            playlistExpandJob?.cancel()
-            collectionActionJob?.cancel()
+            cancelPendingPlaybackLoads()
             collectionActionJob = viewModelScope.launch {
                 val remoteTracks = runCatching {
                     authRepository.executeWithFailover { url, token ->
                         val sectionId = ensureMusicSectionId(current, url, token)
-                        api.getRandomLibraryTracks(url, token, sectionId, limit = 100)
+                        api.getRandomLibraryTracks(
+                            url,
+                            token,
+                            sectionId,
+                            limit = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
+                        )
                     }
                 }.getOrDefault(emptyList())
 
                 val useOfflineFallback = remoteTracks.isEmpty()
                 val tracks = if (useOfflineFallback) {
-                    offlineRepository.getAllOfflineTracks().shuffled()
+                    WatchQueuePolicy.capShuffledSample(
+                        offlineRepository.getAllOfflineTracks(),
+                        WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
+                    )
                 } else {
-                    remoteTracks.shuffled()
+                    WatchQueuePolicy.capShuffledSample(
+                        remoteTracks,
+                        WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
+                    )
                 }
                 if (tracks.isEmpty()) {
                     _toastMessage.value = "No tracks found"
@@ -1564,8 +1536,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         runWithSpeakerGuard {
-            playlistExpandJob?.cancel()
-            collectionActionJob?.cancel()
+            cancelPendingPlaybackLoads()
             collectionActionJob = viewModelScope.launch {
                 val tracks = radioStationResolver.resolveArtistTracks(artistKey)
 
@@ -1596,8 +1567,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         runWithSpeakerGuard {
-            playlistExpandJob?.cancel()
-            collectionActionJob?.cancel()
+            cancelPendingPlaybackLoads()
             collectionActionJob = viewModelScope.launch {
                 val tracks = radioStationResolver.resolveRecentlyAddedTracks(
                     current = current,

@@ -42,6 +42,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
+import kotlin.random.Random
 
 object PlaybackDurationResolver {
     fun resolveDurationMs(
@@ -233,8 +234,48 @@ data class QueueBatchSetPlan<T>(
 )
 
 /**
- * Splits large queues (e.g. 1,000+ track playlists) into Binder-safe batches so
- * `MediaController.setMediaItems` / `addMediaItems` never trigger `TransactionTooLargeException`.
+ * Consistent watch-safe queue cap shared across playlists, offline playback, and radio mixes
+ * so Up Next, MediaSession Binder IPC, and Room snapshots never blow up on 1,000+ or 20,000+
+ * track collections.
+ */
+object WatchQueuePolicy {
+    const val MAX_WATCH_QUEUE_SIZE = 100
+
+    fun <T> capSequentialWindow(
+        items: List<T>,
+        startIndex: Int,
+        maxSize: Int = MAX_WATCH_QUEUE_SIZE
+    ): Pair<List<T>, Int> {
+        if (items.isEmpty()) return emptyList<T>() to 0
+        val safeMax = maxSize.coerceAtLeast(1)
+        val safeStart = startIndex.coerceIn(0, items.lastIndex)
+        if (items.size <= safeMax) {
+            return items to safeStart
+        }
+        val end = (safeStart + safeMax).coerceAtMost(items.size)
+        return items.subList(safeStart, end).toList() to 0
+    }
+
+    fun <T> capShuffledSample(
+        items: List<T>,
+        maxSize: Int = MAX_WATCH_QUEUE_SIZE,
+        random: Random = Random.Default
+    ): List<T> {
+        if (items.isEmpty()) return emptyList()
+        val safeMax = maxSize.coerceAtLeast(1)
+        if (items.size <= safeMax) return items.shuffled(random)
+        return items.shuffled(random).take(safeMax)
+    }
+
+    fun remainingAppendCapacity(
+        currentQueueSize: Int,
+        maxSize: Int = MAX_WATCH_QUEUE_SIZE
+    ): Int = (maxSize.coerceAtLeast(0) - currentQueueSize.coerceAtLeast(0)).coerceAtLeast(0)
+}
+
+/**
+ * Splits queues into Binder-safe batches so `MediaController.setMediaItems` / `addMediaItems`
+ * never trigger `TransactionTooLargeException`.
  */
 object QueueBatchPlanner {
     const val MEDIA_SESSION_BATCH_SIZE = 80
@@ -430,6 +471,13 @@ class PlaybackController(
                 PlaybackService.ACTION_CLEAR_PLAYBACK_ERROR -> {
                     _uiState.value = _uiState.value.copy(errorMessage = null)
                 }
+                PlaybackService.ACTION_IDLE_STOPPING -> {
+                    if (!isUiActive) {
+                        scope.launch {
+                            releaseIdleController(controller)
+                        }
+                    }
+                }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -445,6 +493,30 @@ class PlaybackController(
             positionSmoother.invalidate()
             _uiState.value = _uiState.value.copy(isPlaying = false, isBuffering = false)
         }
+    }
+
+    /**
+     * Releases the backgrounded idle [MediaController] binding so `PlaybackService.onDestroy()`
+     * can unregister its network callback and free ExoPlayer, while preserving the last known
+     * UI state for flicker-free re-entry on next foreground.
+     */
+    private suspend fun releaseIdleController(target: MediaController) {
+        if (isUiActive || target.isPlaying || (target.playWhenReady && target.playbackState == Player.STATE_BUFFERING)) {
+            return
+        }
+        val toRelease = controllerMutex.withLock {
+            if (controller !== target) return@withLock null
+            controller = null
+            target
+        } ?: return
+        tickerJob?.cancel()
+        tickerJob = null
+        queueSyncJob?.cancel()
+        queueSyncJob = null
+        positionSmoother.invalidate()
+        _uiState.value = _uiState.value.copy(isPlaying = false, isBuffering = false)
+        toRelease.removeListener(playerListener)
+        toRelease.release()
     }
 
     fun setUiActive(active: Boolean) {
@@ -485,9 +557,16 @@ class PlaybackController(
         ensureInitialized()
         val settings = settingsRepository.settingsFlow.first()
 
+        // Enforce watch-safe queue cap across all callers (playlists, offline, artists, radio).
+        val (cappedTracks, cappedStartIndex) = if (enableShuffle && startIndex == 0 && tracks.size > WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE) {
+            WatchQueuePolicy.capShuffledSample(tracks, WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE) to 0
+        } else {
+            WatchQueuePolicy.capSequentialWindow(tracks, startIndex, WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE)
+        }
+
         val (resolvedItems, mappedStartIndex) = resolveMediaItems(
-            tracks = tracks,
-            startIndex = startIndex,
+            tracks = cappedTracks,
+            startIndex = cappedStartIndex,
             offlineOnly = offlineOnly,
             baseUrl = settings.activeBaseUrl,
             streamQuality = settings.streamQuality,
@@ -589,10 +668,16 @@ class PlaybackController(
         offlineOnly: Boolean = false
     ) {
         if (tracks.isEmpty() || queueGeneration != expectedGeneration) return
+        val capacityBeforeResolve = withContext(Dispatchers.Main.immediate) {
+            val active = controller ?: return@withContext 0
+            WatchQueuePolicy.remainingAppendCapacity(active.mediaItemCount)
+        }
+        if (capacityBeforeResolve <= 0) return
+        val boundedTracks = tracks.take(capacityBeforeResolve)
         ensureInitialized()
         val settings = settingsRepository.settingsFlow.first()
         val (resolvedItems, _) = resolveMediaItems(
-            tracks = tracks,
+            tracks = boundedTracks,
             startIndex = 0,
             offlineOnly = offlineOnly,
             baseUrl = settings.activeBaseUrl,
@@ -600,10 +685,12 @@ class PlaybackController(
             clientIdentifier = settings.clientIdentifier
         )
         if (resolvedItems.isEmpty()) return
-        val batches = QueueBatchPlanner.splitForAppend(resolvedItems)
         withContext(Dispatchers.Main.immediate) {
             if (queueGeneration != expectedGeneration) return@withContext
             val player = controller ?: return@withContext
+            val remainingCapacity = WatchQueuePolicy.remainingAppendCapacity(player.mediaItemCount)
+            if (remainingCapacity <= 0) return@withContext
+            val batches = QueueBatchPlanner.splitForAppend(resolvedItems.take(remainingCapacity))
             isBatchMutatingQueue = true
             try {
                 for (batch in batches) {
