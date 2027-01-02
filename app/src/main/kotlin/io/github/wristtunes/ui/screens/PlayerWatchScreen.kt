@@ -449,7 +449,7 @@ private fun NowPlayingPage(
         val topPadding = when {
             isLargeWatch -> 24.dp
             isMediumWatch -> 22.dp
-            else -> 18.dp
+            else -> if (density.fontScale >= 1.15f) 22.dp else 18.dp
         }
         val bottomPadding = if (isLargeWatch || isMediumWatch) 10.dp else 8.dp
         val transportTopGap = if (isLargeWatch || isMediumWatch) 6.dp else 4.dp

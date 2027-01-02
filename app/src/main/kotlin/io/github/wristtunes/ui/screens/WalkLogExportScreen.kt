@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -239,10 +240,10 @@ fun WalkLogExportScreen(
         }
     }
 
-    val qrCardSize = if (isCompactRound) 64.dp else 80.dp
+    val qrCardSize = if (isCompactRound) 56.dp else 80.dp
     val qrInnerPadding = 3.dp
-    val qrTopPadding = 44.dp
-    val qrBottomPadding = if (isCompactRound) 14.dp else 20.dp
+    val qrTopPadding = if (isCompactRound) 42.dp else 44.dp
+    val qrBottomPadding = 20.dp
     val urlFontSize = if (isCompactRound) 8.sp else 9.5.sp
     val urlLineHeight = if (isCompactRound) 10.sp else 12.sp
 
@@ -367,8 +368,8 @@ fun WalkLogExportScreen(
                                 releaseSessionResources()
                                 onClose()
                             },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                            modifier = Modifier.height(if (isCompactRound) 32.dp else 36.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = if (isCompactRound) 34.dp else 36.dp),
                             label = {
                                 Text(
                                     text = "Stop & Close",

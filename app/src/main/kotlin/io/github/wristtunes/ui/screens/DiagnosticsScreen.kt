@@ -273,11 +273,13 @@ fun DiagnosticsScreen(
                         value = StorageSettingsCopyFormatter.formatDirectCacheUsage(
                             cacheBytes = streamCacheBytes,
                             isLiveTranscode = activeStream?.playbackSource == "Transcode"
-                        )
+                        ),
+                        valueMaxLines = 2
                     )
                     DiagnosticsRow(
                         label = "Version",
-                        value = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+                        value = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        valueMaxLines = 2
                     )
                 }
             }

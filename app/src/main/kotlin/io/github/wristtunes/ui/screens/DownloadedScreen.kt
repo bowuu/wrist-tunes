@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -77,6 +78,7 @@ fun DownloadedScreen(
     val view = LocalView.current
     val isAmbient = rememberIsAmbient()
     val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
+    val isLargeFont = LocalDensity.current.fontScale >= 1.15f
     var confirmClearAll by remember { mutableStateOf(false) }
     var pendingDeleteCollection by remember { mutableStateOf<OfflineCollectionEntity?>(null) }
 
@@ -211,57 +213,173 @@ fun DownloadedScreen(
                     val hasCustomSubtitle = item.subtitle.isNotBlank() &&
                         !item.subtitle.endsWith(" tracks", ignoreCase = true) &&
                         !item.subtitle.endsWith(" track", ignoreCase = true)
+                    val showSyncButton = canSync && (item.type == "playlist" || item.type == "album")
+                    val stackCompactActions = isCompactRound && isLargeFont && showSyncButton
                     val actionTouchSize = if (isCompactRound) 32.dp else 36.dp
                     val actionCircleSize = if (isCompactRound) 26.dp else 28.dp
 
-                    Row(
-                        modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilledTonalButton(
-                            onClick = { onOpenCollection(item) },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(
-                                start = if (isCompactRound) 6.dp else 8.dp,
-                                end = if (isCompactRound) 4.dp else 6.dp,
-                                top = 6.dp,
-                                bottom = 6.dp
-                            ),
-                            label = {
-                                Text(
-                                    text = item.title,
-                                    style = ListRowMetrics.TitleStyle,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            secondaryLabel = {
-                                if (hasCustomSubtitle) {
-                                    SecondaryMetaRow(
-                                        primaryText = item.subtitle,
-                                        trailingText = FormatUtils.formatCount(item.trackCount),
-                                        style = ListRowMetrics.SubtitleStyle,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                } else {
+                    if (stackCompactActions) {
+                        Column(
+                            modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onOpenCollection(item) },
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = ListRowMetrics.TrackRowContentPadding,
+                                label = {
                                     Text(
-                                        text = FormatUtils.formatTrackCount(item.trackCount),
-                                        style = ListRowMetrics.SubtitleStyle,
-                                        maxLines = 1,
+                                        text = item.title,
+                                        style = ListRowMetrics.TitleStyle,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                },
+                                secondaryLabel = {
+                                    if (hasCustomSubtitle) {
+                                        SecondaryMetaRow(
+                                            primaryText = item.subtitle,
+                                            trailingText = FormatUtils.formatCount(item.trackCount),
+                                            style = ListRowMetrics.SubtitleStyle,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = FormatUtils.formatTrackCount(item.trackCount),
+                                            style = ListRowMetrics.SubtitleStyle,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                icon = {
+                                    ArtworkThumb(
+                                        model = localThumb,
+                                        contentDescription = null,
+                                        size = 24.dp,
+                                        fallbackIcon = fallbackIcon
+                                    )
                                 }
-                            },
-                            icon = {
-                                ArtworkThumb(
-                                    model = localThumb,
-                                    contentDescription = null,
-                                    size = if (isCompactRound) 24.dp else ListRowMetrics.TrackArtworkSize,
-                                    fallbackIcon = fallbackIcon
-                                )
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 48.dp, height = 32.dp)
+                                        .clip(CircleShape)
+                                        .background(WristTunesPalette.Surface)
+                                        .clickable(role = Role.Button) {
+                                            performWatchHaptic(view, isAmbient)
+                                            onSyncCollection(item)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sync,
+                                        contentDescription = "Sync ${item.title}",
+                                        tint = WristTunesPalette.Primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 48.dp, height = 32.dp)
+                                        .clip(CircleShape)
+                                        .background(WristTunesPalette.Surface)
+                                        .clickable(role = Role.Button) {
+                                            performWatchHaptic(view, isAmbient)
+                                            pendingDeleteCollection = item
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Delete ${item.title}",
+                                        tint = WristTunesPalette.Error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
-                        )
-                        if (canSync && (item.type == "playlist" || item.type == "album")) {
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onOpenCollection(item) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(
+                                    start = if (isCompactRound) 6.dp else 8.dp,
+                                    end = if (isCompactRound) 4.dp else 6.dp,
+                                    top = 6.dp,
+                                    bottom = 6.dp
+                                ),
+                                label = {
+                                    Text(
+                                        text = item.title,
+                                        style = ListRowMetrics.TitleStyle,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                secondaryLabel = {
+                                    if (hasCustomSubtitle) {
+                                        SecondaryMetaRow(
+                                            primaryText = item.subtitle,
+                                            trailingText = FormatUtils.formatCount(item.trackCount),
+                                            style = ListRowMetrics.SubtitleStyle,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = FormatUtils.formatTrackCount(item.trackCount),
+                                            style = ListRowMetrics.SubtitleStyle,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                icon = {
+                                    ArtworkThumb(
+                                        model = localThumb,
+                                        contentDescription = null,
+                                        size = if (isCompactRound) 24.dp else ListRowMetrics.TrackArtworkSize,
+                                        fallbackIcon = fallbackIcon
+                                    )
+                                }
+                            )
+                            if (showSyncButton) {
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(actionTouchSize)
+                                        .clip(CircleShape)
+                                        .clickable(role = Role.Button) {
+                                            performWatchHaptic(view, isAmbient)
+                                            onSyncCollection(item)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(actionCircleSize)
+                                            .clip(CircleShape)
+                                            .background(WristTunesPalette.Surface),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Sync,
+                                            contentDescription = "Sync ${item.title}",
+                                            tint = WristTunesPalette.Primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.width(2.dp))
                             Box(
                                 modifier = Modifier
@@ -269,7 +387,7 @@ fun DownloadedScreen(
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) {
                                         performWatchHaptic(view, isAmbient)
-                                        onSyncCollection(item)
+                                        pendingDeleteCollection = item
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -281,38 +399,12 @@ fun DownloadedScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Sync,
-                                        contentDescription = "Sync ${item.title}",
-                                        tint = WristTunesPalette.Primary,
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Delete ${item.title}",
+                                        tint = WristTunesPalette.Error,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(actionTouchSize)
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button) {
-                                    performWatchHaptic(view, isAmbient)
-                                    pendingDeleteCollection = item
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(actionCircleSize)
-                                    .clip(CircleShape)
-                                    .background(WristTunesPalette.Surface),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Delete,
-                                    contentDescription = "Delete ${item.title}",
-                                    tint = WristTunesPalette.Error,
-                                    modifier = Modifier.size(16.dp)
-                                )
                             }
                         }
                     }
