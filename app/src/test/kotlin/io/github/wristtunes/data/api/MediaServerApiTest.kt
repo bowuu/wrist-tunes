@@ -661,4 +661,29 @@ class MediaServerApiTest {
         assertEquals(8, wifiCandidates.size)
         assertTrue(wifiCandidates.any { it.uri == lan192.uri })
     }
+
+    @Test
+    fun `validateManualServerUrl normalizes valid urls and rejects query fragment or credentials`() {
+        assertEquals(
+            "https://media.example.test:32400",
+            ServerAuthRepository.validateManualServerUrl("  https://media.example.test:32400/  ")
+        )
+        assertEquals(
+            "http://192.168.1.50:32400/plex",
+            ServerAuthRepository.validateManualServerUrl("http://192.168.1.50:32400/plex/")
+        )
+        val rejected = listOf(
+            "",
+            "ftp://media.example.test:21",
+            "http://192.168.1.50:32400/?X-Plex-Token=leak",
+            "https://media.example.test:32400/#section",
+            "http://user:pass@192.168.1.50:32400"
+        )
+        rejected.forEach { raw ->
+            assertTrue(
+                "Expected rejection for '$raw'",
+                runCatching { ServerAuthRepository.validateManualServerUrl(raw) }.isFailure
+            )
+        }
+    }
 }

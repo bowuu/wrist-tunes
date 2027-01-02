@@ -224,4 +224,13 @@ class SyncQueueManagerTest {
             assertEquals(mode, SettingsRepository.readRatingControlMode(prefs))
         }
     }
+
+    @Test
+    fun `nextMonotonicTimestampMs stays strictly monotonic within the same millisecond`() {
+        val last = java.util.concurrent.atomic.AtomicLong(0L)
+        assertEquals(1_700_000_000_000L, SyncQueueManager.nextMonotonicTimestampMs(last, 1_700_000_000_000L))
+        assertEquals(1_700_000_000_001L, SyncQueueManager.nextMonotonicTimestampMs(last, 1_700_000_000_000L))
+        assertEquals(1_700_000_000_002L, SyncQueueManager.nextMonotonicTimestampMs(last, 1_699_999_999_999L))
+        assertEquals(1_700_000_005_000L, SyncQueueManager.nextMonotonicTimestampMs(last, 1_700_000_005_000L))
+    }
 }

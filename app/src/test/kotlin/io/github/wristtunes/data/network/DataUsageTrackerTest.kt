@@ -1,5 +1,7 @@
 package io.github.wristtunes.data.network
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -222,5 +224,54 @@ class DataUsageTrackerTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun `snapshot and pendingTotalBytes never dip while flush is in flight`() = runTest {
+        val addStarted = CompletableDeferred<Unit>()
+        val releaseAdd = CompletableDeferred<Unit>()
+        val storage = object : DataUsageStorage {
+            private var current = DataUsageSnapshot(100L, 0L, 0L, sinceEpochMs = 1_000L)
+            override suspend fun load(): DataUsageSnapshot = current
+            override suspend fun addDeltasAndEnsureSince(
+                wifiDelta: Long,
+                cellularDelta: Long,
+                otherDelta: Long,
+                nowEpochMs: Long
+            ): DataUsageSnapshot {
+                if (wifiDelta > 0L) {
+                    addStarted.complete(Unit)
+                    releaseAdd.await()
+                }
+                current = DataUsageSnapshot(
+                    wifiBytes = current.wifiBytes + wifiDelta,
+                    cellularBytes = current.cellularBytes + cellularDelta,
+                    otherBytes = current.otherBytes + otherDelta,
+                    sinceEpochMs = current.sinceEpochMs
+                )
+                return current
+            }
+            override suspend fun reset(nowEpochMs: Long): DataUsageSnapshot =
+                DataUsageSnapshot(0L, 0L, 0L, nowEpochMs).also { current = it }
+        }
+        val tracker = DataUsageTracker(storage = storage, clockEpochMs = { 2_000L }, clockElapsedMs = { 0L })
+        tracker.initialize()
+        tracker.recordBytes(NetworkTransport.WIFI, 500L)
+        assertEquals(600L, tracker.snapshot.value.wifiBytes)
+
+        val flushJob = async { tracker.flush(force = true) }
+        addStarted.await()
+
+        // While DataStore write is suspended, in-flight bytes stay visible and new bytes add on top.
+        assertEquals(600L, tracker.snapshot.value.wifiBytes)
+        assertEquals(500L, tracker.pendingTotalBytes)
+        tracker.recordBytes(NetworkTransport.WIFI, 250L)
+        assertEquals(850L, tracker.snapshot.value.wifiBytes)
+        assertEquals(750L, tracker.pendingTotalBytes)
+
+        releaseAdd.complete(Unit)
+        flushJob.await()
+        assertEquals(850L, tracker.snapshot.value.wifiBytes)
+        assertEquals(250L, tracker.pendingTotalBytes)
     }
 }

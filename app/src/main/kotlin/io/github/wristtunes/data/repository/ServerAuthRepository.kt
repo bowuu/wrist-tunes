@@ -164,17 +164,8 @@ class ServerAuthRepository(
         rawToken: String
     ): Result<LibrarySection?> = runCatchingCancellable {
         ensureInitialized()
-        val normalized = MediaUrlBuilder.normalizeBaseUrl(rawBaseUrl)
+        val normalized = validateManualServerUrl(rawBaseUrl)
         val token = rawToken.trim()
-        val parsed = normalized.toHttpUrlOrNull()
-        require(
-            parsed != null &&
-                (normalized.startsWith("http://", ignoreCase = true) ||
-                    normalized.startsWith("https://", ignoreCase = true)) &&
-                parsed.host.isNotBlank()
-        ) {
-            "Enter a valid http:// or https:// server URL."
-        }
         require(token.isNotBlank()) { "Access token is required." }
 
         val sections = api.getMusicSections(normalized, token)
@@ -347,6 +338,26 @@ class ServerAuthRepository(
         const val DEFAULT_MAX_ATTEMPTS = 240 // 10 minutes
         private val TERMINAL_PIN_STATUS_CODES = setOf(401, 403, 404, 410)
         private val FAILOVER_HTTP_STATUS_CODES = setOf(502, 503, 504)
+
+        fun validateManualServerUrl(rawBaseUrl: String): String {
+            val normalized = MediaUrlBuilder.normalizeBaseUrl(rawBaseUrl)
+            val parsed = normalized.toHttpUrlOrNull()
+            require(
+                parsed != null &&
+                    (normalized.startsWith("http://", ignoreCase = true) ||
+                        normalized.startsWith("https://", ignoreCase = true)) &&
+                    parsed.host.isNotBlank()
+            ) {
+                "Enter a valid http:// or https:// server URL."
+            }
+            require(parsed.query == null && parsed.fragment == null) {
+                "Enter a base server URL without query or fragment."
+            }
+            require(parsed.username.isEmpty() && parsed.password.isEmpty()) {
+                "Enter a server URL without embedded credentials."
+            }
+            return normalized
+        }
 
         fun resolveActiveSection(
             sections: List<LibrarySection>,

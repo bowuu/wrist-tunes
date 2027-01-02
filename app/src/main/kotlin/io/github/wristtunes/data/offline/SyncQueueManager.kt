@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Pure completion policy deciding when a played track should be scrobbled (>= 85% or ended).
@@ -38,12 +39,17 @@ object ScrobbleCompletionTracker {
 class SyncQueueManager(
     private val api: MediaServerApi,
     private val authRepository: ServerAuthRepository,
-    private val offlineRepository: OfflineRepository
+    private val offlineRepository: OfflineRepository,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private val flushMutex = Mutex()
+    private val lastRatingTimestamp = AtomicLong(0L)
 
     val pendingScrobbleCountFlow: Flow<Int> = offlineRepository.pendingScrobbleCountFlow
     val pendingRatingCountFlow: Flow<Int> = offlineRepository.pendingRatingCountFlow
+
+    internal fun nextRatingTimestampMs(): Long =
+        nextMonotonicTimestampMs(lastRatingTimestamp, clockMs())
 
     suspend fun setTrackRatingValue(
         ratingKey: String,
@@ -52,7 +58,7 @@ class SyncQueueManager(
     ): Float {
         val storedLocalRating = TrackRatingHelper.normalize(rating)
         val targetWireRating = TrackRatingHelper.wireRatingFor(storedLocalRating)
-        val now = System.currentTimeMillis()
+        val now = nextRatingTimestampMs()
         offlineRepository.updateTrackUserRating(ratingKey, storedLocalRating)
         offlineRepository.upsertPendingRating(ratingKey, targetWireRating, now)
 
@@ -163,5 +169,8 @@ class SyncQueueManager(
 
     companion object {
         private val TERMINAL_DROP_STATUS_CODES = setOf(400, 404, 410)
+
+        internal fun nextMonotonicTimestampMs(lastRef: AtomicLong, nowMs: Long): Long =
+            lastRef.updateAndGet { prev -> maxOf(nowMs, prev + 1L) }
     }
 }

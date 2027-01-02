@@ -22,6 +22,7 @@ import io.github.wristtunes.data.api.ProtocolHeaders
 import io.github.wristtunes.data.api.StreamUrlPlan
 import io.github.wristtunes.data.model.DownloadQuality
 import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.TrackRatingHelper
 import io.github.wristtunes.data.network.WifiNetworkBinder
 import io.github.wristtunes.data.network.WifiNetworkLease
 import io.github.wristtunes.data.repository.ServerAuthRepository
@@ -458,9 +459,8 @@ class OfflineDownloadService : Service() {
             WristTunesSurfaceUpdater.requestTileUpdate(this@OfflineDownloadService)
             if (!controller.isCancelRequested(runGeneration)) {
                 val idToStop = latestStartId
-                if (idToStop > 0 && !controller.state.value.isDownloading) {
+                if (idToStop > 0 && !controller.state.value.isDownloading && stopSelfResult(idToStop)) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelfResult(idToStop)
                 }
             }
         }
@@ -628,6 +628,14 @@ class OfflineDownloadService : Service() {
             runGeneration = runGeneration
         )
 
+        val pendingRating = offlineRepository.getPendingRatings()
+            .firstOrNull { it.ratingKey == task.track.ratingKey }
+        val effectiveUserRating = if (pendingRating != null) {
+            TrackRatingHelper.normalize(pendingRating.rating)
+        } else {
+            TrackRatingHelper.normalize(task.track.userRating)
+        }
+
         val entity = OfflineTrackEntity(
             ratingKey = task.track.ratingKey,
             title = task.track.title,
@@ -643,7 +651,7 @@ class OfflineDownloadService : Service() {
             audioCodec = downloaded.audioCodec,
             bitrateKbps = downloaded.bitrateKbps,
             gainDb = task.track.gainDb,
-            userRating = task.track.userRating?.takeIf { it.isFinite() && it > 0f },
+            userRating = effectiveUserRating,
             localFilePath = downloaded.file.absolutePath,
             localThumbPath = localThumbPath,
             fileSizeBytes = downloaded.file.length(),

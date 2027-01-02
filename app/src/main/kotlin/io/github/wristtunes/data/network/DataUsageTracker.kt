@@ -7,7 +7,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Call
 import okhttp3.EventListener
-import java.util.concurrent.atomic.AtomicLong
 
 data class DataUsageSnapshot(
     val wifiBytes: Long = 0L,
@@ -65,7 +64,7 @@ object DataUsageEventListenerFactory {
 }
 
 /**
- * Battery-safe byte counter backed by three [AtomicLong] pending-delta accumulators.
+ * Battery-safe byte counter backed by lightweight in-memory pending/in-flight delta accumulators.
  * Never writes to DataStore per chunk; callers flush on lifecycle/playback boundaries or when
  * [shouldAutoFlush] becomes true (>= 1 MiB dirty AND >= 60s since the previous flush).
  */
@@ -75,23 +74,27 @@ class DataUsageTracker(
     private val clockElapsedMs: () -> Long = { System.nanoTime() / 1_000_000L },
     onAutoFlushNeeded: (() -> Unit)? = null
 ) {
-    private val pendingWifi = AtomicLong(0L)
-    private val pendingCellular = AtomicLong(0L)
-    private val pendingOther = AtomicLong(0L)
-    private val lastFlushElapsedMs = AtomicLong(0L)
+    private val deltaLock = Any()
+    private var pendingWifi = 0L
+    private var pendingCellular = 0L
+    private var pendingOther = 0L
+    private var inFlightWifi = 0L
+    private var inFlightCellular = 0L
+    private var inFlightOther = 0L
+    private var lastFlushElapsedMs = 0L
+    private var persisted = DataUsageSnapshot()
     private val flushMutex = Mutex()
 
     @Volatile
     private var autoFlushHandler: (() -> Unit)? = onAutoFlushNeeded
 
-    @Volatile
-    private var persisted = DataUsageSnapshot()
-
     private val _snapshot = MutableStateFlow(DataUsageSnapshot())
     val snapshot: StateFlow<DataUsageSnapshot> = _snapshot.asStateFlow()
 
     val pendingTotalBytes: Long
-        get() = pendingWifi.get() + pendingCellular.get() + pendingOther.get()
+        get() = synchronized(deltaLock) {
+            pendingWifi + pendingCellular + pendingOther + inFlightWifi + inFlightCellular + inFlightOther
+        }
 
     fun setAutoFlushHandler(handler: (() -> Unit)?) {
         autoFlushHandler = handler
@@ -110,24 +113,34 @@ class DataUsageTracker(
             } else {
                 loaded
             }
-            persisted = ensured
-            lastFlushElapsedMs.set(clockElapsedMs())
-            _snapshot.value = currentSnapshot()
+            val updatedSnapshot = synchronized(deltaLock) {
+                persisted = ensured
+                lastFlushElapsedMs = clockElapsedMs()
+                currentSnapshotLocked()
+            }
+            _snapshot.value = updatedSnapshot
         }
     }
 
     fun recordBytes(transport: NetworkTransport, byteCount: Long) {
         if (byteCount <= 0L) return
-        when (transport) {
-            NetworkTransport.WIFI -> pendingWifi.addAndGet(byteCount)
-            NetworkTransport.CELLULAR -> pendingCellular.addAndGet(byteCount)
-            NetworkTransport.BLUETOOTH,
-            NetworkTransport.OTHER,
-            NetworkTransport.OFFLINE -> pendingOther.addAndGet(byteCount)
+        val shouldFlush: Boolean
+        val updatedSnapshot: DataUsageSnapshot
+        synchronized(deltaLock) {
+            when (transport) {
+                NetworkTransport.WIFI -> pendingWifi += byteCount
+                NetworkTransport.CELLULAR -> pendingCellular += byteCount
+                NetworkTransport.BLUETOOTH,
+                NetworkTransport.OTHER,
+                NetworkTransport.OFFLINE -> pendingOther += byteCount
+            }
+            updatedSnapshot = currentSnapshotLocked()
+            val dirty = pendingWifi + pendingCellular + pendingOther
+            val elapsedSinceFlush = clockElapsedMs() - lastFlushElapsedMs
+            shouldFlush = shouldAutoFlush(dirty, elapsedSinceFlush)
         }
-        _snapshot.value = currentSnapshot()
-        val elapsedSinceFlush = clockElapsedMs() - lastFlushElapsedMs.get()
-        if (shouldAutoFlush(pendingTotalBytes, elapsedSinceFlush)) {
+        _snapshot.value = updatedSnapshot
+        if (shouldFlush) {
             autoFlushHandler?.invoke()
         }
     }
@@ -143,16 +156,29 @@ class DataUsageTracker(
 
     suspend fun flush(force: Boolean = true) {
         flushMutex.withLock {
-            if (!force) {
-                val elapsedSinceFlush = clockElapsedMs() - lastFlushElapsedMs.get()
-                if (!shouldAutoFlush(pendingTotalBytes, elapsedSinceFlush)) {
-                    return
+            val batch = synchronized(deltaLock) {
+                val dirty = pendingWifi + pendingCellular + pendingOther
+                if (!force) {
+                    val elapsedSinceFlush = clockElapsedMs() - lastFlushElapsedMs
+                    if (!shouldAutoFlush(dirty, elapsedSinceFlush)) {
+                        return@withLock
+                    }
                 }
+                if (dirty == 0L) return@withLock
+                val dw = pendingWifi
+                val dc = pendingCellular
+                val doOther = pendingOther
+                pendingWifi = 0L
+                pendingCellular = 0L
+                pendingOther = 0L
+                // Keep flushed deltas in-flight so concurrent recordBytes() calls never emit a
+                // transient dip before DataStore persistence completes.
+                inFlightWifi = dw
+                inFlightCellular = dc
+                inFlightOther = doOther
+                Triple(dw, dc, doOther)
             }
-            val dw = pendingWifi.getAndSet(0L)
-            val dc = pendingCellular.getAndSet(0L)
-            val doOther = pendingOther.getAndSet(0L)
-            if (dw == 0L && dc == 0L && doOther == 0L) return
+            val (dw, dc, doOther) = batch
             try {
                 val updated = storage.addDeltasAndEnsureSince(
                     wifiDelta = dw,
@@ -160,14 +186,26 @@ class DataUsageTracker(
                     otherDelta = doOther,
                     nowEpochMs = clockEpochMs()
                 )
-                persisted = updated
-                lastFlushElapsedMs.set(clockElapsedMs())
-                _snapshot.value = currentSnapshot()
+                val nextSnapshot = synchronized(deltaLock) {
+                    persisted = updated
+                    inFlightWifi = 0L
+                    inFlightCellular = 0L
+                    inFlightOther = 0L
+                    lastFlushElapsedMs = clockElapsedMs()
+                    currentSnapshotLocked()
+                }
+                _snapshot.value = nextSnapshot
             } catch (t: Throwable) {
-                if (dw != 0L) pendingWifi.addAndGet(dw)
-                if (dc != 0L) pendingCellular.addAndGet(dc)
-                if (doOther != 0L) pendingOther.addAndGet(doOther)
-                _snapshot.value = currentSnapshot()
+                val restoredSnapshot = synchronized(deltaLock) {
+                    pendingWifi += dw
+                    pendingCellular += dc
+                    pendingOther += doOther
+                    inFlightWifi = 0L
+                    inFlightCellular = 0L
+                    inFlightOther = 0L
+                    currentSnapshotLocked()
+                }
+                _snapshot.value = restoredSnapshot
                 throw t
             }
         }
@@ -175,22 +213,28 @@ class DataUsageTracker(
 
     suspend fun resetDataUsage() {
         flushMutex.withLock {
-            pendingWifi.set(0L)
-            pendingCellular.set(0L)
-            pendingOther.set(0L)
             val resetSnapshot = storage.reset(clockEpochMs())
-            persisted = resetSnapshot
-            lastFlushElapsedMs.set(clockElapsedMs())
-            _snapshot.value = currentSnapshot()
+            val nextSnapshot = synchronized(deltaLock) {
+                pendingWifi = 0L
+                pendingCellular = 0L
+                pendingOther = 0L
+                inFlightWifi = 0L
+                inFlightCellular = 0L
+                inFlightOther = 0L
+                persisted = resetSnapshot
+                lastFlushElapsedMs = clockElapsedMs()
+                currentSnapshotLocked()
+            }
+            _snapshot.value = nextSnapshot
         }
     }
 
-    private fun currentSnapshot(): DataUsageSnapshot {
+    private fun currentSnapshotLocked(): DataUsageSnapshot {
         val base = persisted
         return DataUsageSnapshot(
-            wifiBytes = base.wifiBytes + pendingWifi.get(),
-            cellularBytes = base.cellularBytes + pendingCellular.get(),
-            otherBytes = base.otherBytes + pendingOther.get(),
+            wifiBytes = base.wifiBytes + pendingWifi + inFlightWifi,
+            cellularBytes = base.cellularBytes + pendingCellular + inFlightCellular,
+            otherBytes = base.otherBytes + pendingOther + inFlightOther,
             sinceEpochMs = base.sinceEpochMs
         )
     }
