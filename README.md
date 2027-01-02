@@ -31,10 +31,10 @@ A standalone, native Wear OS music client and offline sync player compatible wit
 
 **Requirements:** Wear OS 3+ round watch (`minSdk 30`, `targetSdk 36`) and a Plex Media Server.
 
-1. Download the latest signed APK (e.g., `wrist-tunes-v1.1.0.apk`) from [GitHub Releases](https://github.com/bowuu/wrist-tunes/releases/latest).
+1. Download the latest signed APK (e.g., `wrist-tunes-v1.1.8.apk`) from [GitHub Releases](https://github.com/bowuu/wrist-tunes/releases/latest).
 2. Enable **Developer options → ADB / Wireless debugging** on the watch, connect, and install:
    ```bash
-   adb install -r wrist-tunes-v1.1.0.apk
+   adb install -r wrist-tunes-v1.1.8.apk
    adb shell appops set io.github.wristtunes REQUEST_INSTALL_PACKAGES allow
    ```
    *(The one-time `appops` grant enables in-app updates under **Settings → App Updates** on Wear OS.)*
