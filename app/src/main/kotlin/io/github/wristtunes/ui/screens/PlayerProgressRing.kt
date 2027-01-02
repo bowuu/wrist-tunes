@@ -35,7 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -217,21 +217,51 @@ internal fun SmoothMarqueeText(
                 .clipToBounds()
                 .semantics { this.text = AnnotatedString(text) }
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
+                .drawWithCache {
                     val width = size.width
-                    if (width > edgeFadePx * 2f && edgeFadePx > 0f) {
-                        val fadeFraction = (edgeFadePx / width).coerceIn(0.01f, 0.25f)
-                        val leftAlpha = 1f - (scrollOffsetPx.floatValue / edgeFadePx).coerceIn(0f, 1f)
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                0f to Color.Black.copy(alpha = leftAlpha),
-                                fadeFraction to Color.Black,
-                                (1f - fadeFraction) to Color.Black,
-                                1f to Color.Transparent
-                            ),
-                            blendMode = BlendMode.DstIn
+                    val fadeFraction = if (width > edgeFadePx * 2f && edgeFadePx > 0f) {
+                        (edgeFadePx / width).coerceIn(0.01f, 0.25f)
+                    } else {
+                        0f
+                    }
+                    // Pre-allocate the steady-state left+right and initial right-only brushes so
+                    // steady marquee frames allocate zero Gradient/Brush objects.
+                    val bothEdgesBrush = if (fadeFraction > 0f) {
+                        Brush.horizontalGradient(
+                            0f to Color.Transparent,
+                            fadeFraction to Color.Black,
+                            (1f - fadeFraction) to Color.Black,
+                            1f to Color.Transparent
                         )
+                    } else {
+                        null
+                    }
+                    val rightEdgeOnlyBrush = if (fadeFraction > 0f) {
+                        Brush.horizontalGradient(
+                            0f to Color.Black,
+                            fadeFraction to Color.Black,
+                            (1f - fadeFraction) to Color.Black,
+                            1f to Color.Transparent
+                        )
+                    } else {
+                        null
+                    }
+                    onDrawWithContent {
+                        drawContent()
+                        if (fadeFraction > 0f && bothEdgesBrush != null && rightEdgeOnlyBrush != null) {
+                            val leftAlpha = 1f - (scrollOffsetPx.floatValue / edgeFadePx).coerceIn(0f, 1f)
+                            val brush = when {
+                                leftAlpha <= 0.01f -> bothEdgesBrush
+                                leftAlpha >= 0.99f -> rightEdgeOnlyBrush
+                                else -> Brush.horizontalGradient(
+                                    0f to Color.Black.copy(alpha = leftAlpha),
+                                    fadeFraction to Color.Black,
+                                    (1f - fadeFraction) to Color.Black,
+                                    1f to Color.Transparent
+                                )
+                            }
+                            drawRect(brush = brush, blendMode = BlendMode.DstIn)
+                        }
                     }
                 }
         ) {

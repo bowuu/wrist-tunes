@@ -66,4 +66,28 @@ class TileHeaderTitleResolverTest {
             )
         )
     }
+
+    @Test
+    fun `truncates tile labels on unicode code point boundaries without splitting surrogate pairs`() {
+        val emojis = "\uD83C\uDFB5\uD83C\uDFB6\uD83C\uDFA7\uD83D\uDD25\uD83C\uDF0A"
+        val truncated = WristTunesTileService.truncateLabel(emojis, maxChars = 4)
+        assertEquals("\uD83C\uDFB5\uD83C\uDFB6\uD83C\uDFA7…", truncated)
+        assertEquals(truncated.codePointCount(0, truncated.length), 4)
+        assertEquals("Short", WristTunesTileService.truncateLabel("  Short  ", maxChars = 10))
+        assertEquals("", WristTunesTileService.truncateLabel("", maxChars = 10))
+        assertEquals("…", WristTunesTileService.truncateLabel("Hello", maxChars = 1))
+    }
+
+    @Test
+    fun `formats tile header label cleanly for blank compact and large round watches`() {
+        assertEquals("WristTunes", WristTunesTileService.formatHeaderLabel("   ", screenWidthDp = 192))
+        assertEquals(
+            "Resume: Midnight R…",
+            WristTunesTileService.formatHeaderLabel("Midnight Runner Anthem", screenWidthDp = 192)
+        )
+        assertEquals(
+            "Resume: Midnight Runn…",
+            WristTunesTileService.formatHeaderLabel("Midnight Runner Anthem", screenWidthDp = 227)
+        )
+    }
 }

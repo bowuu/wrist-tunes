@@ -50,6 +50,7 @@ import io.github.wristtunes.playback.SleepTimerPreset
 import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.playback.WatchQueuePolicy
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -260,6 +261,15 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private var silentSyncJob: Job? = null
     private var collectionActionJob: Job? = null
     private var downloadCurrentJob: Job? = null
+    private var logoutJob: Job? = null
+
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
     private val offlineDownloadCoordinator = OfflineDownloadCoordinator(
         scope = viewModelScope,
         ensureInitialized = container::ensureInitialized,
@@ -426,6 +436,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     _authState.value = AuthUiState.DiscoveringServers
                     when (val result = authRepository.discoverAndConnectBestServer(pollState.accountToken)) {
                         is ServerSelectionResult.Connected -> {
+                            WristTunesSurfaceUpdater.requestTileUpdate(getApplication(), force = true)
                             _authState.value = AuthUiState.Linked
                         }
                         is ServerSelectionResult.NeedsManualPick -> {
@@ -454,12 +465,14 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun submitManualServer(rawUrl: String, rawToken: String, onSuccess: () -> Unit) {
+        if (_manualAuthBusy.value) return
         viewModelScope.launch {
             _manualAuthBusy.value = true
             _manualAuthMessage.value = null
             val result = authRepository.configureManualServer(rawUrl, rawToken)
             _manualAuthBusy.value = false
             result.onSuccess {
+                WristTunesSurfaceUpdater.requestTileUpdate(getApplication(), force = true)
                 _toastMessage.value = "Connected"
                 onSuccess()
             }.onFailure { err ->
@@ -473,6 +486,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun rescanServers() {
+        if (_serverScanBusy.value) return
         val accountToken = settings.value.accountToken
         if (accountToken.isBlank()) {
             _toastMessage.value = "Link account first"
@@ -481,7 +495,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             _serverScanBusy.value = true
             when (authRepository.discoverAndConnectBestServer(accountToken)) {
-                is ServerSelectionResult.Connected -> _toastMessage.value = "Updated servers"
+                is ServerSelectionResult.Connected -> {
+                    WristTunesSurfaceUpdater.requestTileUpdate(getApplication(), force = true)
+                    _toastMessage.value = "Updated servers"
+                }
                 is ServerSelectionResult.NeedsManualPick -> _toastMessage.value = "No auto-match"
                 is ServerSelectionResult.NoServersFound -> _toastMessage.value = "No servers found"
             }
@@ -494,11 +511,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         connection: SavedServerConnection,
         onConnected: () -> Unit
     ) {
+        if (_serverScanBusy.value) return
         viewModelScope.launch {
             _serverScanBusy.value = true
             val result = authRepository.selectServerConnection(server, connection)
             _serverScanBusy.value = false
             result.onSuccess {
+                WristTunesSurfaceUpdater.requestTileUpdate(getApplication(), force = true)
                 _toastMessage.value = "Connected to ${server.name}"
                 onConnected()
             }.onFailure { err ->
@@ -586,7 +605,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun logout(onComplete: () -> Unit) {
-        viewModelScope.launch {
+        if (logoutJob?.isActive == true) return
+        logoutJob = viewModelScope.launch {
             cancelPinAuth()
             downloadController.cancelAll()
             playlistsJob?.cancel()
@@ -933,7 +953,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             if (!alreadyLoaded || forceRefresh) {
                 _recentlyPlayedState.value = UiLoadState.Loading
             }
-            val localFallback = runCatching { offlineRepository.getRecentPlayedTracks(limit = 50) }
+            val localFallback = runCatchingCancellable { offlineRepository.getRecentPlayedTracks(limit = 50) }
                 .getOrDefault(emptyList())
             val current = settings.value
             if (!current.hasServerCredentials || !hasValidatedInternet()) {
@@ -985,7 +1005,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             val current = settingsRepository.settingsFlow.first()
 
             suspend fun queryOffline(): SearchResults = withContext(Dispatchers.Default) {
-                runCatching {
+                runCatchingCancellable {
                     val matches = offlineRepository.getAllOfflineTracks().filter { track ->
                         track.title.contains(clean, ignoreCase = true) ||
                             track.artist.contains(clean, ignoreCase = true) ||
@@ -1433,7 +1453,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 _toastMessage.value = "Playlist not downloaded"
                 return@launch
             }
-            val page = runCatching {
+            val page = runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     api.getPlaylistTracksPage(
                         baseUrl = url,
@@ -1488,7 +1508,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         runWithSpeakerGuard {
             cancelPendingPlaybackLoads()
             collectionActionJob = viewModelScope.launch {
-                val remoteTracks = runCatching {
+                val remoteTracks = runCatchingCancellable {
                     authRepository.executeWithFailover { url, token ->
                         val sectionId = ensureMusicSectionId(current, url, token)
                         api.getRandomLibraryTracks(
@@ -1674,7 +1694,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         val s = settings.value
         if (!s.hasServerCredentials) return
         downloadCurrentJob = viewModelScope.launch {
-            val track = runCatching {
+            val track = runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     api.getTrackMetadata(url, token, current.ratingKey)
                 }
@@ -1719,7 +1739,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             playlistDownloadJob?.cancel()
             _toastMessage.value = "Checking full playlist…"
             playlistDownloadJob = viewModelScope.launch {
-                val fullResult = runCatching {
+                val fullResult = runCatchingCancellable {
                     fetchAllPlaylistTracks(
                         playlistKey = playlistKey,
                         initial = tracks,
@@ -1784,7 +1804,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             val isDownloadedPlaylist = offlineRepository.getTracksForCollection(collectionKey).isNotEmpty()
             if (!isDownloadedPlaylist) return@launch
             offlineDownloadCoordinator.markAutoSynced(collectionKey)
-            val remoteTracks = runCatching {
+            val remoteTracks = runCatchingCancellable {
                 fetchAllPlaylistTracks(playlistKey = playlistKey, initial = emptyList(), totalHint = null)
             }.getOrNull() ?: return@launch
             applyIncrementalDiffSync(
@@ -1887,6 +1907,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteOfflineCollection(collectionKey: String) {
         viewModelScope.launch {
             offlineRepository.deleteCollectionAndOrphans(collectionKey)
+            WristTunesSurfaceUpdater.requestTileUpdate(getApplication(), force = true)
             _toastMessage.value = "Removed download"
         }
     }
@@ -1894,6 +1915,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteOfflineTrack(ratingKey: String) {
         viewModelScope.launch {
             offlineRepository.deleteSingleTrack(ratingKey)
+            WristTunesSurfaceUpdater.requestTileUpdate(getApplication(), force = true)
             _toastMessage.value = "Removed track"
         }
     }
@@ -1902,6 +1924,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             downloadController.cancelAll()
             offlineRepository.deleteAllDownloads()
+            WristTunesSurfaceUpdater.requestTileUpdate(getApplication(), force = true)
             _toastMessage.value = "Cleared downloads"
         }
     }
@@ -1923,7 +1946,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun setAccentColor(accentColor: AccentColor) {
         viewModelScope.launch {
             settingsRepository.setAccentColor(accentColor)
-            WristTunesSurfaceUpdater.requestTileUpdate(getApplication())
+            WristTunesSurfaceUpdater.requestTileUpdate(getApplication(), force = true)
         }
     }
 
@@ -2001,8 +2024,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         if (_retestingDirect.value) return
         viewModelScope.launch {
             _retestingDirect.value = true
-            val health = runCatching { authRepository.retestDirectConnections() }.getOrNull()
-            _retestingDirect.value = false
+            val health = try {
+                runCatchingCancellable { authRepository.retestDirectConnections() }.getOrNull()
+            } finally {
+                _retestingDirect.value = false
+            }
             val resultMessage = when {
                 health == null -> "Retest failed"
                 health.isRelay -> "Still on Relay — check remote access"

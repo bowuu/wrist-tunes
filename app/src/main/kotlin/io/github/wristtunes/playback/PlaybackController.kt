@@ -506,6 +506,10 @@ class PlaybackController(
         }
         val toRelease = controllerMutex.withLock {
             if (controller !== target) return@withLock null
+            // Re-check after acquiring lock so a concurrent foreground transition never detaches.
+            if (isUiActive || target.isPlaying || (target.playWhenReady && target.playbackState == Player.STATE_BUFFERING)) {
+                return@withLock null
+            }
             controller = null
             target
         } ?: return
@@ -523,10 +527,14 @@ class PlaybackController(
         if (isUiActive == active) return
         isUiActive = active
         val player = controller
-        if (active && player != null) {
-            syncStateFromPlayer(player)
-            ensureTickerIfNeeded(player)
-        } else if (!active) {
+        if (active) {
+            if (player != null) {
+                syncStateFromPlayer(player)
+                ensureTickerIfNeeded(player)
+            } else {
+                connect()
+            }
+        } else {
             tickerJob?.cancel()
             tickerJob = null
         }
@@ -552,7 +560,22 @@ class PlaybackController(
         enableShuffle: Boolean = false,
         startPositionMs: Long = 0L,
         repeatMode: Int? = null
-    ): Result<Long> = runCatching {
+    ): Result<Long> = try {
+        Result.success(playTracksInternal(tracks, startIndex, offlineOnly, enableShuffle, startPositionMs, repeatMode))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
+
+    private suspend fun playTracksInternal(
+        tracks: List<MediaTrack>,
+        startIndex: Int,
+        offlineOnly: Boolean,
+        enableShuffle: Boolean,
+        startPositionMs: Long,
+        repeatMode: Int?
+    ): Long {
         require(tracks.isNotEmpty()) { "Queue is empty." }
         ensureInitialized()
         val settings = settingsRepository.settingsFlow.first()
@@ -611,7 +634,7 @@ class PlaybackController(
         }
         val initialPlayerSeekMs = if (preparedItems !== resolvedItems) 0L else safePositionMs
         val batchPlan = QueueBatchPlanner.splitForSet(preparedItems, safeStart)
-        withContext(Dispatchers.Main.immediate) {
+        return withContext(Dispatchers.Main.immediate) {
             val player = requireController()
             val newGeneration = ++queueGeneration
             isBatchMutatingQueue = true
@@ -750,10 +773,28 @@ class PlaybackController(
     }
 
     fun togglePlayPause() {
-        val player = controller ?: run {
-            connect()
+        val player = controller
+        if (player == null) {
+            // After overnight idle detach, rebind and immediately fulfill the user's tap.
+            scope.launch {
+                try {
+                    val rebound = requireController()
+                    syncStateFromPlayer(rebound)
+                    syncQueueFromPlayer(rebound)
+                    ensureTickerIfNeeded(rebound)
+                    togglePlayPauseOn(rebound)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Service bind retries on next user action or foreground transition.
+                }
+            }
             return
         }
+        togglePlayPauseOn(player)
+    }
+
+    private fun togglePlayPauseOn(player: Player) {
         val effectivelyPlaying = PlaybackIntentPolicy.isEffectivelyPlaying(
             player.playWhenReady,
             player.playbackState

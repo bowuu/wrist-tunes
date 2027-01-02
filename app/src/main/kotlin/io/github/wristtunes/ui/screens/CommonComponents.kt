@@ -9,6 +9,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -634,17 +635,20 @@ fun TrackActionsDialog(
     Dialog(visible = show, onDismissRequest = onDismiss) {
         val listState = rememberTransformingLazyColumnState()
         val transformationSpec = rememberTransformationSpec()
+        val isAmbient = rememberIsAmbient()
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(WristTunesPalette.Background)
         ) {
-            PlayerBackdrop(
-                artworkModel = artworkModel,
-                backgroundMode = backgroundMode,
-                isAuthReady = isAuthReady,
-                dimForOverlay = true
-            )
+            if (!isAmbient) {
+                PlayerBackdrop(
+                    artworkModel = artworkModel,
+                    backgroundMode = backgroundMode,
+                    isAuthReady = isAuthReady,
+                    dimForOverlay = true
+                )
+            }
 
             ScreenScaffold(
                 scrollState = listState,
@@ -958,6 +962,8 @@ private fun TrackRatingControlCard(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val isAmbient = rememberIsAmbient()
+    val indication = LocalIndication.current
     val normalized = TrackRatingHelper.normalize(currentRating)
     val label = TrackRatingHelper.formatLabel(normalized, mode)
     val accent = WristTunesPalette.Primary
@@ -995,7 +1001,7 @@ private fun TrackRatingControlCard(
                             else WristTunesPalette.SurfaceElevated
                         )
                         .clickable(role = Role.Button) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            performWatchHaptic(view, isAmbient)
                             onSetRating(TrackRatingHelper.toggleThumbsTap(normalized, isUp = false))
                         },
                     contentAlignment = Alignment.Center
@@ -1016,7 +1022,7 @@ private fun TrackRatingControlCard(
                             else WristTunesPalette.SurfaceElevated
                         )
                         .clickable(role = Role.Button) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            performWatchHaptic(view, isAmbient)
                             onSetRating(TrackRatingHelper.toggleThumbsTap(normalized, isUp = true))
                         },
                     contentAlignment = Alignment.Center
@@ -1048,17 +1054,17 @@ private fun TrackRatingControlCard(
                     }
                     Box(
                         modifier = Modifier
-                            .size(width = 30.dp, height = 34.dp)
+                            .size(width = 30.dp, height = 40.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                performWatchHaptic(view, isAmbient)
                                 onSetRating(TrackRatingHelper.toggleStarTap(normalized, starIndex, mode))
                             },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = icon,
-                            contentDescription = "Set $starIndex stars",
+                            contentDescription = if (starIndex == 1) "Set 1 star" else "Set $starIndex stars",
                             tint = tint,
                             modifier = Modifier.size(22.dp)
                         )
@@ -1089,11 +1095,11 @@ private fun TrackRatingControlCard(
                             .background(WristTunesPalette.SurfaceElevated)
                             .clickable(
                                 interactionSource = minusInteraction,
-                                indication = null,
+                                indication = indication,
                                 enabled = canDecrement,
                                 role = Role.Button
                             ) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                performWatchHaptic(view, isAmbient)
                                 onSetRating(
                                     TrackRatingHelper.stepHalfStar(
                                         normalized,
@@ -1124,11 +1130,11 @@ private fun TrackRatingControlCard(
                             .background(WristTunesPalette.SurfaceElevated)
                             .clickable(
                                 interactionSource = clearInteraction,
-                                indication = null,
+                                indication = indication,
                                 enabled = normalized != null,
                                 role = Role.Button
                             ) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                performWatchHaptic(view, isAmbient)
                                 onSetRating(null)
                             },
                         contentAlignment = Alignment.Center
@@ -1154,11 +1160,11 @@ private fun TrackRatingControlCard(
                             .background(WristTunesPalette.SurfaceElevated)
                             .clickable(
                                 interactionSource = plusInteraction,
-                                indication = null,
+                                indication = indication,
                                 enabled = canIncrement,
                                 role = Role.Button
                             ) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                performWatchHaptic(view, isAmbient)
                                 onSetRating(
                                     TrackRatingHelper.stepHalfStar(
                                         normalized,

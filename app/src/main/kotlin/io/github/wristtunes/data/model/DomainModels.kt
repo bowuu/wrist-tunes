@@ -81,7 +81,7 @@ enum class AccentColor(
     SKY(
         label = "Sky",
         primaryArgb = 0xFF38BDF8,
-        primaryVariantArgb = 0xFF0284C7,
+        primaryVariantArgb = 0xFF20A4DE,
         onPrimaryArgb = 0xFF032336,
         containerArgb = 0xFF0C3B57,
         onContainerArgb = 0xFFBAE6FD
@@ -89,7 +89,7 @@ enum class AccentColor(
     VIOLET(
         label = "Violet",
         primaryArgb = 0xFFA78BFA,
-        primaryVariantArgb = 0xFF7C3AED,
+        primaryVariantArgb = 0xFF987BF7,
         onPrimaryArgb = 0xFF1E1045,
         containerArgb = 0xFF362266,
         onContainerArgb = 0xFFDDD6FE

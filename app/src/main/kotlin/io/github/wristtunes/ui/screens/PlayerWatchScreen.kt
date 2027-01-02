@@ -1,6 +1,7 @@
 package io.github.wristtunes.ui.screens
 
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.wear.compose.foundation.AmbientMode
 import androidx.wear.compose.foundation.LocalAmbientModeManager
+import androidx.wear.compose.foundation.hierarchicalFocusGroup
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.AnimatedPage
@@ -85,9 +87,34 @@ import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.playback.WatchAudioOutput
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+
+internal object PlayerPagerBackPolicy {
+    /**
+     * Intercepts hardware Back while on (or animating toward) the Up Next page so Back returns
+     * to Now Playing instead of exiting the entire player. Yields immediately to modal overlays
+     * and Ambient Mode.
+     */
+    fun shouldInterceptBackToNowPlaying(
+        currentPage: Int,
+        targetPage: Int,
+        hasActiveOverlay: Boolean,
+        isAmbient: Boolean
+    ): Boolean = !hasActiveOverlay && !isAmbient && (currentPage != 0 || targetPage != 0)
+
+    /**
+     * Prevents rapid Back double-taps from cancelling and restarting an already-running
+     * scroll animation back to Now Playing (page 0).
+     */
+    fun shouldStartBackScroll(
+        currentPage: Int,
+        targetPage: Int,
+        isScrollInProgress: Boolean
+    ): Boolean = (currentPage != 0 || targetPage != 0) && (targetPage != 0 || !isScrollInProgress)
+}
 
 @Composable
 fun PlayerWatchScreen(
@@ -122,12 +149,33 @@ fun PlayerWatchScreen(
 ) {
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
+    var scrollToNowPlayingJob by remember { mutableStateOf<Job?>(null) }
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isUiActive = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val ambientMode = LocalAmbientModeManager.current?.currentAmbientMode
     val ambientDetails = ambientMode as? AmbientMode.Ambient
     val isAmbient = ambientDetails != null
     val isLowBitAmbient = ambientDetails?.isLowBitAmbientSupported == true
+
+    val interceptBackToNowPlaying = PlayerPagerBackPolicy.shouldInterceptBackToNowPlaying(
+        currentPage = pagerState.currentPage,
+        targetPage = pagerState.targetPage,
+        hasActiveOverlay = hasActiveOverlay,
+        isAmbient = isAmbient
+    )
+    BackHandler(enabled = interceptBackToNowPlaying) {
+        if (PlayerPagerBackPolicy.shouldStartBackScroll(
+                currentPage = pagerState.currentPage,
+                targetPage = pagerState.targetPage,
+                isScrollInProgress = pagerState.isScrollInProgress
+            )
+        ) {
+            scrollToNowPlayingJob?.cancel()
+            scrollToNowPlayingJob = scope.launch {
+                pagerState.animateScrollToPage(0)
+            }
+        }
+    }
 
     LaunchedEffect(isUiActive, pagerState.currentPage, isAmbient) {
         onNowPlayingVisibleChanged(isUiActive && !isAmbient && pagerState.currentPage == 0)
@@ -261,15 +309,12 @@ private fun NowPlayingPage(
         }
     }
 
-    LaunchedEffect(isAmbient) {
-        if (isAmbient) {
+    LaunchedEffect(isPageActive, hasActiveOverlay, isAmbient) {
+        if (!isPageActive || hasActiveOverlay || isAmbient) {
+            rotaryAccumulator = 0f
             seekPreviewState = null
             showVolumeIndicator = false
-        }
-    }
-
-    LaunchedEffect(isPageActive, hasActiveOverlay, isAmbient) {
-        if (isPageActive && !hasActiveOverlay && !isAmbient) {
+        } else {
             try {
                 focusRequester.requestFocus()
             } catch (_: IllegalStateException) {
@@ -310,8 +355,9 @@ private fun NowPlayingPage(
         modifier = Modifier
             .fillMaxSize()
             .then(if (isAmbient) Modifier.background(Color.Black) else Modifier)
+            .hierarchicalFocusGroup(active = isPageActive && !hasActiveOverlay && !isAmbient)
             .onRotaryScrollEvent { event ->
-                if (isAmbient) return@onRotaryScrollEvent false
+                if (!isPageActive || hasActiveOverlay || isAmbient) return@onRotaryScrollEvent false
                 val delta = event.verticalScrollPixels
                 if ((delta > 0f && rotaryAccumulator < 0f) || (delta < 0f && rotaryAccumulator > 0f)) {
                     rotaryAccumulator = 0f

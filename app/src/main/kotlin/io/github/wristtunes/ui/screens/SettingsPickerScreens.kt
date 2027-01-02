@@ -82,7 +82,7 @@ fun StreamQualityScreen(
                     Text("Stream Quality", maxLines = 1)
                 }
             }
-            items(StreamQuality.entries, key = { it.name }) { preset ->
+            items(StreamQuality.entries, key = { it.name }, contentType = { "radio_option" }) { preset ->
                 val subtitle = when (preset) {
                     StreamQuality.EFFICIENT -> "Lower data usage"
                     StreamQuality.HIGH -> "Recommended balance"
@@ -142,7 +142,7 @@ fun DownloadQualityScreen(
                     Text("Download Quality", maxLines = 1)
                 }
             }
-            items(DownloadQuality.entries, key = { it.name }) { preset ->
+            items(DownloadQuality.entries, key = { it.name }, contentType = { "radio_option" }) { preset ->
                 val subtitle = when (preset) {
                     DownloadQuality.EFFICIENT -> "Saves watch storage"
                     DownloadQuality.HIGH -> "Recommended balance"
@@ -202,7 +202,7 @@ fun StorageLimitScreen(
                     Text("Storage Limit", maxLines = 1)
                 }
             }
-            items(OfflineStorageLimit.entries, key = { it.name }) { preset ->
+            items(OfflineStorageLimit.entries, key = { it.name }, contentType = { "radio_option" }) { preset ->
                 RadioButton(
                     selected = selected == preset,
                     onSelect = {
@@ -254,7 +254,7 @@ fun AccentColorScreen(
                     Text("Accent Color", maxLines = 1)
                 }
             }
-            items(AccentColor.entries, key = { it.name }) { preset ->
+            items(AccentColor.entries, key = { it.name }, contentType = { "radio_option" }) { preset ->
                 RadioButton(
                     selected = selected == preset,
                     onSelect = {
@@ -318,7 +318,7 @@ fun PlayerBackgroundScreen(
                     Text("Player Background", maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                 }
             }
-            items(PlayerBackgroundMode.entries, key = { it.name }) { mode ->
+            items(PlayerBackgroundMode.entries, key = { it.name }, contentType = { "radio_option" }) { mode ->
                 RadioButton(
                     selected = selected == mode,
                     onSelect = {
@@ -436,7 +436,7 @@ fun ProgressRingStyleScreen(
                     Text("Progress Ring", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            items(ProgressRingStyle.entries, key = { it.name }) { style ->
+            items(ProgressRingStyle.entries, key = { it.name }, contentType = { "radio_option" }) { style ->
                 RadioButton(
                     selected = selected == style,
                     onSelect = {
@@ -587,7 +587,7 @@ fun RatingControlModeScreen(
                     Text("Rating Control", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            items(RatingControlMode.entries, key = { it.name }) { mode ->
+            items(RatingControlMode.entries, key = { it.name }, contentType = { "radio_option" }) { mode ->
                 RadioButton(
                     selected = selected == mode,
                     onSelect = {
@@ -657,7 +657,7 @@ fun MusicLibraryPickerScreen(
                     if (state.data.isEmpty()) {
                         item(key = "empty") { EmptyStateItem("No music libraries found.") }
                     } else {
-                        items(state.data, key = { it.id }) { section ->
+                        items(state.data, key = { it.id }, contentType = { "radio_option" }) { section ->
                             val isSelected = section.id == activeSectionId
                             RadioButton(
                                 selected = isSelected,

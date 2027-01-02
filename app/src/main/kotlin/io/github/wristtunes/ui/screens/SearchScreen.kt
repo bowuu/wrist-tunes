@@ -196,7 +196,11 @@ fun SearchScreen(
                     contentPadding = PaddingValues(horizontal = 4.dp)
                 ) {
                     FilledIconButton(
-                        onClick = { onSubmitSearch(query) },
+                        onClick = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onSubmitSearch(query)
+                        },
                         interactionSource = searchInteraction,
                         modifier = Modifier
                             .weight(1f)
@@ -296,7 +300,11 @@ fun SearchScreen(
                                     Text("Tracks")
                                 }
                             }
-                            itemsIndexed(results.tracks, key = { _, it -> "tr_${it.ratingKey}" }) { idx, track ->
+                            itemsIndexed(
+                                items = results.tracks,
+                                key = { idx, it -> "tr_${it.ratingKey}_$idx" },
+                                contentType = { _, _ -> "track" }
+                            ) { idx, track ->
                                 val localThumbFile = remember(track.localThumbPath) {
                                     track.localThumbPath?.takeIf { it.isNotBlank() }?.let(::File)
                                 }
@@ -347,7 +355,11 @@ fun SearchScreen(
                                     Text("Artists")
                                 }
                             }
-                            items(results.artists, key = { "ar_${it.ratingKey}" }) { artist ->
+                            items(
+                                items = results.artists,
+                                key = { "ar_${it.ratingKey}" },
+                                contentType = { "artist" }
+                            ) { artist ->
                                 FilledTonalButton(
                                     onClick = { onArtistClick(artist) },
                                     contentPadding = ListRowMetrics.TrackRowContentPadding,
@@ -382,7 +394,11 @@ fun SearchScreen(
                                     Text("Albums")
                                 }
                             }
-                            items(results.albums, key = { "al_${it.ratingKey}" }) { album ->
+                            items(
+                                items = results.albums,
+                                key = { "al_${it.ratingKey}" },
+                                contentType = { "album" }
+                            ) { album ->
                                 FilledTonalButton(
                                     onClick = { onAlbumClick(album) },
                                     contentPadding = ListRowMetrics.TrackRowContentPadding,

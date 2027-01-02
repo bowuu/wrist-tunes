@@ -104,7 +104,11 @@ fun RadiosScreen(
                             EmptyStateItem("No stations found. Try Library Radio.")
                         }
                     } else {
-                        items(state.data, key = { it.key }) { station ->
+                        items(
+                            items = state.data,
+                            key = { it.key },
+                            contentType = { "station" }
+                        ) { station ->
                             val isSonic = station.title.contains("radio", ignoreCase = true) ||
                                 station.title.contains("sonic", ignoreCase = true) ||
                                 station.title.contains("travel", ignoreCase = true) ||

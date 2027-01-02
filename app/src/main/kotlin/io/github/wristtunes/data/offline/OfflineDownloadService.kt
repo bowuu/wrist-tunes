@@ -456,7 +456,7 @@ class OfflineDownloadService : Service() {
                     // Next boundary flush retries accumulated deltas.
                 }
             }
-            WristTunesSurfaceUpdater.requestTileUpdate(this@OfflineDownloadService)
+            WristTunesSurfaceUpdater.requestTileUpdate(this@OfflineDownloadService, force = true)
             if (!controller.isCancelRequested(runGeneration)) {
                 val idToStop = latestStartId
                 if (idToStop > 0 && !controller.state.value.isDownloading && stopSelfResult(idToStop)) {

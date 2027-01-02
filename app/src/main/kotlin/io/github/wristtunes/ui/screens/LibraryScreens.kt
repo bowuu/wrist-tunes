@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,7 +116,11 @@ fun PlaylistsScreen(
                     if (sortedPlaylists.isEmpty()) {
                         item(key = "empty") { EmptyStateItem("No playlists found.") }
                     } else {
-                        items(sortedPlaylists, key = { it.ratingKey }) { playlist ->
+                        items(
+                            items = sortedPlaylists,
+                            key = { it.ratingKey },
+                            contentType = { "playlist" }
+                        ) { playlist ->
                             val isPinned = playlist.ratingKey in pinnedKeys
                             FilledTonalButton(
                                 onClick = { onPlaylistClick(playlist) },
@@ -207,6 +212,8 @@ fun AlbumsScreen(
 ) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val view = LocalView.current
+    val isAmbient = rememberIsAmbient()
     val scope = rememberCoroutineScope()
     var showJumpDialog by remember { mutableStateOf(false) }
     val hasActionRow = onShuffleCollection != null || onPlayCollection != null
@@ -259,6 +266,7 @@ fun AlbumsScreen(
                                                 .clip(CircleShape)
                                                 .background(WristTunesPalette.Primary)
                                                 .clickable(role = Role.Button) {
+                                                    performWatchHaptic(view, isAmbient)
                                                     onShuffleCollection(state.data)
                                                 },
                                             contentAlignment = Alignment.Center
@@ -278,6 +286,7 @@ fun AlbumsScreen(
                                                 .clip(CircleShape)
                                                 .background(WristTunesPalette.SurfaceElevated)
                                                 .clickable(role = Role.Button) {
+                                                    performWatchHaptic(view, isAmbient)
                                                     onPlayCollection(state.data)
                                                 },
                                             contentAlignment = Alignment.Center
@@ -315,7 +324,11 @@ fun AlbumsScreen(
                                 }
                             }
                         }
-                        items(state.data, key = { it.ratingKey }) { album ->
+                        items(
+                            items = state.data,
+                            key = { it.ratingKey },
+                            contentType = { "album" }
+                        ) { album ->
                             FilledTonalButton(
                                 onClick = { onAlbumClick(album) },
                                 contentPadding = ListRowMetrics.TrackRowContentPadding,
@@ -372,6 +385,8 @@ fun ArtistsScreen(
 ) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val view = LocalView.current
+    val isAmbient = rememberIsAmbient()
     val scope = rememberCoroutineScope()
     var showJumpDialog by remember { mutableStateOf(false) }
     val jumpTargets = remember(state) {
@@ -457,7 +472,11 @@ fun ArtistsScreen(
                     if (state.data.isEmpty()) {
                         item(key = "empty") { EmptyStateItem("No artists found.") }
                     } else {
-                        items(state.data, key = { it.ratingKey }) { artist ->
+                        items(
+                            items = state.data,
+                            key = { it.ratingKey },
+                            contentType = { "artist" }
+                        ) { artist ->
                             FilledTonalButton(
                                 onClick = { onArtistClick(artist) },
                                 contentPadding = ListRowMetrics.TrackRowContentPadding,
@@ -534,7 +553,11 @@ private fun AlphabetJumpDialog(
                         )
                     }
                 }
-                items(targets, key = { it.label }) { target ->
+                items(
+                    items = targets,
+                    key = { it.label },
+                    contentType = { "jump_target" }
+                ) { target ->
                     FilledTonalButton(
                         onClick = { onSelect(target) },
                         label = {
@@ -579,6 +602,8 @@ fun TrackListScreen(
 ) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
+    val view = LocalView.current
+    val isAmbient = rememberIsAmbient()
 
     LaunchedEffect(listState, state, pagination.hasMore, pagination.isLoadingMore, pagination.loadMoreError) {
         val loadedCount = (state as? UiLoadState.Loaded)?.data?.size ?: return@LaunchedEffect
@@ -646,6 +671,7 @@ fun TrackListScreen(
                                         .clip(CircleShape)
                                         .background(WristTunesPalette.Primary)
                                         .clickable(role = Role.Button) {
+                                            performWatchHaptic(view, isAmbient)
                                             onShufflePlay(tracks)
                                         },
                                     contentAlignment = Alignment.Center
@@ -663,6 +689,7 @@ fun TrackListScreen(
                                         .clip(CircleShape)
                                         .background(WristTunesPalette.SurfaceElevated)
                                         .clickable(role = Role.Button) {
+                                            performWatchHaptic(view, isAmbient)
                                             onPlayTrack(tracks, 0)
                                         },
                                     contentAlignment = Alignment.Center
@@ -681,6 +708,7 @@ fun TrackListScreen(
                                             .clip(CircleShape)
                                             .background(WristTunesPalette.SurfaceElevated)
                                             .clickable(role = Role.Button) {
+                                                performWatchHaptic(view, isAmbient)
                                                 if (allLoadedDownloaded && onSyncChanges != null) {
                                                     onSyncChanges(tracks)
                                                 } else {
@@ -738,7 +766,10 @@ fun TrackListScreen(
                                                     Modifier
                                                 }
                                             )
-                                            .clickable(role = Role.Button, onClick = onTogglePin),
+                                            .clickable(role = Role.Button) {
+                                                performWatchHaptic(view, isAmbient)
+                                                onTogglePin()
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
@@ -772,7 +803,11 @@ fun TrackListScreen(
                             }
                         }
 
-                        itemsIndexed(tracks, key = { idx, t -> "${t.ratingKey}_$idx" }) { index, track ->
+                        itemsIndexed(
+                            items = tracks,
+                            key = { idx, t -> "${t.ratingKey}_$idx" },
+                            contentType = { _, _ -> "track" }
+                        ) { index, track ->
                             val isSaved = track.ratingKey in downloadedKeys || track.isOfflineAvailable
                             val localThumbFile = remember(track.localThumbPath) {
                                 track.localThumbPath?.takeIf { it.isNotBlank() }?.let(::File)

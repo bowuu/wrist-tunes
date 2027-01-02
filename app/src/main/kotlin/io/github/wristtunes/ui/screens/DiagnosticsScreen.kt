@@ -337,7 +337,8 @@ fun DiagnosticsScreen(
             } else {
                 itemsIndexed(
                     items = visibleEvents,
-                    key = { index, evt -> "${evt.timestampMs}_${evt.tag.name}_$index" }
+                    key = { index, evt -> "${evt.timestampMs}_${evt.tag.name}_$index" },
+                    contentType = { _, _ -> "event_row" }
                 ) { _, event ->
                     DiagnosticEventRow(
                         event = event,

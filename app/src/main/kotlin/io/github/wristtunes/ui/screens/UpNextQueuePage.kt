@@ -11,11 +11,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,6 +61,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -70,12 +69,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import androidx.wear.compose.foundation.hierarchicalFocusGroup
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.ButtonGroup
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -123,6 +122,7 @@ internal fun UpNextQueuePage(
     val transformationSpec = rememberTransformationSpec()
     val scope = rememberCoroutineScope()
     val view = LocalView.current
+    val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
     val showQuickControls = onToggleShuffle != null &&
         onCycleRepeat != null &&
         onOpenSleepTimer != null &&
@@ -250,6 +250,7 @@ internal fun UpNextQueuePage(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .hierarchicalFocusGroup(active = isPageActive && !hasActiveOverlay && !isAmbient)
             .nestedScroll(scrollDirectionConnection)
             .onPreRotaryScrollEvent { event ->
                 if (isPageActive && !hasActiveOverlay) {
@@ -479,75 +480,80 @@ internal fun UpNextQueuePage(
 
                 if (showQuickControls) {
                     item(key = "queue_quick_controls") {
-                        val repeatInteraction = remember { MutableInteractionSource() }
-                        val shuffleInteraction = remember { MutableInteractionSource() }
-                        val downloadInteraction = remember { MutableInteractionSource() }
-                        val sleepInteraction = remember { MutableInteractionSource() }
+                        val circleSize = if (isCompactRound) 36.dp else 40.dp
+                        val buttonGap = if (isCompactRound) 6.dp else 8.dp
                         Column(
-                            modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
-                                .padding(bottom = 4.dp),
+                            modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
+                                .padding(vertical = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            ButtonGroup(
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                spacing = 6.dp,
-                                expansionWidth = 8.dp,
-                                contentPadding = PaddingValues(horizontal = 4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(buttonGap, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val repeatActive = repeatMode != Player.REPEAT_MODE_OFF
+                                val (repeatIcon, repeatTint, repeatDesc) = when (repeatMode) {
+                                    Player.REPEAT_MODE_ONE ->
+                                        Triple(PlayerIcons.RepeatOne, WristTunesPalette.Primary, "Repeat one")
+                                    Player.REPEAT_MODE_ALL ->
+                                        Triple(PlayerIcons.Repeat, WristTunesPalette.Primary, "Repeat all")
+                                    else ->
+                                        Triple(PlayerIcons.Repeat, WristTunesPalette.OnSurface, "Repeat off")
+                                }
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .minWidth(28.dp)
-                                        .animateWidth(repeatInteraction)
-                                        .height(38.dp)
+                                        .size(circleSize)
                                         .clip(CircleShape)
                                         .background(
                                             if (repeatActive) WristTunesPalette.PrimaryContainer
                                             else WristTunesPalette.SurfaceElevated
                                         )
-                                        .clickable(
-                                            interactionSource = repeatInteraction,
-                                            indication = null,
-                                            role = Role.Button
-                                        ) {
+                                        .then(
+                                            if (repeatActive) {
+                                                Modifier.border(
+                                                    width = 1.5.dp,
+                                                    color = WristTunesPalette.Primary,
+                                                    shape = CircleShape
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clickable(role = Role.Button) {
                                             performWatchHaptic(view, isAmbient)
                                             onCycleRepeat()
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val (icon, tint, desc) = when (repeatMode) {
-                                        Player.REPEAT_MODE_ONE ->
-                                            Triple(PlayerIcons.RepeatOne, WristTunesPalette.Primary, "Repeat one")
-                                        Player.REPEAT_MODE_ALL ->
-                                            Triple(PlayerIcons.Repeat, WristTunesPalette.Primary, "Repeat all")
-                                        else ->
-                                            Triple(PlayerIcons.Repeat, WristTunesPalette.OnSurfaceMuted, "Repeat off")
-                                    }
                                     Icon(
-                                        imageVector = icon,
-                                        contentDescription = desc,
-                                        tint = tint,
+                                        imageVector = repeatIcon,
+                                        contentDescription = repeatDesc,
+                                        tint = repeatTint,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
 
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .minWidth(28.dp)
-                                        .animateWidth(shuffleInteraction)
-                                        .height(38.dp)
+                                        .size(circleSize)
                                         .clip(CircleShape)
                                         .background(
                                             if (shuffleEnabled) WristTunesPalette.PrimaryContainer
                                             else WristTunesPalette.SurfaceElevated
                                         )
-                                        .clickable(
-                                            interactionSource = shuffleInteraction,
-                                            indication = null,
-                                            role = Role.Button
-                                        ) {
+                                        .then(
+                                            if (shuffleEnabled) {
+                                                Modifier.border(
+                                                    width = 1.5.dp,
+                                                    color = WristTunesPalette.Primary,
+                                                    shape = CircleShape
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clickable(role = Role.Button) {
                                             performWatchHaptic(view, isAmbient)
                                             onToggleShuffle()
                                         },
@@ -559,7 +565,7 @@ internal fun UpNextQueuePage(
                                         tint = if (shuffleEnabled) {
                                             WristTunesPalette.Primary
                                         } else {
-                                            WristTunesPalette.OnSurfaceMuted
+                                            WristTunesPalette.OnSurface
                                         },
                                         modifier = Modifier.size(19.dp)
                                     )
@@ -567,18 +573,24 @@ internal fun UpNextQueuePage(
 
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .minWidth(28.dp)
-                                        .animateWidth(downloadInteraction)
-                                        .height(38.dp)
+                                        .size(circleSize)
                                         .clip(CircleShape)
                                         .background(
                                             if (isCurrentDownloaded) WristTunesPalette.PrimaryContainer
                                             else WristTunesPalette.SurfaceElevated
                                         )
+                                        .then(
+                                            if (isCurrentDownloaded) {
+                                                Modifier.border(
+                                                    width = 1.5.dp,
+                                                    color = WristTunesPalette.Primary,
+                                                    shape = CircleShape
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                         .clickable(
-                                            interactionSource = downloadInteraction,
-                                            indication = null,
                                             enabled = hasActiveItem,
                                             role = Role.Button
                                         ) {
@@ -597,7 +609,7 @@ internal fun UpNextQueuePage(
                                         tint = if (isCurrentDownloaded) {
                                             WristTunesPalette.Primary
                                         } else if (hasActiveItem) {
-                                            WristTunesPalette.OnSurfaceMuted
+                                            WristTunesPalette.OnSurface
                                         } else {
                                             WristTunesPalette.OnSurfaceMuted.copy(alpha = 0.4f)
                                         },
@@ -607,20 +619,24 @@ internal fun UpNextQueuePage(
 
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .minWidth(28.dp)
-                                        .animateWidth(sleepInteraction)
-                                        .height(38.dp)
+                                        .size(circleSize)
                                         .clip(CircleShape)
                                         .background(
                                             if (sleepTimerState.isActive) WristTunesPalette.PrimaryContainer
                                             else WristTunesPalette.SurfaceElevated
                                         )
-                                        .clickable(
-                                            interactionSource = sleepInteraction,
-                                            indication = null,
-                                            role = Role.Button
-                                        ) {
+                                        .then(
+                                            if (sleepTimerState.isActive) {
+                                                Modifier.border(
+                                                    width = 1.5.dp,
+                                                    color = WristTunesPalette.Primary,
+                                                    shape = CircleShape
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clickable(role = Role.Button) {
                                             performWatchHaptic(view, isAmbient)
                                             onOpenSleepTimer()
                                         },
@@ -632,7 +648,7 @@ internal fun UpNextQueuePage(
                                         tint = if (sleepTimerState.isActive) {
                                             WristTunesPalette.Primary
                                         } else {
-                                            WristTunesPalette.OnSurfaceMuted
+                                            WristTunesPalette.OnSurface
                                         },
                                         modifier = Modifier.size(19.dp)
                                     )
@@ -658,7 +674,11 @@ internal fun UpNextQueuePage(
                         EmptyStateItem("Queue is empty.")
                     }
                 } else {
-                    items(queueItems, key = { "${it.index}_${it.mediaId}" }) { item ->
+                    items(
+                        items = queueItems,
+                        key = { "${it.index}_${it.mediaId}" },
+                        contentType = { "queue_row" }
+                    ) { item ->
                         val isCurrent = item.index == currentQueueIndex
                         val isOffline = item.isOffline || item.mediaId in downloadedKeys
                         QueueRow(
@@ -707,7 +727,7 @@ internal fun UpNextQueuePage(
                     .size(40.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        performWatchHaptic(view, isAmbient)
                         isRecentlyScrolling = false
                         scrollDirection = QueueScrollDirection.NONE
                         scope.launch { listState.animateScrollToItem(0) }
@@ -746,7 +766,7 @@ internal fun UpNextQueuePage(
                     .size(40.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        performWatchHaptic(view, isAmbient)
                         isRecentlyScrolling = false
                         scrollDirection = QueueScrollDirection.NONE
                         val lastItemIndex = (headerItemsCount + queueItems.size - 1).coerceAtLeast(0)
@@ -972,14 +992,14 @@ private fun QueueRow(
             Spacer(modifier = Modifier.width(2.dp))
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button, onClick = onRemove),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center
@@ -988,7 +1008,7 @@ private fun QueueRow(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Remove ${item.title} from queue",
                         tint = WristTunesPalette.OnSurfaceMuted,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }

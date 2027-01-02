@@ -7,6 +7,7 @@ import io.github.wristtunes.data.model.MediaAlbum
 import io.github.wristtunes.data.model.MediaStation
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.repository.ServerAuthRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -15,13 +16,21 @@ internal class RadioStationResolver(
     private val api: MediaServerApi,
     private val authRepository: ServerAuthRepository
 ) {
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
+
     suspend fun resolveLibraryRadioTracks(
         current: AppSettings,
         ensureMusicSectionId: suspend (AppSettings, String, String) -> String
-    ): List<MediaTrack> = runCatching {
+    ): List<MediaTrack> = runCatchingCancellable {
         authRepository.executeWithFailover { url, token ->
             val sectionId = ensureMusicSectionId(current, url, token)
-            val stations = runCatching {
+            val stations = runCatchingCancellable {
                 api.getLibraryStations(url, token, sectionId)
             }.getOrDefault(emptyList())
             val libraryStation = stations.firstOrNull {
@@ -32,11 +41,11 @@ internal class RadioStationResolver(
                     current.activeServerId,
                     libraryStation
                 )
-                runCatching {
+                runCatchingCancellable {
                     api.getTracksFromPlayQueue(url, token, queueUri, shuffle = true, includeRelated = true)
                 }.getOrNull()?.takeIf { it.isNotEmpty() }
                     ?: if (SonicRadioHelper.isSafeRelativePlexPath(libraryStation.key)) {
-                        runCatching {
+                        runCatchingCancellable {
                             api.getTracksByRelativePath(url, token, libraryStation.key)
                         }.getOrNull()?.takeIf { it.isNotEmpty() }
                     } else {
@@ -53,16 +62,16 @@ internal class RadioStationResolver(
         current: AppSettings,
         station: MediaStation,
         ensureMusicSectionId: suspend (AppSettings, String, String) -> String
-    ): List<MediaTrack> = runCatching {
+    ): List<MediaTrack> = runCatchingCancellable {
         authRepository.executeWithFailover { url, token ->
             val queueUri = SonicRadioHelper.buildStationPlayQueueUri(current.activeServerId, station)
-            val queueTracks = runCatching {
+            val queueTracks = runCatchingCancellable {
                 api.getTracksFromPlayQueue(url, token, queueUri, shuffle = false, includeRelated = true)
             }.getOrNull()?.takeIf { it.isNotEmpty() }
             if (queueTracks != null) return@executeWithFailover queueTracks
 
             if (SonicRadioHelper.isSafeRelativePlexPath(station.key)) {
-                val direct = runCatching {
+                val direct = runCatchingCancellable {
                     api.getTracksByRelativePath(url, token, station.key)
                 }.getOrNull()?.takeIf { it.isNotEmpty() }
                 if (direct != null) return@executeWithFailover direct
@@ -76,19 +85,19 @@ internal class RadioStationResolver(
         current: AppSettings,
         ratingKey: String,
         ensureMusicSectionId: suspend (AppSettings, String, String) -> String
-    ): List<MediaTrack> = runCatching {
+    ): List<MediaTrack> = runCatchingCancellable {
         authRepository.executeWithFailover { url, token ->
             val uri = SonicRadioHelper.buildTrackRadioUri(current.activeServerId, ratingKey)
-            val fromPlayQueue = runCatching {
+            val fromPlayQueue = runCatchingCancellable {
                 api.getTracksFromPlayQueue(url, token, uri, shuffle = false, includeRelated = true)
             }.getOrNull()?.takeIf { it.size > 1 }
             if (fromPlayQueue != null) return@executeWithFailover fromPlayQueue
 
-            val similar = runCatching {
+            val similar = runCatchingCancellable {
                 api.getSonicallySimilarTracks(url, token, ratingKey, limit = 50, maxDistance = 0.25f)
             }.getOrDefault(emptyList())
             if (similar.isNotEmpty()) {
-                val seed = runCatching { api.getTrackMetadata(url, token, ratingKey) }.getOrNull()
+                val seed = runCatchingCancellable { api.getTrackMetadata(url, token, ratingKey) }.getOrNull()
                 return@executeWithFailover if (seed != null && similar.none { it.ratingKey == seed.ratingKey }) {
                     listOf(seed) + similar
                 } else {
@@ -100,9 +109,9 @@ internal class RadioStationResolver(
         }
     }.getOrDefault(emptyList())
 
-    suspend fun resolveArtistTracks(artistKey: String): List<MediaTrack> = runCatching {
+    suspend fun resolveArtistTracks(artistKey: String): List<MediaTrack> = runCatchingCancellable {
         authRepository.executeWithFailover { url, token ->
-            val leaves = runCatching {
+            val leaves = runCatchingCancellable {
                 api.getArtistTracks(url, token, artistKey)
             }.getOrDefault(emptyList())
             if (leaves.isNotEmpty()) return@executeWithFailover leaves
@@ -110,7 +119,7 @@ internal class RadioStationResolver(
             coroutineScope {
                 albums.map { album ->
                     async {
-                        runCatching { api.getAlbumTracks(url, token, album.ratingKey) }
+                        runCatchingCancellable { api.getAlbumTracks(url, token, album.ratingKey) }
                             .getOrDefault(emptyList())
                     }
                 }.awaitAll().flatten()
@@ -122,17 +131,17 @@ internal class RadioStationResolver(
         current: AppSettings,
         loadedAlbums: List<MediaAlbum>,
         ensureMusicSectionId: suspend (AppSettings, String, String) -> String
-    ): List<MediaTrack> = runCatching {
+    ): List<MediaTrack> = runCatchingCancellable {
         authRepository.executeWithFailover { url, token ->
             val sectionId = ensureMusicSectionId(current, url, token)
-            val recentTracks = runCatching {
+            val recentTracks = runCatchingCancellable {
                 api.getRecentlyAddedTracks(url, token, sectionId, limit = 100)
             }.getOrDefault(emptyList())
             if (recentTracks.isNotEmpty()) return@executeWithFailover recentTracks
             coroutineScope {
                 loadedAlbums.take(10).map { album ->
                     async {
-                        runCatching { api.getAlbumTracks(url, token, album.ratingKey) }
+                        runCatchingCancellable { api.getAlbumTracks(url, token, album.ratingKey) }
                             .getOrDefault(emptyList())
                     }
                 }.awaitAll().flatten()

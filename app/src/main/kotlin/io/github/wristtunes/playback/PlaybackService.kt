@@ -1600,7 +1600,13 @@ class PlaybackService : MediaLibraryService() {
                     !(currentCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
                         !currentCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
                 if (!stillWifiOrBt) return@launch
-                val settings = runCatching { settingsRepository.settingsFlow.first() }.getOrNull() ?: return@launch
+                val settings = try {
+                    settingsRepository.settingsFlow.first()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                } ?: return@launch
                 val health = ConnectionHealth.classify(
                     activeBaseUrl = settings.activeBaseUrl,
                     hasCredentials = settings.hasServerCredentials,
@@ -1637,7 +1643,13 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private suspend fun opportunisticallyFlushOfflineSync() {
-        val settings = runCatching { settingsRepository.settingsFlow.first() }.getOrNull() ?: return
+        val settings = try {
+            settingsRepository.settingsFlow.first()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return
         if (!settings.hasServerCredentials || !hasValidatedInternet()) return
         try {
             syncQueueManager.flushPendingMutations()
@@ -2140,9 +2152,10 @@ class PlaybackService : MediaLibraryService() {
             idleStopJob?.cancel()
             idleStopJob = null
         } else if (idleStopJob?.isActive != true) {
-            idleStopJob = serviceScope.launch(Dispatchers.Main.immediate) {
+            var spawned: Job? = null
+            spawned = serviceScope.launch(Dispatchers.Main.immediate) {
                 delay(PlaybackIdlePolicy.IDLE_STOP_DELAY_MS)
-                if (!::player.isInitialized) return@launch
+                if (idleStopJob !== spawned || !::player.isInitialized) return@launch
                 val currentRemote = isRemoteMediaItem(player.currentMediaItem)
                 val stillActive = PlaybackIdlePolicy.shouldStayActive(
                     isPlaying = player.isPlaying,
@@ -2179,6 +2192,7 @@ class PlaybackService : MediaLibraryService() {
                     stopSelf()
                 }
             }
+            idleStopJob = spawned
         }
     }
 

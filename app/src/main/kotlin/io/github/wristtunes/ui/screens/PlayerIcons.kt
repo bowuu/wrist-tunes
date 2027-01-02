@@ -193,6 +193,8 @@ fun SlashedStarIcon(
     tint: Color,
     modifier: Modifier = Modifier
 ) {
+    val starPath = remember { Path() }
+    val gapPath = remember { Path() }
     val starCutPath = remember { Path() }
     val semanticsModifier = if (contentDescription != null) {
         modifier.semantics { this.contentDescription = contentDescription }
@@ -212,16 +214,15 @@ fun SlashedStarIcon(
         val outerR = 9.4f * s
         val innerR = 4.05f * s
 
-        val starPath = Path().apply {
-            for (i in 0 until 10) {
-                val angle = (-90.0 + i * 36.0) * PI / 180.0
-                val r = if (i % 2 == 0) outerR else innerR
-                val px = cx + (r * cos(angle)).toFloat()
-                val py = cy + (r * sin(angle)).toFloat()
-                if (i == 0) moveTo(px, py) else lineTo(px, py)
-            }
-            close()
+        starPath.reset()
+        for (i in 0 until 10) {
+            val angle = (-90.0 + i * 36.0) * PI / 180.0
+            val r = if (i % 2 == 0) outerR else innerR
+            val px = cx + (r * cos(angle)).toFloat()
+            val py = cy + (r * sin(angle)).toFloat()
+            if (i == 0) starPath.moveTo(px, py) else starPath.lineTo(px, py)
         }
+        starPath.close()
 
         // Diagonal gap running bottom-left -> top-right (~45 deg) separating the star halves.
         val halfGap = 2.15f * s
@@ -233,13 +234,12 @@ fun SlashedStarIcon(
         val nx = 0.70710677f * halfGap
         val ny = 0.70710677f * halfGap
 
-        val gapPath = Path().apply {
-            moveTo(x1 - nx, y1 - ny)
-            lineTo(x2 - nx, y2 - ny)
-            lineTo(x2 + nx, y2 + ny)
-            lineTo(x1 + nx, y1 + ny)
-            close()
-        }
+        gapPath.reset()
+        gapPath.moveTo(x1 - nx, y1 - ny)
+        gapPath.lineTo(x2 - nx, y2 - ny)
+        gapPath.lineTo(x2 + nx, y2 + ny)
+        gapPath.lineTo(x1 + nx, y1 + ny)
+        gapPath.close()
 
         starCutPath.reset()
         starCutPath.op(starPath, gapPath, PathOperation.Difference)

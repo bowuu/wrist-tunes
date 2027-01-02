@@ -3,6 +3,7 @@ package io.github.wristtunes.ui.state
 import io.github.wristtunes.data.api.TrackPage
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.playback.WatchQueuePolicy
+import kotlinx.coroutines.CancellationException
 import kotlin.random.Random
 
 /**
@@ -10,6 +11,14 @@ import kotlin.random.Random
  * and full-playlist offline Downloads.
  */
 object PlaylistPaginationHelper {
+
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
 
     const val DEFAULT_FULL_FETCH_PAGE_SIZE = 100
     const val RANDOM_SLICE_SIZE = 20
@@ -113,7 +122,7 @@ object PlaylistPaginationHelper {
             return complete.take(safeMax).shuffled(random)
         }
 
-        val sortedPage = runCatching { fetchPage(0, safeMax, "random") }.getOrNull()
+        val sortedPage = runCatchingCancellable { fetchPage(0, safeMax, "random") }.getOrNull()
         val referenceKeys = referenceTracks.map { it.ratingKey }
         val sortedUsable = sortedPage != null &&
             sortedPage.tracks.isNotEmpty() &&
@@ -132,7 +141,7 @@ object PlaylistPaginationHelper {
             val sampled = ArrayList<MediaTrack>(safeMax)
             for ((start, size) in windows) {
                 if (sampled.size >= safeMax) break
-                val page = runCatching { fetchPage(start, size, null) }.getOrNull() ?: continue
+                val page = runCatchingCancellable { fetchPage(start, size, null) }.getOrNull() ?: continue
                 if (page.tracks.isEmpty()) continue
                 val allow = (safeMax - sampled.size).coerceAtLeast(0)
                 sampled.addAll(page.tracks.take(allow))
@@ -160,7 +169,7 @@ object PlaylistPaginationHelper {
         val remainingNeeded = (maxSize.coerceAtLeast(1) - alreadyLoadedAfterStart.size).coerceAtLeast(0)
         if (remainingNeeded <= 0) return emptyList()
         if (totalHint != null && nextOffset >= totalHint) return emptyList()
-        val page = runCatching { fetchPage(nextOffset, remainingNeeded) }.getOrNull() ?: return emptyList()
+        val page = runCatchingCancellable { fetchPage(nextOffset, remainingNeeded) }.getOrNull() ?: return emptyList()
         if (page.tracks.isEmpty()) return emptyList()
         return page.tracks.take(remainingNeeded)
     }

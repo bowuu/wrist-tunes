@@ -194,7 +194,11 @@ fun DownloadedScreen(
                     EmptyStateItem("No downloads yet. Save a playlist or album.")
                 }
             } else {
-                items(collections, key = { it.collectionKey }) { item ->
+                items(
+                    items = collections,
+                    key = { it.collectionKey },
+                    contentType = { "collection" }
+                ) { item ->
                     val fallbackIcon = when (item.type) {
                         "album" -> Icons.Rounded.Album
                         "playlist" -> Icons.AutoMirrored.Rounded.QueueMusic
@@ -207,7 +211,7 @@ fun DownloadedScreen(
                     val hasCustomSubtitle = item.subtitle.isNotBlank() &&
                         !item.subtitle.endsWith(" tracks", ignoreCase = true) &&
                         !item.subtitle.endsWith(" track", ignoreCase = true)
-                    val actionTouchSize = if (isCompactRound) 30.dp else 32.dp
+                    val actionTouchSize = if (isCompactRound) 32.dp else 36.dp
                     val actionCircleSize = if (isCompactRound) 26.dp else 28.dp
 
                     Row(

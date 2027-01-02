@@ -165,11 +165,10 @@ class WristTunesTileService : TileService() {
             livePlayback = livePlayback,
             persistedTitle = settings.lastPlayedTitle
         )
-        val headerLabel = if (lastTitle.isNotBlank()) {
-            "Resume: ${truncateLabel(lastTitle, 14)}"
-        } else {
-            "WristTunes"
-        }
+        val headerLabel = formatHeaderLabel(
+            lastTitle = lastTitle,
+            screenWidthDp = requestParams.deviceConfiguration.screenWidthDp
+        )
 
         val root = buildTileLayout(
             context = this@WristTunesTileService,
@@ -396,7 +395,7 @@ class WristTunesTileService : TileService() {
             .setClassName(MainActivity::class.java.name)
             .addKeyToExtraMapping(
                 PlaybackService.EXTRA_OPEN_PLAYER,
-                ActionBuilders.booleanExtra(true)
+                ActionBuilders.booleanExtra(action != TILE_ACTION_DOWNLOADED)
             )
             .addKeyToExtraMapping(
                 EXTRA_TILE_ACTION,
@@ -430,9 +429,20 @@ class WristTunesTileService : TileService() {
         const val TILE_ACTION_PLAY_PLAYLIST = "play_playlist"
         const val TILE_ACTION_DOWNLOADED = "open_downloaded"
 
+        internal fun formatHeaderLabel(lastTitle: String, screenWidthDp: Int): String {
+            val clean = lastTitle.trim()
+            if (clean.isEmpty()) return "WristTunes"
+            val maxChars = if (screenWidthDp < 210) 11 else 14
+            return "Resume: ${truncateLabel(clean, maxChars)}"
+        }
+
         internal fun truncateLabel(raw: String, maxChars: Int): String {
             val clean = raw.trim()
-            return if (clean.length <= maxChars) clean else clean.take(maxChars - 1).trimEnd() + "…"
+            if (maxChars <= 1) return clean.takeIf { it.isNotEmpty() }?.let { "…" } ?: ""
+            val cpCount = clean.codePointCount(0, clean.length)
+            if (cpCount <= maxChars) return clean
+            val endIndex = clean.offsetByCodePoints(0, maxChars - 1)
+            return clean.substring(0, endIndex).trimEnd() + "…"
         }
     }
 }
