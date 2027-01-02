@@ -26,17 +26,17 @@ A standalone, native Wear OS music client and offline sync player compatible wit
 - **Quick Walk Tile & Watchface Complication:** Material 3 Launch Tile (`Resume`, `Shuffle Offline`, `Library Radio`, pinned playlists) and push-updated Now Playing watchface complication.
 - **Hardware & Audio Safety:** Rotating bezel/crown media volume with tick haptics and speaker-blast protection when no Bluetooth headset is paired.
 - **Wear OS Material 3 Expressive UI (`v1.1.0`):** Built purely on `androidx.wear.compose:compose-material3:1.7.2` with zero legacy Material 2.5 or Horologist UI dependencies—featuring `AppScaffold`/`ScreenScaffold`, edge-morphing `TransformingLazyColumn` lists, `HorizontalPagerScaffold` + `AnimatedPage` player/queue paging, interactive `ButtonGroup` action rows, curved `EdgeButton` primary actions, native `SwitchButton`/`RadioButton` controls, `LevelIndicator` rotary volume feedback, and organic `AlertDialog` confirmations.
-- **Compact Settings Hub & Ambient OLED UI:** Streamlined 6-hub Settings (**Playback**, **Appearance**, **Storage**, **Diagnostics**, **App Updates** on GitHub builds, and **Server**, plus version/About footer) with live summaries. Choose between zero-cost **OLED Black** (`#000000`), luminance-aware **Ambient Glow** (soft saturated blur), and crisp **Album Art** with bezel vignette, plus customizable seekable progress ring styles (**Classic Dot**, **Classic Flat**, **Minimal Ring**, **Wave Ring**), **5-Star / Half-Star / Thumbs** rating controls, and static low-bit-safe Wear OS 6 Ambient Mode. Includes **Autumn Orange** default accent (+ 5 optional accents) with harmonious M3 tonal schemes, chord-safe round padding (`192dp`–Watch 8), and a 2-page player pager (**Now Playing** + **Up Next** queue with rotary booster, right-edge fast scrub, and quick controls). Tap **Title/Artist** for Track Actions, Radio, Sonic similarity, and album/artist navigation.
+- **Compact Settings Hub & Ambient OLED UI:** Streamlined 6-hub Settings (**Playback**, **Appearance**, **Storage**, **Diagnostics**, **App Updates** on GitHub builds, and **Server**, plus version/About footer) with live summaries. Choose between zero-cost **OLED Black** (`#000000`), luminance-aware **Ambient Glow** (soft saturated blur), and crisp **Album Art** with bezel vignette, plus customizable seekable progress ring styles (**Classic Dot**, **Classic Flat**, **Minimal Ring**, **Wave Ring**), **5-Star / Half-Star / Thumbs** rating controls, and static low-bit-safe Wear OS 6 Ambient Mode. Includes **Coral** default accent (+ 5 optional accents) with harmonious M3 tonal schemes, chord-safe round padding (`192dp`–Watch 8), and a 2-page player pager (**Now Playing** + **Up Next** queue with rotary booster, right-edge fast scrub, and quick controls). Tap **Title/Artist** for Track Actions, Radio, Sonic similarity, and album/artist navigation.
 - **Header-Only Auth & OTA Updates:** Sends `X-Plex-Token` strictly via HTTP headers (never query strings, including Media3 notification artwork), links via 4-character `plex.tv/link` PIN or manual URL, and supports SHA-256-verified GitHub Releases self-updates over a separate unauthenticated client.
 
 ## Install
 
 **Requirements:** Wear OS 3+ round watch (`minSdk 30`, `targetSdk 36`) and a Plex Media Server.
 
-1. Download the latest signed APK (e.g., `wrist-tunes-v1.2.1.apk`) from [GitHub Releases](https://github.com/bowuu/wrist-tunes/releases/latest).
+1. Download the latest signed APK (e.g., `wrist-tunes-v1.2.2.apk`) from [GitHub Releases](https://github.com/bowuu/wrist-tunes/releases/latest).
 2. Enable **Developer options → ADB / Wireless debugging** on the watch, connect, and install:
    ```bash
-   adb install -r wrist-tunes-v1.2.1.apk
+   adb install -r wrist-tunes-v1.2.2.apk
    adb shell appops set io.github.wristtunes REQUEST_INSTALL_PACKAGES allow
    ```
    *(The one-time `appops` grant enables in-app updates under **Settings → App Updates** on Wear OS.)*

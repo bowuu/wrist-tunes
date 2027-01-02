@@ -81,12 +81,12 @@ object PlayerSeekDialHelper {
  * Smoothly ramps the trailing gap before the radial playhead pill from `0` up to [fullGapDeg]
  * across early playback so positive progress values immediately render an orange arc at
  * 12 o'clock without leaving a blank hole. Wave amplitude stays collapsed to `0` until enough
- * sweep exists for a clean wave cycle, and the raised-cosine envelope pins both endpoints
- * strictly to `y = 0` (the base ring radius).
+ * sweep exists for a clean wave cycle, then renders an exact integer number of full sine cycles
+ * ([WAVE_CYCLES]) around 360 degrees starting at `sin(0) = 0` with zero start/end amplitude taper
+ * so every peak and valley around the full circle—including 11-1 o'clock—stays identical.
  */
 object WaveRingGeometry {
     const val WAVE_CYCLES = 10
-    const val TAPER_DEG = 18f
     const val MIN_WAVE_SWEEP_DEG = 18f
     const val FULL_WAVE_SWEEP_DEG = 36f
     const val GAP_RAMP_MULTIPLIER = 3f
@@ -130,8 +130,9 @@ object WaveRingGeometry {
     }
 
     /**
-     * Radial displacement relative to the base ring radius at [degFromStart] degrees clockwise
-     * from 12 o'clock. Strictly returns `0f` at both `0f` and [playedSweepDeg].
+     * Untapered radial displacement relative to the base ring radius at [degFromStart] degrees
+     * clockwise from 12 o'clock. Starts cleanly at `0f` at 12 o'clock (`sin(0) = 0`) and keeps
+     * uniform full peak amplitude across every cycle around the circle.
      */
     fun radialOffset(
         degFromStart: Float,
@@ -140,21 +141,7 @@ object WaveRingGeometry {
     ): Float {
         if (playedSweepDeg <= 0f || effectiveAmpPx <= 0f) return 0f
         val clampedDeg = degFromStart.coerceIn(0f, playedSweepDeg)
-        val taperSpan = minOf(TAPER_DEG, playedSweepDeg * 0.45f)
-        val startEnv = if (taperSpan > 0f) {
-            val t = (clampedDeg / taperSpan).coerceIn(0f, 1f)
-            0.5f * (1f - cos(PI * t).toFloat())
-        } else {
-            1f
-        }
-        val endEnv = if (taperSpan > 0f) {
-            val t = ((playedSweepDeg - clampedDeg) / taperSpan).coerceIn(0f, 1f)
-            0.5f * (1f - cos(PI * t).toFloat())
-        } else {
-            1f
-        }
-        val env = minOf(startEnv, endEnv)
         val waveAngle = (clampedDeg / 360.0) * 2.0 * PI * WAVE_CYCLES
-        return (effectiveAmpPx * env * sin(waveAngle)).toFloat()
+        return (effectiveAmpPx * sin(waveAngle)).toFloat()
     }
 }

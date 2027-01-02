@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import io.github.wristtunes.data.api.TextSanitizer
 import io.github.wristtunes.data.settings.SettingsRepository
+import io.github.wristtunes.ui.screens.HomeIconPalette
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.theme.watchColorSchemeFor
 import org.junit.Assert.assertEquals
@@ -18,12 +19,13 @@ import kotlin.math.pow
 class AccentColorAndSanitizerTest {
 
     @Test
-    fun `accent color defaults to Autumn Orange preserves Coral and maps legacy AMBER to Coral`() {
-        assertEquals(AccentColor.AUTUMN_ORANGE, AccentColor.DEFAULT)
-        assertEquals(AccentColor.AUTUMN_ORANGE, AppSettings().accentColor)
-        assertEquals(AccentColor.AUTUMN_ORANGE, AccentColor.fromStored(null))
+    fun `accent color defaults to Coral preserves explicit preferences and maps legacy AMBER to Coral`() {
+        assertEquals(AccentColor.CORAL, AccentColor.DEFAULT)
+        assertEquals(AccentColor.CORAL, AppSettings().accentColor)
+        assertEquals(AccentColor.CORAL, AccentColor.fromStored(null))
         assertEquals(AccentColor.CORAL, AccentColor.fromStored("AMBER"))
-        assertEquals(AccentColor.AUTUMN_ORANGE, AccentColor.fromStored("UNKNOWN"))
+        assertEquals(AccentColor.CORAL, AccentColor.fromStored("UNKNOWN"))
+        assertEquals(AccentColor.AUTUMN_ORANGE, AccentColor.fromStored("AUTUMN_ORANGE"))
         assertEquals(6, AccentColor.entries.size)
         assertFalse(AccentColor.entries.any { it.name == "AMBER" })
 
@@ -44,9 +46,36 @@ class AccentColorAndSanitizerTest {
         assertEquals("CORAL", SettingsRepository.readAccentColorRaw(prefs))
         assertFalse(SettingsRepository.migrateLegacyAccentColor(prefs))
 
+        SettingsRepository.writeAccentColorRaw(prefs, "AUTUMN_ORANGE")
+        assertFalse(SettingsRepository.migrateLegacyAccentColor(prefs))
+        assertEquals("AUTUMN_ORANGE", SettingsRepository.readAccentColorRaw(prefs))
+
         SettingsRepository.writeAccentColorRaw(prefs, "EMERALD")
         assertFalse(SettingsRepository.migrateLegacyAccentColor(prefs))
         assertEquals("EMERALD", SettingsRepository.readAccentColorRaw(prefs))
+    }
+
+    @Test
+    fun `home icon palette maps browsing pills to picker order and keeps neutral silver settings legible`() {
+        AccentColor.entries.forEachIndexed { idx, preset ->
+            assertEquals(preset.primaryArgb, HomeIconPalette.browsingIconArgb(idx))
+        }
+        // 7th browsing pill wraps cleanly back to the first curated accent.
+        assertEquals(AccentColor.entries.first().primaryArgb, HomeIconPalette.browsingIconArgb(6))
+
+        val settingsArgb = HomeIconPalette.SETTINGS_ICON_ARGB.toInt()
+        val surface = WristTunesPalette.SurfaceContainer.toArgb()
+        val surfaceHigh = WristTunesPalette.SurfaceContainerHigh.toArgb()
+        assertTrue(
+            "Settings silver contrast on surfaceContainer too low",
+            wcagContrast(settingsArgb, surface) >= 4.5
+        )
+        assertTrue(
+            "Settings silver contrast on surfaceContainerHigh too low",
+            wcagContrast(settingsArgb, surfaceHigh) >= 4.5
+        )
+        val disabledTint = HomeIconPalette.tintFor(AccentColor.EMERALD.primaryArgb, enabled = false)
+        assertEquals(HomeIconPalette.DISABLED_ALPHA, disabledTint.alpha, 0.001f)
     }
 
     @Test

@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.InputStream
+import java.net.BindException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
@@ -26,12 +27,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Lightweight, LAN-only, single-session HTTP server for exporting the sanitized in-memory
  * walk log via QR code. Uses only standard JVM sockets (zero extra frameworks or permissions).
  *
- * - Binds strictly to the provided private RFC1918 Wi-Fi IPv4 address (or loopback in tests).
- * - Serves `GET /log/<nonce>` as a tiny, self-contained dark-mode HTML page with a 1-tap
- *   copy button (Clipboard API + hidden-textarea `execCommand('copy')` fallback for LAN HTTP),
- *   a **Download `.txt`** button hitting `GET /log/<nonce>/download` with
+ * - Binds strictly to the provided private RFC1918 Wi-Fi IPv4 address (or loopback in tests)
+ *   on fixed port [DEFAULT_PORT] (`7777`), falling back cleanly to an ephemeral port only if
+ *   port `7777` is already in use.
+ * - Serves `GET /` as a tiny, self-contained dark-mode HTML page with a 1-tap copy button
+ *   (Clipboard API + hidden-textarea `execCommand('copy')` fallback for LAN HTTP), a
+ *   **Download `.txt`** button hitting `GET /download` with
  *   `Content-Disposition: attachment; filename="wristtunes-walk-log-YYYYMMDD-HHMM.txt"`,
- *   HTML-escaped `<pre>` viewer, and `GET /log/<nonce>/raw` as `text/plain; charset=utf-8`.
+ *   HTML-escaped `<pre>` viewer, and `GET /raw` as `text/plain; charset=utf-8`.
  * - Rejects every other method/path with `404 Not Found`.
  * - Auto-stops after [timeoutMs] (default 3 minutes) via kernel `SO_TIMEOUT` (zero polling wakeups)
  *   and immediately on [close].
@@ -39,33 +42,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 class WalkLogExportServer(
     bindAddress: InetAddress,
     payload: String,
-    private val nonce: String = generateNonce(),
+    preferredPort: Int = DEFAULT_PORT,
     timeoutMs: Long = AUTO_STOP_MS,
     exportedAtMs: Long = System.currentTimeMillis(),
     private val onExpired: () -> Unit = {}
 ) : Closeable {
 
-    private val expectedPath = "/log/$nonce"
-    private val expectedRawPath = "$expectedPath/raw"
-    private val expectedDownloadPath = "$expectedPath/download"
     val downloadFileName: String = formatDownloadFileName(exportedAtMs)
     private val rawPayloadBytes = payload.toByteArray(StandardCharsets.UTF_8)
     private val cspNonce = generateNonce(CSP_NONCE_LENGTH)
     private val htmlPayloadBytes = renderHtmlPage(
         payload = payload,
-        rawPath = expectedRawPath,
-        downloadPath = expectedDownloadPath,
+        rawPath = RAW_PATH,
+        downloadPath = DOWNLOAD_PATH,
         downloadFileName = downloadFileName,
         cspNonce = cspNonce
     ).toByteArray(StandardCharsets.UTF_8)
     private val closed = AtomicBoolean(false)
-    private val serverSocket = ServerSocket(0, BACKLOG, bindAddress).apply {
-        soTimeout = timeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-    }
+    private val serverSocket = bindServerSocket(bindAddress, preferredPort, timeoutMs)
     private val deadlineNanos = System.nanoTime() + timeoutMs.coerceAtLeast(1L) * 1_000_000L
 
     val port: Int = serverSocket.localPort
-    val url: String = "http://${bindAddress.hostAddress}:$port$expectedPath"
+    val url: String = "http://${bindAddress.hostAddress}:$port"
     val isClosed: Boolean
         get() = closed.get()
 
@@ -117,7 +115,7 @@ class WalkLogExportServer(
             val path = parts.getOrNull(1)
             val out = BufferedOutputStream(socket.getOutputStream())
             when {
-                method == "GET" && path == expectedPath -> {
+                method == "GET" && path == ROOT_PATH -> {
                     writeResponse(
                         out = out,
                         statusLine = "HTTP/1.1 200 OK",
@@ -126,7 +124,7 @@ class WalkLogExportServer(
                         body = htmlPayloadBytes
                     )
                 }
-                method == "GET" && path == expectedRawPath -> {
+                method == "GET" && path == RAW_PATH -> {
                     writeResponse(
                         out = out,
                         statusLine = "HTTP/1.1 200 OK",
@@ -135,7 +133,7 @@ class WalkLogExportServer(
                         body = rawPayloadBytes
                     )
                 }
-                method == "GET" && path == expectedDownloadPath -> {
+                method == "GET" && path == DOWNLOAD_PATH -> {
                     writeResponse(
                         out = out,
                         statusLine = "HTTP/1.1 200 OK",
@@ -240,6 +238,10 @@ class WalkLogExportServer(
     }
 
     companion object {
+        const val DEFAULT_PORT = 7777
+        const val ROOT_PATH = "/"
+        const val RAW_PATH = "/raw"
+        const val DOWNLOAD_PATH = "/download"
         const val AUTO_STOP_MS = 180_000L
         private const val NONCE_LENGTH = 8
         private const val CSP_NONCE_LENGTH = 24
@@ -251,6 +253,24 @@ class WalkLogExportServer(
         private const val STRICT_PLAIN_CSP = "default-src 'none'; frame-ancestors 'none'"
         private val NOT_FOUND_BYTES = "Not Found".toByteArray(StandardCharsets.UTF_8)
         private val secureRandom = SecureRandom()
+
+        internal fun bindServerSocket(
+            bindAddress: InetAddress,
+            preferredPort: Int,
+            timeoutMs: Long
+        ): ServerSocket {
+            val socket = if (preferredPort > 0) {
+                try {
+                    ServerSocket(preferredPort, BACKLOG, bindAddress)
+                } catch (_: BindException) {
+                    ServerSocket(0, BACKLOG, bindAddress)
+                }
+            } else {
+                ServerSocket(0, BACKLOG, bindAddress)
+            }
+            socket.soTimeout = timeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+            return socket
+        }
 
         internal fun htmlCspHeader(cspNonce: String): String =
             "default-src 'none'; style-src 'nonce-$cspNonce'; script-src 'nonce-$cspNonce'; " +

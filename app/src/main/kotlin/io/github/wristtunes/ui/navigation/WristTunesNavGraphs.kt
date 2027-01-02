@@ -1075,6 +1075,7 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
         val pendingRatingCount by viewModel.pendingRatingCount.collectAsStateWithLifecycle()
         val streamCacheBytes by viewModel.streamCacheUsedBytes.collectAsStateWithLifecycle()
         val recentEvents by viewModel.recentDiagnosticEvents.collectAsStateWithLifecycle()
+        val activeStream by viewModel.activeStream.collectAsStateWithLifecycle()
         LaunchedEffect(Unit) { viewModel.refreshDiagnosticsSnapshot() }
         DiagnosticsScreen(
             activeTransport = activeTransport,
@@ -1087,6 +1088,7 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
             pendingRatingCount = pendingRatingCount,
             streamCacheBytes = streamCacheBytes,
             recentEvents = recentEvents,
+            activeStream = activeStream,
             onRetestDirectConnections = { viewModel.retestDirectConnections() },
             onResetDataUsage = { viewModel.resetDataUsage() },
             onOpenWalkLogExport = { navController.navigate(Routes.WALK_LOG_EXPORT) }

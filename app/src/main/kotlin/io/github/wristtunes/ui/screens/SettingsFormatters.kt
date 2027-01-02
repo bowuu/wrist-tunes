@@ -214,14 +214,16 @@ object StorageSettingsCopyFormatter {
     fun directCacheLabel(): String = "Direct Cache"
 
     /**
-     * Compact cache usage label (e.g. `"39.8 / 64 MB"`, `"0 B / 64 MB"`) so watch cards
-     * never clip the unit on 192dp or Galaxy Watch 8 round screens.
+     * Compact cache usage label (e.g. `"58.3 / 64 MB"`, `"0 B / 64 MB"`, or `"Direct only"`
+     * when `0 B` during an active live transcode) so watch cards stay strictly single-line.
      */
     fun formatDirectCacheUsage(
         cacheBytes: Long,
-        maxBytes: Long = StreamCacheManager.MAX_CACHE_BYTES
+        maxBytes: Long = StreamCacheManager.MAX_CACHE_BYTES,
+        isLiveTranscode: Boolean = false
     ): String {
         val safeUsed = cacheBytes.coerceAtLeast(0L)
+        if (safeUsed == 0L && isLiveTranscode) return "Direct only"
         val safeMax = maxBytes.coerceAtLeast(1L)
         val mb = 1024.0 * 1024.0
         val maxMbText = if (safeMax >= mb) {

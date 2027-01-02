@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.SkipNext
@@ -51,6 +51,8 @@ import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -149,7 +151,7 @@ fun PlayerWatchScreen(
 ) {
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
-    var scrollToNowPlayingJob by remember { mutableStateOf<Job?>(null) }
+    var pageScrollJob by remember { mutableStateOf<Job?>(null) }
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isUiActive = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val ambientMode = LocalAmbientModeManager.current?.currentAmbientMode
@@ -170,8 +172,8 @@ fun PlayerWatchScreen(
                 isScrollInProgress = pagerState.isScrollInProgress
             )
         ) {
-            scrollToNowPlayingJob?.cancel()
-            scrollToNowPlayingJob = scope.launch {
+            pageScrollJob?.cancel()
+            pageScrollJob = scope.launch {
                 pagerState.animateScrollToPage(0)
             }
         }
@@ -181,77 +183,108 @@ fun PlayerWatchScreen(
         onNowPlayingVisibleChanged(isUiActive && !isAmbient && pagerState.currentPage == 0)
     }
 
-    HorizontalPagerScaffold(
-        pagerState = pagerState,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-        pageIndicator = {
-            if (!isAmbient) {
-                HorizontalPageIndicator(
-                    pagerState = pagerState,
-                    selectedColor = WristTunesPalette.Primary,
-                    unselectedColor = Color.White.copy(alpha = 0.28f)
-                )
-            }
-        }
-    ) {
-        HorizontalPager(
-            state = pagerState,
-            userScrollEnabled = !isAmbient,
-            modifier = Modifier.fillMaxSize()
-        ) { page ->
-            AnimatedPage(pageIndex = page, pagerState = pagerState) {
-                if (page == 0) {
-                    NowPlayingPage(
-                        playbackState = playbackState,
-                        positionState = positionState,
-                        currentRatingState = currentRatingState,
-                        isPageActive = isUiActive && pagerState.currentPage == 0,
-                        isUiActive = isUiActive,
-                        isAuthReady = isAuthReady,
-                        hasActiveOverlay = hasActiveOverlay,
-                        isAmbient = isAmbient,
-                        isLowBitAmbient = isLowBitAmbient,
-                        backgroundMode = backgroundMode,
-                        progressRingStyle = progressRingStyle,
-                        ratingControlMode = ratingControlMode,
-                        audioRoutingGuard = audioRoutingGuard,
-                        onTogglePlayPause = onTogglePlayPause,
-                        onSeekTo = onSeekTo,
-                        onSkipPrevious = onSkipPrevious,
-                        onSkipNext = onSkipNext,
-                        onOpenOutputPicker = onOpenOutputPicker,
-                        onCycleRating = onCycleRating,
-                        onOpenQueuePage = { scope.launch { pagerState.animateScrollToPage(1) } },
-                        onOpenTrackActions = onOpenTrackActions
-                    )
-                } else {
-                    UpNextQueuePage(
-                        queueItems = queueItems,
-                        currentQueueIndex = currentQueueIndex,
-                        downloadedKeys = downloadedKeys,
-                        isPageActive = isUiActive && pagerState.currentPage == 1,
-                        hasActiveOverlay = hasActiveOverlay,
-                        isAmbient = isAmbient,
-                        isLowBitAmbient = isLowBitAmbient,
-                        onJumpToIndex = { index ->
-                            onJumpToQueueIndex(index)
-                            scope.launch { pagerState.animateScrollToPage(0) }
-                        },
-                        onRemoveIndex = onRemoveQueueIndex,
-                        hasActiveItem = playbackState.hasActiveItem,
-                        shuffleEnabled = playbackState.shuffleEnabled,
-                        repeatMode = playbackState.repeatMode,
-                        isCurrentDownloaded = isCurrentDownloaded || playbackState.isOfflineTrack,
-                        sleepTimerState = sleepTimerState,
-                        onToggleShuffle = onToggleShuffle,
-                        onCycleRepeat = onCycleRepeat,
-                        onOpenSleepTimer = onOpenSleepTimer,
-                        onDownloadCurrent = onDownloadCurrent
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPagerScaffold(
+            pagerState = pagerState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+            pageIndicator = {
+                if (!isAmbient) {
+                    HorizontalPageIndicator(
+                        pagerState = pagerState,
+                        selectedColor = WristTunesPalette.Primary,
+                        unselectedColor = Color.White.copy(alpha = 0.28f)
                     )
                 }
             }
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !isAmbient,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                AnimatedPage(pageIndex = page, pagerState = pagerState) {
+                    if (page == 0) {
+                        NowPlayingPage(
+                            playbackState = playbackState,
+                            positionState = positionState,
+                            currentRatingState = currentRatingState,
+                            isPageActive = isUiActive && pagerState.currentPage == 0,
+                            isUiActive = isUiActive,
+                            isAuthReady = isAuthReady,
+                            hasActiveOverlay = hasActiveOverlay,
+                            isAmbient = isAmbient,
+                            isLowBitAmbient = isLowBitAmbient,
+                            backgroundMode = backgroundMode,
+                            progressRingStyle = progressRingStyle,
+                            ratingControlMode = ratingControlMode,
+                            audioRoutingGuard = audioRoutingGuard,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSeekTo = onSeekTo,
+                            onSkipPrevious = onSkipPrevious,
+                            onSkipNext = onSkipNext,
+                            onOpenOutputPicker = onOpenOutputPicker,
+                            onCycleRating = onCycleRating,
+                            onOpenTrackActions = onOpenTrackActions
+                        )
+                    } else {
+                        UpNextQueuePage(
+                            queueItems = queueItems,
+                            currentQueueIndex = currentQueueIndex,
+                            downloadedKeys = downloadedKeys,
+                            isPageActive = isUiActive && pagerState.currentPage == 1,
+                            hasActiveOverlay = hasActiveOverlay,
+                            isAmbient = isAmbient,
+                            isLowBitAmbient = isLowBitAmbient,
+                            onJumpToIndex = { index ->
+                                onJumpToQueueIndex(index)
+                                pageScrollJob?.cancel()
+                                pageScrollJob = scope.launch { pagerState.animateScrollToPage(0) }
+                            },
+                            onRemoveIndex = onRemoveQueueIndex,
+                            hasActiveItem = playbackState.hasActiveItem,
+                            shuffleEnabled = playbackState.shuffleEnabled,
+                            repeatMode = playbackState.repeatMode,
+                            isCurrentDownloaded = isCurrentDownloaded || playbackState.isOfflineTrack,
+                            sleepTimerState = sleepTimerState,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onOpenSleepTimer = onOpenSleepTimer,
+                            onDownloadCurrent = onDownloadCurrent
+                        )
+                    }
+                }
+            }
+        }
+
+        // Generous invisible touch target over the visually unchanged • • page indicator dots
+        // so tapping the dots smoothly toggles between Now Playing (page 0) and Up Next (page 1).
+        if (!isAmbient && !hasActiveOverlay) {
+            val dotActionDescription = if (pagerState.currentPage == 0) {
+                "Show Up Next queue"
+            } else {
+                "Show Now Playing"
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .width(56.dp)
+                    .height(32.dp)
+                    .semantics { contentDescription = dotActionDescription }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClick = {
+                            val targetPage = if (pagerState.currentPage == 0) 1 else 0
+                            pageScrollJob?.cancel()
+                            pageScrollJob = scope.launch {
+                                pagerState.animateScrollToPage(targetPage)
+                            }
+                        }
+                    )
+            )
         }
     }
 }
@@ -277,7 +310,6 @@ private fun NowPlayingPage(
     onSkipNext: () -> Unit,
     onOpenOutputPicker: () -> Unit,
     onCycleRating: () -> Unit,
-    onOpenQueuePage: () -> Unit,
     onOpenTrackActions: () -> Unit
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -447,6 +479,7 @@ private fun NowPlayingPage(
             .coerceAtLeast(if (isLargeWatch || isMediumWatch) 22.dp else 20.dp)
         val artistSlotHeight = with(density) { (artistLineHeight * 1.15f).toDp() }
             .coerceAtLeast(if (isLargeWatch || isMediumWatch) 18.dp else 16.dp)
+        val headerZoneHeight = titleSlotHeight + 1.dp + artistSlotHeight
 
         if (!isAmbient) {
             PlayerBackdrop(
@@ -482,9 +515,9 @@ private fun NowPlayingPage(
                 .padding(top = topPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Fixed 2-row header slot keeps the middle transport row locked at identical vertical
+            // Fixed header zone keeps the middle transport row locked at identical vertical
             // coordinates whether nothing is playing, artist is blank, or both rows are shown.
-            // Swaps temporarily to live seek timestamp while dragging the progress ring playhead.
+            // Vertically centers "Nothing playing" when idle; swaps to seek timestamp while dragging.
             val activeSeekPreview = seekPreviewState
             Column(
                 modifier = Modifier
@@ -497,29 +530,13 @@ private fun NowPlayingPage(
                     .padding(vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(titleSlotHeight),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (activeSeekPreview != null) {
-                        Text(
-                            text = FormatUtils.formatDuration(activeSeekPreview.first),
-                            style = TextStyle(
-                                fontSize = titleFontSize,
-                                lineHeight = titleLineHeight,
-                                fontWeight = FontWeight.Bold,
-                                color = WristTunesPalette.Primary,
-                                shadow = backdropTextShadow,
-                                textAlign = TextAlign.Center
-                            ),
-                            maxLines = 1,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 28.dp)
-                        )
-                    } else {
+                if (activeSeekPreview == null && !playbackState.hasActiveItem) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(headerZoneHeight),
+                        contentAlignment = Alignment.Center
+                    ) {
                         SmoothMarqueeText(
                             text = playbackState.title,
                             fontSize = titleFontSize,
@@ -527,51 +544,90 @@ private fun NowPlayingPage(
                             fontWeight = FontWeight.Bold,
                             color = if (isAmbient) ambientPrimaryText else WristTunesPalette.OnBackground,
                             textShadow = backdropTextShadow,
-                            animate = animateMarquee,
+                            animate = false,
                             isAmbient = isAmbient,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 28.dp)
                         )
                     }
-                }
-                Spacer(modifier = Modifier.height(1.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(artistSlotHeight),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (activeSeekPreview != null) {
-                        Text(
-                            text = "/ ${FormatUtils.formatDuration(activeSeekPreview.second)}",
-                            style = TextStyle(
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(titleSlotHeight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (activeSeekPreview != null) {
+                            Text(
+                                text = FormatUtils.formatDuration(activeSeekPreview.first),
+                                style = TextStyle(
+                                    fontSize = titleFontSize,
+                                    lineHeight = titleLineHeight,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WristTunesPalette.Primary,
+                                    shadow = backdropTextShadow,
+                                    textAlign = TextAlign.Center
+                                ),
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 28.dp)
+                            )
+                        } else {
+                            SmoothMarqueeText(
+                                text = playbackState.title,
+                                fontSize = titleFontSize,
+                                lineHeight = titleLineHeight,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAmbient) ambientPrimaryText else WristTunesPalette.OnBackground,
+                                textShadow = backdropTextShadow,
+                                animate = animateMarquee,
+                                isAmbient = isAmbient,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 28.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(artistSlotHeight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (activeSeekPreview != null) {
+                            Text(
+                                text = "/ ${FormatUtils.formatDuration(activeSeekPreview.second)}",
+                                style = TextStyle(
+                                    fontSize = artistFontSize,
+                                    lineHeight = artistLineHeight,
+                                    fontWeight = FontWeight.Normal,
+                                    color = Color.White.copy(alpha = 0.84f),
+                                    shadow = backdropTextShadow,
+                                    textAlign = TextAlign.Center
+                                ),
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 32.dp)
+                            )
+                        } else if (playbackState.artist.isNotBlank()) {
+                            SmoothMarqueeText(
+                                text = playbackState.artist,
                                 fontSize = artistFontSize,
                                 lineHeight = artistLineHeight,
                                 fontWeight = FontWeight.Normal,
-                                color = Color.White.copy(alpha = 0.84f),
-                                shadow = backdropTextShadow,
-                                textAlign = TextAlign.Center
-                            ),
-                            maxLines = 1,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 32.dp)
-                        )
-                    } else if (playbackState.artist.isNotBlank()) {
-                        SmoothMarqueeText(
-                            text = playbackState.artist,
-                            fontSize = artistFontSize,
-                            lineHeight = artistLineHeight,
-                            fontWeight = FontWeight.Normal,
-                            color = if (isAmbient) ambientSecondaryText else Color.White.copy(alpha = 0.84f),
-                            textShadow = backdropTextShadow,
-                            animate = animateMarquee,
-                            isAmbient = isAmbient,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 32.dp)
-                        )
+                                color = if (isAmbient) ambientSecondaryText else Color.White.copy(alpha = 0.84f),
+                                textShadow = backdropTextShadow,
+                                animate = animateMarquee,
+                                isAmbient = isAmbient,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 32.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -667,14 +723,12 @@ private fun NowPlayingPage(
             }
         }
 
-        // Borderless curved bottom bar:
-        // [Audio Output] [PlaylistPlay Up Next] [Rating] (or balanced pair when Rating is Hidden)
-        // overlaid so it never pushes Play upward.
+        // Borderless symmetric bottom bar:
+        // [Audio Output] (left) and [Rating] (right), or centered [Audio Output] when Rating is Hidden.
+        // Overlaid so it never pushes Play upward and leaves generous clearance for the • • page dots.
         val showRatingButton = ratingControlMode != RatingControlMode.HIDDEN
-        val outputOffsetX = if (showRatingButton) -curveDx else -curveDx * 0.68f
-        val outputOffsetY = if (showRatingButton) -curveLift else -curveLift * 0.45f
-        val queueOffsetX = if (showRatingButton) 0.dp else curveDx * 0.68f
-        val queueOffsetY = if (showRatingButton) 0.dp else -curveLift * 0.45f
+        val outputOffsetX = if (showRatingButton) -curveDx else 0.dp
+        val outputOffsetY = -curveLift
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -712,20 +766,6 @@ private fun NowPlayingPage(
                     imageVector = outputIcon,
                     contentDescription = outputDesc,
                     tint = outputTint,
-                    modifier = Modifier.size(actionIconSize)
-                )
-            }
-
-            PlayerBottomIconButton(
-                showBackground = false,
-                minTouchSize = actionTouchSize,
-                onClick = onOpenQueuePage,
-                modifier = Modifier.offset(x = queueOffsetX, y = queueOffsetY)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                    contentDescription = "Up Next",
-                    tint = if (isAmbient) ambientDimIconTint else Color.White.copy(alpha = 0.88f),
                     modifier = Modifier.size(actionIconSize)
                 )
             }

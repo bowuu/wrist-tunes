@@ -243,8 +243,8 @@ fun WalkLogExportScreen(
     val qrInnerPadding = 3.dp
     val qrTopPadding = if (isCompactRound) 36.dp else 40.dp
     val qrBottomPadding = if (isCompactRound) 18.dp else 20.dp
-    val urlFontSize = if (isCompactRound) 7.5.sp else 8.5.sp
-    val urlLineHeight = if (isCompactRound) 9.sp else 10.sp
+    val urlFontSize = if (isCompactRound) 8.sp else 9.5.sp
+    val urlLineHeight = if (isCompactRound) 10.sp else 12.sp
 
     ScreenScaffold(scrollState = scrollState) {
         Column(
@@ -353,11 +353,12 @@ fun WalkLogExportScreen(
                             lineHeight = urlLineHeight,
                             color = WristTunesPalette.OnSurfaceMuted,
                             textAlign = TextAlign.Center,
-                            maxLines = 2,
+                            maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = if (isCompactRound) 4.dp else 10.dp)
+                                .padding(horizontal = if (isCompactRound) 4.dp else 6.dp)
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Button(

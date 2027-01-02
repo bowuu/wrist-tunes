@@ -2,10 +2,12 @@ package io.github.wristtunes.playback
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.URI
 import java.nio.charset.StandardCharsets
 
@@ -27,7 +29,7 @@ class WalkLogExportServerTest {
     }
 
     @Test
-    fun `serves html viewer at nonce with copy button and escaped content raw text at raw suffix and 404 elsewhere`() {
+    fun `serves html viewer at root with copy button and escaped content raw at raw download at download and 404 elsewhere`() {
         val samplePayload = buildString {
             appendLine("WristTunes Walk Log")
             appendLine("Events (2, oldest first):")
@@ -38,14 +40,13 @@ class WalkLogExportServerTest {
         val server = WalkLogExportServer(
             bindAddress = loopback,
             payload = samplePayload,
-            nonce = "abc12345",
             timeoutMs = 10_000L
         )
         try {
-            assertEquals("http://127.0.0.1:${server.port}/log/abc12345", server.url)
+            assertEquals("http://127.0.0.1:${server.port}", server.url)
 
-            // 1. HTML viewer at /log/<nonce>
-            val htmlConn = URI.create(server.url).toURL().openConnection() as HttpURLConnection
+            // 1. HTML viewer at /
+            val htmlConn = URI.create("${server.url}/").toURL().openConnection() as HttpURLConnection
             htmlConn.requestMethod = "GET"
             htmlConn.connectTimeout = 2_000
             htmlConn.readTimeout = 2_000
@@ -63,10 +64,10 @@ class WalkLogExportServerTest {
             assertTrue(htmlBody.contains("Copy Walk Log"))
             assertTrue(htmlBody.contains("execCommand('copy')"))
             assertTrue(htmlBody.contains("Copied!"))
-            assertTrue(htmlBody.contains("href=\"/log/abc12345/download\""))
+            assertTrue(htmlBody.contains("href=\"/download\""))
             assertTrue(htmlBody.contains("Download .txt"))
             assertTrue(htmlBody.contains("download=\"${server.downloadFileName}\""))
-            assertTrue(htmlBody.contains("href=\"/log/abc12345/raw\""))
+            assertTrue(htmlBody.contains("href=\"/raw\""))
             assertTrue(htmlBody.contains("Raw Text"))
             assertTrue(htmlBody.contains("Switched LTE -&gt; Wi-Fi"))
             assertTrue(htmlBody.contains("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;quote&#39;"))
@@ -74,7 +75,7 @@ class WalkLogExportServerTest {
             assertFalse(htmlBody.contains("X-Plex-Token="))
             htmlConn.disconnect()
 
-            // 2. Plain text at /log/<nonce>/raw
+            // 2. Plain text at /raw
             val rawConn = URI.create("${server.url}/raw").toURL().openConnection() as HttpURLConnection
             rawConn.requestMethod = "GET"
             rawConn.connectTimeout = 2_000
@@ -87,7 +88,7 @@ class WalkLogExportServerTest {
             assertEquals(samplePayload, rawBody)
             rawConn.disconnect()
 
-            // 2b. Attachment download at /log/<nonce>/download
+            // 2b. Attachment download at /download
             val dlConn = URI.create("${server.url}/download").toURL().openConnection() as HttpURLConnection
             dlConn.requestMethod = "GET"
             dlConn.connectTimeout = 2_000
@@ -105,15 +106,16 @@ class WalkLogExportServerTest {
             assertEquals(samplePayload, dlBody)
             dlConn.disconnect()
 
-            // 3. Invalid paths and methods return 404
+            // 3. Unknown paths (including legacy /log/<nonce>) and non-GET methods return 404
             for (badPath in listOf(
-                "/log/wrong999",
-                "/log/wrong999/raw",
-                "/log/wrong999/download",
-                "/log/abc12345/other",
-                "/log/abc12345/",
-                "/log/abc12345?x=1",
-                "/"
+                "/log/abc12345",
+                "/log/abc12345/raw",
+                "/log/abc12345/download",
+                "/other",
+                "/raw/extra",
+                "/download/extra",
+                "/?x=1",
+                "/favicon.ico"
             )) {
                 val wrongPathConn = URI.create("http://127.0.0.1:${server.port}$badPath")
                     .toURL().openConnection() as HttpURLConnection
@@ -122,25 +124,64 @@ class WalkLogExportServerTest {
                 wrongPathConn.disconnect()
             }
 
-            val postHtmlConn = URI.create(server.url).toURL().openConnection() as HttpURLConnection
-            postHtmlConn.requestMethod = "POST"
-            assertEquals(404, postHtmlConn.responseCode)
-            postHtmlConn.disconnect()
-
-            val postRawConn = URI.create("${server.url}/raw").toURL().openConnection() as HttpURLConnection
-            postRawConn.requestMethod = "POST"
-            assertEquals(404, postRawConn.responseCode)
-            postRawConn.disconnect()
-
-            val postDlConn = URI.create("${server.url}/download").toURL().openConnection() as HttpURLConnection
-            postDlConn.requestMethod = "POST"
-            assertEquals(404, postDlConn.responseCode)
-            postDlConn.disconnect()
+            for (postPath in listOf("/", "/raw", "/download")) {
+                val postConn = URI.create("${server.url}$postPath").toURL().openConnection() as HttpURLConnection
+                postConn.requestMethod = "POST"
+                assertEquals("Expected 404 for POST $postPath", 404, postConn.responseCode)
+                postConn.disconnect()
+            }
         } finally {
             server.close()
             server.awaitStopForTest(1_000L)
         }
         assertTrue(server.isClosed)
+    }
+
+    @Test
+    fun `binds fixed port 7777 by default and falls back cleanly to ephemeral port when busy`() {
+        val loopback = InetAddress.getByName("127.0.0.1")
+        assertEquals(7777, WalkLogExportServer.DEFAULT_PORT)
+
+        ServerSocket(0, 1, loopback).use { blocker ->
+            val busyPort = blocker.localPort
+            val fallback = WalkLogExportServer(
+                bindAddress = loopback,
+                payload = "fallback check",
+                preferredPort = busyPort,
+                timeoutMs = 5_000L
+            )
+            try {
+                assertNotEquals(busyPort, fallback.port)
+                assertTrue(fallback.port > 0)
+                assertEquals("http://127.0.0.1:${fallback.port}", fallback.url)
+
+                val conn = URI.create("${fallback.url}/raw").toURL().openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                assertEquals(200, conn.responseCode)
+                assertEquals("fallback check", conn.inputStream.use { String(it.readBytes(), StandardCharsets.UTF_8) })
+                conn.disconnect()
+            } finally {
+                fallback.close()
+                fallback.awaitStopForTest(1_000L)
+            }
+        }
+
+        // Confirm default fixed port 7777 binds cleanly when unoccupied.
+        val fixedPortAvailable = runCatching { ServerSocket(WalkLogExportServer.DEFAULT_PORT, 1, loopback).close() }.isSuccess
+        if (fixedPortAvailable) {
+            val fixed = WalkLogExportServer(
+                bindAddress = loopback,
+                payload = "fixed port check",
+                timeoutMs = 5_000L
+            )
+            try {
+                assertEquals(7777, fixed.port)
+                assertEquals("http://127.0.0.1:7777", fixed.url)
+            } finally {
+                fixed.close()
+                fixed.awaitStopForTest(1_000L)
+            }
+        }
     }
 
     @Test

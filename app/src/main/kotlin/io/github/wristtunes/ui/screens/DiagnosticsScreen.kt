@@ -52,6 +52,7 @@ import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.api.EndpointType
 import io.github.wristtunes.data.network.DataUsageSnapshot
 import io.github.wristtunes.data.network.NetworkTransport
+import io.github.wristtunes.playback.ActiveStreamInfo
 import io.github.wristtunes.playback.AudioOffloadRuntimeState
 import io.github.wristtunes.playback.DiagnosticEvent
 import io.github.wristtunes.playback.DiagnosticTag
@@ -75,6 +76,7 @@ fun DiagnosticsScreen(
     pendingRatingCount: Int,
     streamCacheBytes: Long,
     recentEvents: List<DiagnosticEvent>,
+    activeStream: ActiveStreamInfo? = null,
     onRetestDirectConnections: () -> Unit,
     onResetDataUsage: () -> Unit,
     onOpenWalkLogExport: () -> Unit
@@ -268,16 +270,10 @@ fun DiagnosticsScreen(
                     )
                     DiagnosticsRow(
                         label = StorageSettingsCopyFormatter.directCacheLabel(),
-                        value = StorageSettingsCopyFormatter.formatDirectCacheUsage(streamCacheBytes)
-                    )
-                    Text(
-                        text = "Caches Direct Play streams only",
-                        style = MaterialTheme.typography.bodyExtraSmall,
-                        color = WristTunesPalette.OnSurfaceMuted,
-                        textAlign = TextAlign.End,
-                        maxLines = 2,
-                        softWrap = true,
-                        modifier = Modifier.fillMaxWidth()
+                        value = StorageSettingsCopyFormatter.formatDirectCacheUsage(
+                            cacheBytes = streamCacheBytes,
+                            isLiveTranscode = activeStream?.playbackSource == "Transcode"
+                        )
                     )
                     DiagnosticsRow(
                         label = "Version",

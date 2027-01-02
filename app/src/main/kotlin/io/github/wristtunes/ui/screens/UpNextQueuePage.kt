@@ -752,14 +752,14 @@ internal fun UpNextQueuePage(
             }
         }
 
-        // Matching icon-only Scroll-to-Bottom button positioned cleanly above HorizontalPageIndicator.
+        // Matching icon-only Scroll-to-Bottom button positioned cleanly above the tappable • • dot target.
         AnimatedVisibility(
             visible = showScrollToBottom,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 18.dp)
+                .padding(bottom = 32.dp)
         ) {
             Box(
                 modifier = Modifier

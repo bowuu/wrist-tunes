@@ -366,6 +366,11 @@ class SettingsFormattersTest {
 
         assertEquals("Direct Cache", StorageSettingsCopyFormatter.directCacheLabel())
         assertEquals("0 B / 64 MB", StorageSettingsCopyFormatter.formatDirectCacheUsage(0L))
+        assertEquals("Direct only", StorageSettingsCopyFormatter.formatDirectCacheUsage(0L, isLiveTranscode = true))
+        assertEquals(
+            "58.3 / 64 MB",
+            StorageSettingsCopyFormatter.formatDirectCacheUsage((58.3 * 1024 * 1024).toLong(), isLiveTranscode = true)
+        )
         assertEquals("512 KB / 64 MB", StorageSettingsCopyFormatter.formatDirectCacheUsage(512L * 1024L))
         assertEquals("1 / 64 MB", StorageSettingsCopyFormatter.formatDirectCacheUsage(1024L * 1024L))
         assertEquals("39.8 / 64 MB", StorageSettingsCopyFormatter.formatDirectCacheUsage((39.8 * 1024 * 1024).toLong()))

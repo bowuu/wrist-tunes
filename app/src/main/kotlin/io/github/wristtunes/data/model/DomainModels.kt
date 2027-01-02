@@ -104,7 +104,7 @@ enum class AccentColor(
     );
 
     companion object {
-        val DEFAULT: AccentColor = AUTUMN_ORANGE
+        val DEFAULT: AccentColor = CORAL
 
         fun fromStored(value: String?): AccentColor = when (value) {
             "AMBER" -> CORAL

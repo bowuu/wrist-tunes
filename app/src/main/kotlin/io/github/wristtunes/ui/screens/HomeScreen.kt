@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,11 +43,29 @@ import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import io.github.wristtunes.R
+import io.github.wristtunes.data.model.AccentColor
 import io.github.wristtunes.data.model.AppSettings
 import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.playback.PlaybackUiState
 import io.github.wristtunes.ui.theme.WristTunesPalette
+
+internal object HomeIconPalette {
+    const val DISABLED_ALPHA = 0.38f
+    const val SETTINGS_ICON_ARGB = 0xFFB8C1CC
+
+    /**
+     * Maps Home music-browsing pills (in display order) to the curated [AccentColor] picker
+     * palette in order, wrapping cleanly when more than 6 browsing rows are shown.
+     */
+    fun browsingIconArgb(browsingIndex: Int): Long {
+        val presets = AccentColor.entries
+        return presets[browsingIndex.mod(presets.size)].primaryArgb
+    }
+
+    fun tintFor(argb: Long, enabled: Boolean = true): Color =
+        Color(argb).let { if (enabled) it else it.copy(alpha = DISABLED_ALPHA) }
+}
 
 @Composable
 fun HomeScreen(
@@ -253,6 +272,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.DownloadDone,
                                 contentDescription = null,
+                                tint = HomeIconPalette.tintFor(HomeIconPalette.browsingIconArgb(0)),
                                 modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
@@ -321,6 +341,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = null,
+                                tint = HomeIconPalette.tintFor(HomeIconPalette.browsingIconArgb(1)),
                                 modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
@@ -355,6 +376,10 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Radio,
                                 contentDescription = null,
+                                tint = HomeIconPalette.tintFor(
+                                    HomeIconPalette.browsingIconArgb(2),
+                                    enabled = settings.hasServerCredentials
+                                ),
                                 modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
@@ -381,6 +406,10 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                                 contentDescription = null,
+                                tint = HomeIconPalette.tintFor(
+                                    HomeIconPalette.browsingIconArgb(3),
+                                    enabled = settings.hasServerCredentials
+                                ),
                                 modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
@@ -406,6 +435,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.History,
                                 contentDescription = null,
+                                tint = HomeIconPalette.tintFor(HomeIconPalette.browsingIconArgb(4)),
                                 modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
@@ -432,6 +462,10 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Album,
                                 contentDescription = null,
+                                tint = HomeIconPalette.tintFor(
+                                    HomeIconPalette.browsingIconArgb(5),
+                                    enabled = settings.hasServerCredentials
+                                ),
                                 modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
@@ -458,6 +492,10 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Person,
                                 contentDescription = null,
+                                tint = HomeIconPalette.tintFor(
+                                    HomeIconPalette.browsingIconArgb(6),
+                                    enabled = settings.hasServerCredentials
+                                ),
                                 modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
@@ -495,6 +533,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = null,
+                                tint = HomeIconPalette.tintFor(HomeIconPalette.SETTINGS_ICON_ARGB),
                                 modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }

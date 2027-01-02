@@ -93,34 +93,57 @@ class PlayerSeekDialHelperTest {
     }
 
     @Test
-    fun `wave ring tapers smoothly to exact zero at 12 o clock and ticker across full track`() {
+    fun `wave ring starts at base radius at 12 o clock and keeps uniform peak amplitude around full circle`() {
         val fullGapDeg = 9.4f
-        val samples = listOf(0f, 0.005f, 0.01f, 0.02f, 0.05f, 0.08f, 0.12f, 0.25f, 0.5f, 0.75f, 0.98f, 1f)
+        val baseAmp = 3.2f
+        val cycleDeg = 360f / WaveRingGeometry.WAVE_CYCLES
+        assertEquals(0f, 360f % cycleDeg, 0.0001f)
+
+        val samples = listOf(0f, 0.005f, 0.01f, 0.02f, 0.05f, 0.12f, 0.25f, 0.5f, 0.75f, 0.90f, 0.95f, 0.98f, 0.99f, 1f)
         for (progress in samples) {
             val layout = WaveRingGeometry.computeLayout(progress = progress, fullGapDeg = fullGapDeg)
-            val amp = 3.2f * layout.waveAmplitudeScale
+            val amp = baseAmp * layout.waveAmplitudeScale
+            // r == baseRadius strictly at 12 o'clock (sin(0) = 0) with zero taper.
             assertEquals(
                 "Expected y=0 at 12 o'clock for p=$progress",
                 0f,
                 WaveRingGeometry.radialOffset(0f, layout.playedSweepDeg, amp),
                 0.0001f
             )
-            assertEquals(
-                "Expected y=0 at ticker end for p=$progress",
-                0f,
-                WaveRingGeometry.radialOffset(layout.playedSweepDeg, layout.playedSweepDeg, amp),
-                0.0001f
-            )
-            if (progress >= 0.25f) {
-                var maxAbs = 0f
-                var deg = 0f
-                while (deg <= layout.playedSweepDeg) {
-                    val v = kotlin.math.abs(WaveRingGeometry.radialOffset(deg, layout.playedSweepDeg, amp))
-                    if (v > maxAbs) maxAbs = v
-                    deg += 1f
+            if (progress >= 0.15f) {
+                assertEquals(1f, layout.waveAmplitudeScale, 0.0001f)
+                // Every crest and trough across the entire played arc must hit identical ±baseAmp,
+                // including the 11-1 o'clock region (near 0° and 330°-360°).
+                for (cycle in 0 until WaveRingGeometry.WAVE_CYCLES) {
+                    val crestDeg = cycle * cycleDeg + cycleDeg * 0.25f
+                    val troughDeg = cycle * cycleDeg + cycleDeg * 0.75f
+                    if (crestDeg <= layout.playedSweepDeg) {
+                        assertEquals(
+                            "Expected uniform crest at $crestDeg° for p=$progress",
+                            baseAmp,
+                            WaveRingGeometry.radialOffset(crestDeg, layout.playedSweepDeg, amp),
+                            0.0001f
+                        )
+                    }
+                    if (troughDeg <= layout.playedSweepDeg) {
+                        assertEquals(
+                            "Expected uniform trough at $troughDeg° for p=$progress",
+                            -baseAmp,
+                            WaveRingGeometry.radialOffset(troughDeg, layout.playedSweepDeg, amp),
+                            0.0001f
+                        )
+                    }
                 }
-                assertTrue("Expected visible wave amplitude at p=$progress, got $maxAbs", maxAbs > 2.0f)
             }
         }
+
+        // Explicitly confirm 11-1 o'clock peaks/valleys at 99% and 100% match 3-6 o'clock identically.
+        val nearEnd = WaveRingGeometry.computeLayout(progress = 0.99f, fullGapDeg = fullGapDeg)
+        assertEquals(baseAmp, WaveRingGeometry.radialOffset(9f, nearEnd.playedSweepDeg, baseAmp), 0.0001f)
+        assertEquals(-baseAmp, WaveRingGeometry.radialOffset(27f, nearEnd.playedSweepDeg, baseAmp), 0.0001f)
+        assertEquals(baseAmp, WaveRingGeometry.radialOffset(333f, nearEnd.playedSweepDeg, baseAmp), 0.0001f)
+        val fullCircle = WaveRingGeometry.computeLayout(progress = 1f, fullGapDeg = 0f)
+        assertEquals(-baseAmp, WaveRingGeometry.radialOffset(351f, fullCircle.playedSweepDeg, baseAmp), 0.0001f)
+        assertEquals(0f, WaveRingGeometry.radialOffset(360f, fullCircle.playedSweepDeg, baseAmp), 0.001f)
     }
 }
