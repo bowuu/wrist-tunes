@@ -8,6 +8,7 @@ import org.junit.Test
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
 import java.nio.charset.StandardCharsets
 
@@ -106,6 +107,17 @@ class WalkLogExportServerTest {
             assertEquals(samplePayload, dlBody)
             dlConn.disconnect()
 
+            // 2c. Browser favicon probe returns 204 No Content
+            val faviconConn = URI.create("${server.url}/favicon.ico")
+                .toURL().openConnection() as HttpURLConnection
+            faviconConn.requestMethod = "GET"
+            faviconConn.connectTimeout = 2_000
+            faviconConn.readTimeout = 2_000
+            assertEquals(204, faviconConn.responseCode)
+            assertEquals("no-store", faviconConn.getHeaderField("Cache-Control"))
+            assertEquals("nosniff", faviconConn.getHeaderField("X-Content-Type-Options"))
+            faviconConn.disconnect()
+
             // 3. Unknown paths (including legacy /log/<nonce>) and non-GET methods return 404
             for (badPath in listOf(
                 "/log/abc12345",
@@ -114,8 +126,7 @@ class WalkLogExportServerTest {
                 "/other",
                 "/raw/extra",
                 "/download/extra",
-                "/?x=1",
-                "/favicon.ico"
+                "/?x=1"
             )) {
                 val wrongPathConn = URI.create("http://127.0.0.1:${server.port}$badPath")
                     .toURL().openConnection() as HttpURLConnection
@@ -182,6 +193,39 @@ class WalkLogExportServerTest {
                 fixed.awaitStopForTest(1_000L)
             }
         }
+    }
+
+    @Test
+    fun `idle speculative preconnect socket does not block concurrent GET root request`() {
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val server = WalkLogExportServer(
+            bindAddress = loopback,
+            payload = "concurrent ok",
+            preferredPort = 0,
+            timeoutMs = 10_000L
+        )
+        try {
+            // Open an idle speculative TCP socket first and keep it open sending zero bytes.
+            Socket(loopback, server.port).use { idlePreconnect ->
+                Thread.sleep(50L)
+                val startNs = System.nanoTime()
+                val conn = URI.create("${server.url}/").toURL().openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 1_500
+                conn.readTimeout = 1_500
+                assertEquals(200, conn.responseCode)
+                val body = conn.inputStream.use { String(it.readBytes(), StandardCharsets.UTF_8) }
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                assertTrue(body.contains("concurrent ok"))
+                assertTrue("Expected concurrent GET / well under client timeout, took ${elapsedMs}ms", elapsedMs < 1_500L)
+                assertTrue(idlePreconnect.isConnected)
+                conn.disconnect()
+            }
+        } finally {
+            server.close()
+            server.awaitStopForTest(1_000L)
+        }
+        assertTrue(server.isClosed)
     }
 
     @Test

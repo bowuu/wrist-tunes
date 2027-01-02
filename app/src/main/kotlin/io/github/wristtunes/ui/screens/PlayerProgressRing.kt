@@ -635,7 +635,7 @@ private fun PlayerProgressRingCanvas(
                 val waveStroke = (baseStrokeWidth * WAVE_RING_STROKE_MULTIPLIER).coerceAtLeast(2.dp.toPx())
                 val pillWidthPx = if (isSeeking) 3.8.dp.toPx() else 3.0.dp.toPx()
                 val pillHalfLenPx = if (isSeeking) 6.75.dp.toPx() else 5.75.dp.toPx()
-                val gapPx = pillWidthPx * 0.5f + waveStroke * 0.5f + 2.dp.toPx()
+                val gapPx = pillWidthPx * 0.5f + waveStroke * 0.5f + 2.5.dp.toPx()
                 val gapDeg = Math.toDegrees((gapPx / ringRadius).toDouble()).toFloat().coerceIn(0f, 30f)
 
                 if (isBuffering && !isSeeking) {
@@ -682,6 +682,7 @@ private fun PlayerProgressRingCanvas(
                     )
                 }
 
+                val playedStartDeg = waveLayout.playedStartDeg
                 val playedSweepDeg = waveLayout.playedSweepDeg
                 val effectiveAmpPx = WAVE_RING_AMPLITUDE_DP.dp.toPx() *
                     waveAmpAnimatable.value *
@@ -690,7 +691,7 @@ private fun PlayerProgressRingCanvas(
                     if (effectiveAmpPx < 0.08f) {
                         drawArc(
                             color = primaryColor,
-                            startAngle = -90f,
+                            startAngle = -90f + playedStartDeg,
                             sweepAngle = playedSweepDeg,
                             useCenter = false,
                             topLeft = topLeft,
@@ -699,13 +700,14 @@ private fun PlayerProgressRingCanvas(
                         )
                     } else {
                         wavePath.reset()
-                        var deg = 0f
+                        var localDeg = 0f
                         var firstPoint = true
                         while (true) {
-                            val clampedDeg = deg.coerceAtMost(playedSweepDeg)
-                            val theta = (-90.0 + clampedDeg) * PI / 180.0
+                            val clampedLocal = localDeg.coerceAtMost(playedSweepDeg)
+                            val clockDeg = playedStartDeg + clampedLocal
+                            val theta = (-90.0 + clockDeg) * PI / 180.0
                             val radialDelta = WaveRingGeometry.radialOffset(
-                                degFromStart = clampedDeg,
+                                degFromStart = clockDeg,
                                 playedSweepDeg = playedSweepDeg,
                                 effectiveAmpPx = effectiveAmpPx
                             )
@@ -718,8 +720,8 @@ private fun PlayerProgressRingCanvas(
                             } else {
                                 wavePath.lineTo(px, py)
                             }
-                            if (clampedDeg >= playedSweepDeg) break
-                            deg += WAVE_RING_STEP_DEG
+                            if (clampedLocal >= playedSweepDeg) break
+                            localDeg += WAVE_RING_STEP_DEG
                         }
                         drawPath(
                             path = wavePath,

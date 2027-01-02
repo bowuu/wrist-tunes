@@ -56,24 +56,36 @@ class AccentColorAndSanitizerTest {
     }
 
     @Test
-    fun `home icon palette maps browsing pills to picker order and keeps neutral silver settings legible`() {
-        AccentColor.entries.forEachIndexed { idx, preset ->
-            assertEquals(preset.primaryArgb, HomeIconPalette.browsingIconArgb(idx))
-        }
-        // 7th browsing pill wraps cleanly back to the first curated accent.
-        assertEquals(AccentColor.entries.first().primaryArgb, HomeIconPalette.browsingIconArgb(6))
+    fun `home icon palette uses 7 unique interleaved high-contrast colors plus neutral silver settings`() {
+        val expected = listOf(
+            0xFF2ECC71L, // 0: Downloaded -> Emerald
+            0xFFFF6E40L, // 1: Playlists -> Coral
+            0xFF38BDF8L, // 2: Radios & Mixes -> Sky
+            0xFFFBBF24L, // 3: Search -> Gold
+            0xFFA78BFAL, // 4: Recently Played -> Violet
+            0xFF2DD4BFL, // 5: Recently Added -> Aqua
+            0xFFFF7A00L  // 6: Artists -> Autumn Orange
+        )
+        val actual = (0 until 7).map(HomeIconPalette::browsingIconArgb)
+        assertEquals(expected, actual)
+        assertEquals(7, actual.distinct().size)
+        // Wraps cleanly back to Emerald after the 7th browsing pill.
+        assertEquals(expected.first(), HomeIconPalette.browsingIconArgb(7))
+        assertEquals(0xFFB8C1CCL, HomeIconPalette.SETTINGS_ICON_ARGB)
 
-        val settingsArgb = HomeIconPalette.SETTINGS_ICON_ARGB.toInt()
         val surface = WristTunesPalette.SurfaceContainer.toArgb()
         val surfaceHigh = WristTunesPalette.SurfaceContainerHigh.toArgb()
-        assertTrue(
-            "Settings silver contrast on surfaceContainer too low",
-            wcagContrast(settingsArgb, surface) >= 4.5
-        )
-        assertTrue(
-            "Settings silver contrast on surfaceContainerHigh too low",
-            wcagContrast(settingsArgb, surfaceHigh) >= 4.5
-        )
+        (actual + HomeIconPalette.SETTINGS_ICON_ARGB).forEach { argb ->
+            val hex = "0x${argb.toString(16).uppercase()}"
+            assertTrue(
+                "Home icon $hex contrast on surfaceContainer too low: ${wcagContrast(argb.toInt(), surface)}",
+                wcagContrast(argb.toInt(), surface) >= 4.5
+            )
+            assertTrue(
+                "Home icon $hex contrast on surfaceContainerHigh too low: ${wcagContrast(argb.toInt(), surfaceHigh)}",
+                wcagContrast(argb.toInt(), surfaceHigh) >= 4.5
+            )
+        }
         val disabledTint = HomeIconPalette.tintFor(AccentColor.EMERALD.primaryArgb, enabled = false)
         assertEquals(HomeIconPalette.DISABLED_ALPHA, disabledTint.alpha, 0.001f)
     }

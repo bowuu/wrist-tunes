@@ -67,7 +67,12 @@ class AudioRoutingGuard(private val context: Context) {
             if (intent?.action == ACTION_VOLUME_CHANGED) {
                 val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
                 if (streamType == -1 || streamType == AudioManager.STREAM_MUSIC) {
-                    _volumeState.value = readVolumeState()
+                    val previous = _volumeState.value
+                    val next = readVolumeState()
+                    _volumeState.value = next
+                    if (next.current != previous.current || next.isMute != previous.isMute) {
+                        _volumeChangedEvents.tryEmit(Unit)
+                    }
                 }
             }
         }

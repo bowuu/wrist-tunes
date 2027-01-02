@@ -5,7 +5,6 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToLong
-import kotlin.math.sin
 
 /**
  * Pure circular geometry helpers for the draggable circular progress dot on the
@@ -79,14 +78,16 @@ object PlayerSeekDialHelper {
  * Pure-Kotlin geometry for the static Wave Ring progress indicator.
  *
  * Smoothly ramps the trailing gap before the radial playhead pill from `0` up to [fullGapDeg]
- * across early playback so positive progress values immediately render an orange arc at
- * 12 o'clock without leaving a blank hole. Wave amplitude stays collapsed to `0` until enough
- * sweep exists for a clean wave cycle, then renders an exact integer number of full sine cycles
- * ([WAVE_CYCLES]) around 360 degrees starting at `sin(0) = 0` with zero start/end amplitude taper
- * so every peak and valley around the full circle—including 11-1 o'clock—stays identical.
+ * across early playback so positive progress values immediately render an active arc at
+ * 12 o'clock without leaving a blank hole. Once enough sweep exists for a clean wave cycle,
+ * renders an exact integer number of full inverted-cosine cycles ([WAVE_CYCLES]) locked to
+ * clock-face angles around 360 degrees with zero start/end amplitude taper. Because `-cos` is
+ * an even function, the wave is bilaterally mirror-symmetric across 12 o'clock
+ * (`radialOffset(360 - deg) == radialOffset(deg)`), and [ArcLayout.playedStartDeg] smoothly
+ * advances past 12 o'clock as progress nears 100% so the active arc never touches the ticker.
  */
 object WaveRingGeometry {
-    const val WAVE_CYCLES = 10
+    const val WAVE_CYCLES = 12
     const val MIN_WAVE_SWEEP_DEG = 18f
     const val FULL_WAVE_SWEEP_DEG = 36f
     const val GAP_RAMP_MULTIPLIER = 3f
@@ -94,6 +95,7 @@ object WaveRingGeometry {
     data class ArcLayout(
         val sweepDeg: Float,
         val playedGapDeg: Float,
+        val playedStartDeg: Float = 0f,
         val playedSweepDeg: Float,
         val unplayedStartDeg: Float,
         val unplayedSweepDeg: Float,
@@ -106,10 +108,14 @@ object WaveRingGeometry {
         val sweepDeg = safeProgress * 360f
         val rampEndDeg = (safeGap * GAP_RAMP_MULTIPLIER).coerceAtLeast(0.001f)
         val gapT = (sweepDeg / rampEndDeg).coerceIn(0f, 1f)
-        // Smoothstep scaled over 3 * fullGap keeps d(playedSweep)/d(sweep) >= 0.5 everywhere.
+        // Smoothstep scaled over 3 * fullGap keeps d(playedSweep)/d(sweep) >= 0.5 everywhere
+        // while reaching full symmetric ticker clearance before 10% progress.
         val smoothGap = gapT * gapT * (3f - 2f * gapT)
         val playedGapDeg = if (safeProgress <= 0f) 0f else safeGap * smoothGap
-        val playedSweepDeg = if (safeProgress <= 0f) 0f else (sweepDeg - playedGapDeg).coerceAtLeast(0f)
+        val distToEnd = 360f - sweepDeg
+        val playedStartDeg = if (safeProgress <= 0f) 0f else (safeGap - distToEnd).coerceAtLeast(0f)
+        val playedEndDeg = if (safeProgress <= 0f) 0f else (sweepDeg - playedGapDeg).coerceAtLeast(0f)
+        val playedSweepDeg = if (safeProgress <= 0f) 0f else (playedEndDeg - playedStartDeg).coerceAtLeast(0f)
         val unplayedStartDeg = -90f + sweepDeg + safeGap
         val unplayedSweepDeg = (360f - sweepDeg - safeGap * 2f).coerceAtLeast(0f)
         val waveAmplitudeScale = if (playedSweepDeg <= MIN_WAVE_SWEEP_DEG) {
@@ -122,6 +128,7 @@ object WaveRingGeometry {
         return ArcLayout(
             sweepDeg = sweepDeg,
             playedGapDeg = playedGapDeg,
+            playedStartDeg = playedStartDeg,
             playedSweepDeg = playedSweepDeg,
             unplayedStartDeg = unplayedStartDeg,
             unplayedSweepDeg = unplayedSweepDeg,
@@ -131,17 +138,17 @@ object WaveRingGeometry {
 
     /**
      * Untapered radial displacement relative to the base ring radius at [degFromStart] degrees
-     * clockwise from 12 o'clock. Starts cleanly at `0f` at 12 o'clock (`sin(0) = 0`) and keeps
-     * uniform full peak amplitude across every cycle around the circle.
+     * clockwise from 12 o'clock on the watch face. Uses `-cos(WAVE_CYCLES * rad)` so the curve
+     * is strictly mirror-symmetric across 12 o'clock (`f(360 - deg) == f(deg)`) with uniform
+     * peak amplitude across all [WAVE_CYCLES] cycles.
      */
     fun radialOffset(
         degFromStart: Float,
         playedSweepDeg: Float,
         effectiveAmpPx: Float
     ): Float {
-        if (playedSweepDeg <= 0f || effectiveAmpPx <= 0f) return 0f
-        val clampedDeg = degFromStart.coerceIn(0f, playedSweepDeg)
-        val waveAngle = (clampedDeg / 360.0) * 2.0 * PI * WAVE_CYCLES
-        return (effectiveAmpPx * sin(waveAngle)).toFloat()
+        if (playedSweepDeg <= 0f || effectiveAmpPx <= 0f || !degFromStart.isFinite()) return 0f
+        val waveAngle = (degFromStart / 360.0) * 2.0 * PI * WAVE_CYCLES
+        return (effectiveAmpPx * -cos(waveAngle)).toFloat()
     }
 }

@@ -3,8 +3,11 @@ package io.github.wristtunes.ui.screens
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -47,6 +50,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -72,8 +77,6 @@ import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.Icon
-import androidx.wear.compose.material3.LevelIndicator
-import androidx.wear.compose.material3.LevelIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
@@ -328,10 +331,12 @@ private fun NowPlayingPage(
     val ambientIconTint = if (isLowBitAmbient) Color.White else Color(0xFF9AA3B0)
     val ambientDimIconTint = if (isLowBitAmbient) Color.White else Color(0xFF47505C)
 
-    LaunchedEffect(audioRoutingGuard) {
+    LaunchedEffect(audioRoutingGuard, isPageActive, hasActiveOverlay, isAmbient) {
         audioRoutingGuard.volumeChangedEvents.collect {
-            showVolumeIndicator = true
-            volumeEventNonce++
+            if (isPageActive && !hasActiveOverlay && !isAmbient) {
+                showVolumeIndicator = true
+                volumeEventNonce++
+            }
         }
     }
     LaunchedEffect(volumeEventNonce) {
@@ -357,31 +362,7 @@ private fun NowPlayingPage(
 
     ScreenScaffold(
         scrollState = fixedScrollState,
-        timeText = { TimeText(backgroundColor = Color.Transparent) },
-        scrollIndicator = {
-            if (!isAmbient) {
-                val maxVol = volumeState.max.coerceAtLeast(1)
-                val minVol = volumeState.min.coerceIn(0, maxVol - 1)
-                val curVol = volumeState.current.coerceIn(minVol, maxVol)
-                val fraction = ((curVol - minVol).toFloat() / (maxVol - minVol).coerceAtLeast(1).toFloat())
-                    .coerceIn(0f, 1f)
-                AnimatedVisibility(
-                    visible = showVolumeIndicator,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                ) {
-                    LevelIndicator(
-                        value = { fraction },
-                        colors = LevelIndicatorDefaults.colors(
-                            indicatorColor = WristTunesPalette.Primary,
-                            trackColor = Color.White.copy(alpha = 0.22f)
-                        ),
-                        enabled = true
-                    )
-                }
-            }
-        }
+        timeText = { TimeText(backgroundColor = Color.Transparent) }
     ) {
         BoxWithConstraints(
         modifier = Modifier
@@ -455,14 +436,14 @@ private fun NowPlayingPage(
         }
         val actionTouchSize = if (isLargeWatch || isMediumWatch) 48.dp else 44.dp
         val curveDx = when {
-            isLargeWatch -> 52.dp
-            isMediumWatch -> 50.dp
-            else -> 44.dp
+            isLargeWatch -> 46.dp
+            isMediumWatch -> 44.dp
+            else -> 39.dp
         }
         val curveLift = when {
-            isLargeWatch -> 15.dp
-            isMediumWatch -> 14.dp
-            else -> 12.dp
+            isLargeWatch -> 14.dp
+            isMediumWatch -> 12.dp
+            else -> 10.dp
         }
         val topPadding = when {
             isLargeWatch -> 24.dp
@@ -759,7 +740,12 @@ private fun NowPlayingPage(
                 showBackground = false,
                 minTouchSize = actionTouchSize,
                 isActive = isExternalOutput,
-                onClick = onOpenOutputPicker,
+                onClick = {
+                    performWatchHaptic(view, isAmbient)
+                    showVolumeIndicator = true
+                    volumeEventNonce++
+                    onOpenOutputPicker()
+                },
                 modifier = Modifier.offset(x = outputOffsetX, y = outputOffsetY)
             ) {
                 Icon(
@@ -822,7 +808,86 @@ private fun NowPlayingPage(
                 }
             }
         }
+
+        // Dedicated concentric right-bezel volume arc rendered directly inside NowPlayingPage
+        // rather than ScreenScaffold.scrollIndicator (which fades out when fixedScrollState isn't
+        // scrolling and places Wear M3's left-sided LevelIndicator (`rsbSide = false`) on the
+        // right edge inverted as `(` over SkipNext).
+        if (!isAmbient) {
+            val maxVol = volumeState.max.coerceAtLeast(1)
+            val minVol = volumeState.min.coerceIn(0, maxVol - 1)
+            val curVol = volumeState.current.coerceIn(minVol, maxVol)
+            val targetFraction = ((curVol - minVol).toFloat() / (maxVol - minVol).coerceAtLeast(1).toFloat())
+                .coerceIn(0f, 1f)
+            val animatedFraction by animateFloatAsState(
+                targetValue = targetFraction,
+                animationSpec = tween(durationMillis = 90),
+                label = "volumeArcFraction"
+            )
+            AnimatedVisibility(
+                visible = showVolumeIndicator && isPageActive && !hasActiveOverlay,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                RightBezelVolumeArc(
+                    fraction = animatedFraction,
+                    indicatorColor = WristTunesPalette.Primary,
+                    trackColor = Color.White.copy(alpha = 0.22f),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
     }
+    }
+}
+
+@Composable
+private fun RightBezelVolumeArc(
+    fraction: Float,
+    indicatorColor: Color,
+    trackColor: Color,
+    modifier: Modifier = Modifier,
+    edgePadding: Dp = 3.dp,
+    strokeWidth: Dp = 4.dp,
+    sweepAngleDeg: Float = 60f
+) {
+    Canvas(modifier = modifier) {
+        val strokePx = strokeWidth.toPx()
+        val insetPx = edgePadding.toPx() + strokePx * 0.5f
+        val diameter = (minOf(size.width, size.height) - insetPx * 2f).coerceAtLeast(1f)
+        val topLeft = Offset(
+            x = (size.width - diameter) * 0.5f,
+            y = (size.height - diameter) * 0.5f
+        )
+        val arcSize = androidx.compose.ui.geometry.Size(diameter, diameter)
+        val halfSweep = sweepAngleDeg * 0.5f
+        val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+
+        // Centered at 3 o'clock (0°) so curvature matches the outer right bezel ')' concentrically.
+        drawArc(
+            color = trackColor,
+            startAngle = -halfSweep,
+            sweepAngle = sweepAngleDeg,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = stroke
+        )
+
+        val clamped = fraction.coerceIn(0f, 1f)
+        if (clamped > 0.005f) {
+            val activeSweep = sweepAngleDeg * clamped
+            drawArc(
+                color = indicatorColor,
+                startAngle = halfSweep - activeSweep,
+                sweepAngle = activeSweep,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = stroke
+            )
+        }
     }
 }
 

@@ -93,57 +93,94 @@ class PlayerSeekDialHelperTest {
     }
 
     @Test
-    fun `wave ring starts at base radius at 12 o clock and keeps uniform peak amplitude around full circle`() {
-        val fullGapDeg = 9.4f
+    fun `wave ring is mirror symmetric around 12 o clock keeps uniform peak amplitude and preserves ticker clearance`() {
+        val fullGapDeg = 10.2f
         val baseAmp = 3.2f
         val cycleDeg = 360f / WaveRingGeometry.WAVE_CYCLES
+        assertEquals(12, WaveRingGeometry.WAVE_CYCLES)
         assertEquals(0f, 360f % cycleDeg, 0.0001f)
 
-        val samples = listOf(0f, 0.005f, 0.01f, 0.02f, 0.05f, 0.12f, 0.25f, 0.5f, 0.75f, 0.90f, 0.95f, 0.98f, 0.99f, 1f)
-        for (progress in samples) {
-            val layout = WaveRingGeometry.computeLayout(progress = progress, fullGapDeg = fullGapDeg)
-            val amp = baseAmp * layout.waveAmplitudeScale
-            // r == baseRadius strictly at 12 o'clock (sin(0) = 0) with zero taper.
+        // 1. Bilateral mirror symmetry around 12 o'clock: radialOffset(360 - deg) == radialOffset(deg).
+        for (step in 0..360) {
+            val deg = step.toFloat()
+            val mirrored = 360f - deg
             assertEquals(
-                "Expected y=0 at 12 o'clock for p=$progress",
-                0f,
-                WaveRingGeometry.radialOffset(0f, layout.playedSweepDeg, amp),
+                "Expected bilateral symmetry at $deg° vs $mirrored°",
+                WaveRingGeometry.radialOffset(deg, 360f, baseAmp),
+                WaveRingGeometry.radialOffset(mirrored, 360f, baseAmp),
                 0.0001f
             )
-            if (progress >= 0.15f) {
-                assertEquals(1f, layout.waveAmplitudeScale, 0.0001f)
-                // Every crest and trough across the entire played arc must hit identical ±baseAmp,
-                // including the 11-1 o'clock region (near 0° and 330°-360°).
-                for (cycle in 0 until WaveRingGeometry.WAVE_CYCLES) {
-                    val crestDeg = cycle * cycleDeg + cycleDeg * 0.25f
-                    val troughDeg = cycle * cycleDeg + cycleDeg * 0.75f
-                    if (crestDeg <= layout.playedSweepDeg) {
-                        assertEquals(
-                            "Expected uniform crest at $crestDeg° for p=$progress",
-                            baseAmp,
-                            WaveRingGeometry.radialOffset(crestDeg, layout.playedSweepDeg, amp),
-                            0.0001f
-                        )
-                    }
-                    if (troughDeg <= layout.playedSweepDeg) {
-                        assertEquals(
-                            "Expected uniform trough at $troughDeg° for p=$progress",
-                            -baseAmp,
-                            WaveRingGeometry.radialOffset(troughDeg, layout.playedSweepDeg, amp),
-                            0.0001f
-                        )
-                    }
-                }
+        }
+        // Explicitly verify 11:55 / 12:05 (351° / 9°) and 12 o'clock trough (-cos(0) = -1).
+        assertEquals(-baseAmp, WaveRingGeometry.radialOffset(0f, 360f, baseAmp), 0.0001f)
+        assertEquals(-baseAmp, WaveRingGeometry.radialOffset(360f, 360f, baseAmp), 0.0001f)
+        assertEquals(
+            WaveRingGeometry.radialOffset(9f, 360f, baseAmp),
+            WaveRingGeometry.radialOffset(351f, 360f, baseAmp),
+            0.0001f
+        )
+
+        // 2. Uniform peak/trough amplitude across every cycle around all 360 degrees (zero taper).
+        for (cycle in 0 until WaveRingGeometry.WAVE_CYCLES) {
+            val troughDeg = cycle * cycleDeg
+            val crestDeg = cycle * cycleDeg + cycleDeg * 0.5f
+            assertEquals(
+                "Expected uniform trough at $troughDeg°",
+                -baseAmp,
+                WaveRingGeometry.radialOffset(troughDeg, 360f, baseAmp),
+                0.0001f
+            )
+            assertEquals(
+                "Expected uniform crest at $crestDeg°",
+                baseAmp,
+                WaveRingGeometry.radialOffset(crestDeg, 360f, baseAmp),
+                0.0001f
+            )
+        }
+
+        // 3. Guaranteed angular clearance around the ticker bar across 0%, 10%, 50%, 95%, 99%, and 100%.
+        val zero = WaveRingGeometry.computeLayout(progress = 0f, fullGapDeg = fullGapDeg)
+        val unplayedStartFromTop = zero.unplayedStartDeg + 90f
+        assertEquals(fullGapDeg, unplayedStartFromTop, 0.001f)
+        assertEquals(fullGapDeg, 360f - (unplayedStartFromTop + zero.unplayedSweepDeg), 0.001f)
+
+        val clearedSamples = listOf(0.10f, 0.25f, 0.50f, 0.75f, 0.90f, 0.95f, 0.98f, 0.99f, 1.0f)
+        for (progress in clearedSamples) {
+            val layout = WaveRingGeometry.computeLayout(progress = progress, fullGapDeg = fullGapDeg)
+            val tickerDeg = layout.sweepDeg
+            val playedStart = layout.playedStartDeg
+            val playedEnd = layout.playedStartDeg + layout.playedSweepDeg
+            val trailingClearance = tickerDeg - playedEnd
+            val wrapLeadingClearance = (playedStart + 360f) - tickerDeg
+            assertTrue(
+                "Trailing ticker clearance too small at p=$progress: $trailingClearance < $fullGapDeg",
+                trailingClearance >= fullGapDeg - 0.001f
+            )
+            assertTrue(
+                "Leading wrap clearance to 12 o'clock wave start too small at p=$progress: $wrapLeadingClearance < $fullGapDeg",
+                wrapLeadingClearance >= fullGapDeg - 0.001f
+            )
+            if (layout.unplayedSweepDeg > 0f) {
+                val greyStart = layout.unplayedStartDeg + 90f
+                assertTrue(
+                    "Leading grey track clearance too small at p=$progress: ${greyStart - tickerDeg} < $fullGapDeg",
+                    (greyStart - tickerDeg) >= fullGapDeg - 0.001f
+                )
             }
         }
 
-        // Explicitly confirm 11-1 o'clock peaks/valleys at 99% and 100% match 3-6 o'clock identically.
-        val nearEnd = WaveRingGeometry.computeLayout(progress = 0.99f, fullGapDeg = fullGapDeg)
-        assertEquals(baseAmp, WaveRingGeometry.radialOffset(9f, nearEnd.playedSweepDeg, baseAmp), 0.0001f)
-        assertEquals(-baseAmp, WaveRingGeometry.radialOffset(27f, nearEnd.playedSweepDeg, baseAmp), 0.0001f)
-        assertEquals(baseAmp, WaveRingGeometry.radialOffset(333f, nearEnd.playedSweepDeg, baseAmp), 0.0001f)
-        val fullCircle = WaveRingGeometry.computeLayout(progress = 1f, fullGapDeg = 0f)
-        assertEquals(-baseAmp, WaveRingGeometry.radialOffset(351f, fullCircle.playedSweepDeg, baseAmp), 0.0001f)
-        assertEquals(0f, WaveRingGeometry.radialOffset(360f, fullCircle.playedSweepDeg, baseAmp), 0.001f)
+        // At 99% and 100%, playedStartDeg advances cleanly past 12 o'clock so wave never hits ticker.
+        val at99 = WaveRingGeometry.computeLayout(progress = 0.99f, fullGapDeg = fullGapDeg)
+        assertEquals(fullGapDeg - (360f - 0.99f * 360f), at99.playedStartDeg, 0.001f)
+        assertEquals(fullGapDeg, (at99.playedStartDeg + 360f) - at99.sweepDeg, 0.001f)
+        val at100 = WaveRingGeometry.computeLayout(progress = 1f, fullGapDeg = fullGapDeg)
+        assertEquals(fullGapDeg, at100.playedStartDeg, 0.001f)
+        assertEquals(360f - fullGapDeg, at100.playedStartDeg + at100.playedSweepDeg, 0.001f)
+        // Symmetrical start & end radii around 12 o'clock at 100%.
+        assertEquals(
+            WaveRingGeometry.radialOffset(at100.playedStartDeg, 360f, baseAmp),
+            WaveRingGeometry.radialOffset(at100.playedStartDeg + at100.playedSweepDeg, 360f, baseAmp),
+            0.0001f
+        )
     }
 }

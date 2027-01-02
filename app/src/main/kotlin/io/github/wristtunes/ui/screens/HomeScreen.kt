@@ -52,16 +52,25 @@ import io.github.wristtunes.ui.theme.WristTunesPalette
 
 internal object HomeIconPalette {
     const val DISABLED_ALPHA = 0.38f
-    const val SETTINGS_ICON_ARGB = 0xFFB8C1CC
+    const val GOLD_ICON_ARGB = 0xFFFBBF24L
+    const val SETTINGS_ICON_ARGB = 0xFFB8C1CCL
+
+    private val BROWSING_ICON_COLORS = longArrayOf(
+        AccentColor.EMERALD.primaryArgb,       // 0: Downloaded (#2ECC71)
+        AccentColor.CORAL.primaryArgb,         // 1: Playlists (#FF6E40)
+        AccentColor.SKY.primaryArgb,           // 2: Radios & Mixes (#38BDF8)
+        GOLD_ICON_ARGB,                        // 3: Search (#FBBF24)
+        AccentColor.VIOLET.primaryArgb,        // 4: Recently Played (#A78BFA)
+        AccentColor.AQUA.primaryArgb,          // 5: Recently Added (#2DD4BF)
+        AccentColor.AUTUMN_ORANGE.primaryArgb  // 6: Artists (#FF7A00)
+    )
 
     /**
-     * Maps Home music-browsing pills (in display order) to the curated [AccentColor] picker
-     * palette in order, wrapping cleanly when more than 6 browsing rows are shown.
+     * Maps Home music-browsing pills (in display order) to a high-contrast interleaved
+     * warm/cool 7-color palette with zero duplicate colors across adjacent rows.
      */
-    fun browsingIconArgb(browsingIndex: Int): Long {
-        val presets = AccentColor.entries
-        return presets[browsingIndex.mod(presets.size)].primaryArgb
-    }
+    fun browsingIconArgb(browsingIndex: Int): Long =
+        BROWSING_ICON_COLORS[browsingIndex.mod(BROWSING_ICON_COLORS.size)]
 
     fun tintFor(argb: Long, enabled: Boolean = true): Color =
         Color(argb).let { if (enabled) it else it.copy(alpha = DISABLED_ALPHA) }
@@ -317,31 +326,27 @@ fun HomeScreen(
                 }
             }
 
-            item(key = "search") {
+            item(key = "playlists") {
                 FilledTonalButton(
-                    onClick = onOpenSearch,
+                    onClick = onOpenPlaylists,
+                    enabled = settings.hasServerCredentials,
                     label = {
                         Text(
-                            text = "Search",
+                            text = "Playlists",
                             style = ListRowMetrics.TitleStyle,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    secondaryLabel = {
-                        Text(
-                            text = if (settings.hasServerCredentials) "Library & voice" else "Offline tracks",
-                            style = ListRowMetrics.SubtitleStyle,
-                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = {
                         Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.Search,
+                                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                                 contentDescription = null,
-                                tint = HomeIconPalette.tintFor(HomeIconPalette.browsingIconArgb(1)),
+                                tint = HomeIconPalette.tintFor(
+                                    HomeIconPalette.browsingIconArgb(1),
+                                    enabled = settings.hasServerCredentials
+                                ),
                                 modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }
@@ -389,27 +394,31 @@ fun HomeScreen(
                 )
             }
 
-            item(key = "playlists") {
+            item(key = "search") {
                 FilledTonalButton(
-                    onClick = onOpenPlaylists,
-                    enabled = settings.hasServerCredentials,
+                    onClick = onOpenSearch,
                     label = {
                         Text(
-                            text = "Playlists",
+                            text = "Search",
                             style = ListRowMetrics.TitleStyle,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    secondaryLabel = {
+                        Text(
+                            text = if (settings.hasServerCredentials) "Library & voice" else "Offline tracks",
+                            style = ListRowMetrics.SubtitleStyle,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
                     icon = {
                         Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                imageVector = Icons.Rounded.Search,
                                 contentDescription = null,
-                                tint = HomeIconPalette.tintFor(
-                                    HomeIconPalette.browsingIconArgb(3),
-                                    enabled = settings.hasServerCredentials
-                                ),
+                                tint = HomeIconPalette.tintFor(HomeIconPalette.browsingIconArgb(3)),
                                 modifier = Modifier.size(ListRowMetrics.MenuIconSize)
                             )
                         }

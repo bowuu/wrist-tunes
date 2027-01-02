@@ -426,27 +426,36 @@ private class AndroidWifiNetworkTransport(
             .build()
 
         val callback = object : ConnectivityManager.NetworkCallback() {
-            private fun maybeDeliver(network: Network, linkProperties: LinkProperties?) {
+            private fun maybeDeliver(
+                network: Network,
+                linkProperties: LinkProperties?,
+                allowInterfaceFallback: Boolean
+            ) {
                 val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
                 if (caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return
                 val ipv4 = WalkLogExportServer.findPrivateWifiIpv4FromLinkProperties(linkProperties)
                     ?: runCatching {
                         WalkLogExportServer.findPrivateWifiIpv4FromLinkProperties(cm.getLinkProperties(network))
                     }.getOrNull()
-                    ?: WalkLogExportServer.findPrivateWifiIpv4OnWlanInterface()
+                    ?: if (allowInterfaceFallback) {
+                        WalkLogExportServer.findPrivateWifiIpv4OnWlanInterface()
+                    } else {
+                        null
+                    }
                 if (ipv4 != null) {
                     onIpv4Available(ipv4)
                 }
             }
 
             override fun onAvailable(network: Network) {
-                // DHCP IPv4 assignment may arrive slightly later in onLinkPropertiesChanged; wait
-                // for a valid RFC1918 address rather than failing early on null LinkProperties.
-                maybeDeliver(network, null)
+                // DHCP IPv4 assignment may arrive slightly later in onLinkPropertiesChanged; only
+                // deliver immediately if LinkProperties already confirms the address, avoiding a
+                // stale wlan* interface read before link/route readiness.
+                maybeDeliver(network, null, allowInterfaceFallback = false)
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                maybeDeliver(network, linkProperties)
+                maybeDeliver(network, linkProperties, allowInterfaceFallback = true)
             }
 
             override fun onUnavailable() {

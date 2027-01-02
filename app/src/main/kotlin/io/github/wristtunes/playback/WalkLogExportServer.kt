@@ -11,6 +11,7 @@ import java.io.InputStream
 import java.net.BindException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
@@ -21,7 +22,15 @@ import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Lightweight, LAN-only, single-session HTTP server for exporting the sanitized in-memory
@@ -34,7 +43,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   (Clipboard API + hidden-textarea `execCommand('copy')` fallback for LAN HTTP), a
  *   **Download `.txt`** button hitting `GET /download` with
  *   `Content-Disposition: attachment; filename="wristtunes-walk-log-YYYYMMDD-HHMM.txt"`,
- *   HTML-escaped `<pre>` viewer, and `GET /raw` as `text/plain; charset=utf-8`.
+ *   HTML-escaped `<pre>` viewer, `GET /raw` as `text/plain; charset=utf-8`, and
+ *   `GET /favicon.ico` as `204 No Content`.
+ * - Handles concurrent browser connections (bounded pool) so speculative preconnect sockets
+ *   never block a real `GET /`.
  * - Rejects every other method/path with `404 Not Found`.
  * - Auto-stops after [timeoutMs] (default 3 minutes) via kernel `SO_TIMEOUT` (zero polling wakeups)
  *   and immediately on [close].
@@ -59,6 +71,9 @@ class WalkLogExportServer(
         cspNonce = cspNonce
     ).toByteArray(StandardCharsets.UTF_8)
     private val closed = AtomicBoolean(false)
+    private val readyLatch = CountDownLatch(1)
+    private val workerSeq = AtomicInteger(1)
+    private val activeClients = ConcurrentHashMap.newKeySet<Socket>()
     private val serverSocket = bindServerSocket(bindAddress, preferredPort, timeoutMs)
     private val deadlineNanos = System.nanoTime() + timeoutMs.coerceAtLeast(1L) * 1_000_000L
 
@@ -66,6 +81,19 @@ class WalkLogExportServer(
     val url: String = "http://${bindAddress.hostAddress}:$port"
     val isClosed: Boolean
         get() = closed.get()
+
+    private val clientExecutor = ThreadPoolExecutor(
+        0,
+        MAX_CONCURRENT_CLIENTS,
+        15L,
+        TimeUnit.SECONDS,
+        SynchronousQueue(),
+        ThreadFactory { runnable ->
+            Thread(runnable, "WalkLogExportClient-$port-${workerSeq.getAndIncrement()}").apply {
+                isDaemon = true
+            }
+        }
+    )
 
     private val acceptThread = Thread(
         { runAcceptLoop() },
@@ -75,8 +103,18 @@ class WalkLogExportServer(
         start()
     }
 
+    init {
+        // Ensure the accept thread is actively running before exposing `url` / QR code.
+        try {
+            readyLatch.await(1L, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
     private fun runAcceptLoop() {
         try {
+            readyLatch.countDown()
             while (!closed.get()) {
                 val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
                 if (remainingMs <= 0L) {
@@ -92,24 +130,45 @@ class WalkLogExportServer(
                 } catch (_: SocketException) {
                     break
                 }
-                handleClient(client)
+                dispatchClient(client)
             }
         } finally {
+            readyLatch.countDown()
+            clientExecutor.shutdownNow()
             closeSocketQuietly()
+        }
+    }
+
+    private fun dispatchClient(client: Socket) {
+        if (closed.get()) {
+            closeQuietly(client)
+            return
+        }
+        activeClients.add(client)
+        try {
+            clientExecutor.execute { handleClient(client) }
+        } catch (_: RejectedExecutionException) {
+            activeClients.remove(client)
+            closeQuietly(client)
         }
     }
 
     private fun handleExpiration() {
         if (closed.compareAndSet(false, true)) {
-            closeSocketQuietly()
+            shutdownActiveResources()
             onExpired()
         }
     }
 
     private fun handleClient(socket: Socket) {
         try {
+            if (closed.get()) return
             socket.soTimeout = CLIENT_SO_TIMEOUT_MS
             val requestLine = readRequestLine(socket.getInputStream())
+            if (requestLine.isBlank()) {
+                // Speculative browser preconnect socket closed before sending HTTP request.
+                return
+            }
             val parts = requestLine.split(' ')
             val method = parts.getOrNull(0)
             val path = parts.getOrNull(1)
@@ -143,6 +202,12 @@ class WalkLogExportServer(
                         contentDisposition = "attachment; filename=\"$downloadFileName\""
                     )
                 }
+                method == "GET" && path == FAVICON_PATH -> {
+                    writeNoContentResponse(
+                        out = out,
+                        contentSecurityPolicy = STRICT_PLAIN_CSP
+                    )
+                }
                 else -> {
                     writeResponse(
                         out = out,
@@ -157,6 +222,7 @@ class WalkLogExportServer(
         } catch (_: Exception) {
             // Client dropped or timed out; ignore and keep listening until expiry/close.
         } finally {
+            activeClients.remove(socket)
             try {
                 socket.close()
             } catch (_: Exception) {
@@ -219,22 +285,54 @@ class WalkLogExportServer(
         out.write(body)
     }
 
+    private fun writeNoContentResponse(
+        out: BufferedOutputStream,
+        contentSecurityPolicy: String
+    ) {
+        val headers = buildString {
+            append("HTTP/1.1 204 No Content\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            append("Referrer-Policy: no-referrer\r\n")
+            append("Content-Security-Policy: ").append(contentSecurityPolicy).append("\r\n")
+            append("Connection: close\r\n")
+            append("\r\n")
+        }.toByteArray(StandardCharsets.US_ASCII)
+        out.write(headers)
+    }
+
     private fun closeSocketQuietly() {
+        closeQuietly(serverSocket)
+    }
+
+    private fun closeQuietly(closeable: Closeable) {
         try {
-            serverSocket.close()
+            closeable.close()
         } catch (_: Exception) {
-            // Server socket may already be closed.
+            // Socket may already be closed.
+        }
+    }
+
+    private fun shutdownActiveResources() {
+        clientExecutor.shutdownNow()
+        closeSocketQuietly()
+        val iterator = activeClients.iterator()
+        while (iterator.hasNext()) {
+            val client = iterator.next()
+            iterator.remove()
+            closeQuietly(client)
         }
     }
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
-            closeSocketQuietly()
+            shutdownActiveResources()
         }
     }
 
     internal fun awaitStopForTest(timeoutMs: Long = 1_000L) {
         acceptThread.join(timeoutMs)
+        clientExecutor.awaitTermination(timeoutMs, TimeUnit.MILLISECONDS)
     }
 
     companion object {
@@ -242,11 +340,13 @@ class WalkLogExportServer(
         const val ROOT_PATH = "/"
         const val RAW_PATH = "/raw"
         const val DOWNLOAD_PATH = "/download"
+        const val FAVICON_PATH = "/favicon.ico"
         const val AUTO_STOP_MS = 180_000L
         private const val NONCE_LENGTH = 8
         private const val CSP_NONCE_LENGTH = 24
-        private const val BACKLOG = 4
-        private const val CLIENT_SO_TIMEOUT_MS = 3_000
+        private const val BACKLOG = 16
+        private const val MAX_CONCURRENT_CLIENTS = 8
+        private const val CLIENT_SO_TIMEOUT_MS = 2_500
         private const val MAX_REQUEST_LINE_BYTES = 2_048
         private const val MAX_HEADER_DRAIN_BYTES = 8_192
         private const val NONCE_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -254,19 +354,42 @@ class WalkLogExportServer(
         private val NOT_FOUND_BYTES = "Not Found".toByteArray(StandardCharsets.UTF_8)
         private val secureRandom = SecureRandom()
 
+        internal fun shouldEnableReuseAddress(): Boolean =
+            !System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
+
         internal fun bindServerSocket(
             bindAddress: InetAddress,
             preferredPort: Int,
-            timeoutMs: Long
+            timeoutMs: Long,
+            allowReuseAddress: Boolean = shouldEnableReuseAddress()
         ): ServerSocket {
+            fun createBound(port: Int): ServerSocket {
+                val socket = ServerSocket()
+                try {
+                    // On Linux/Android, SO_REUSEADDR avoids TIME_WAIT BindException when reopening
+                    // fixed port 7777 while still rejecting duplicate active listeners.
+                    // On Windows JVM, disable it so an already-bound port deterministically triggers
+                    // BindException and falls back to an ephemeral port.
+                    socket.reuseAddress = allowReuseAddress
+                    socket.bind(InetSocketAddress(bindAddress, port), BACKLOG)
+                    return socket
+                } catch (e: Exception) {
+                    try {
+                        socket.close()
+                    } catch (_: Exception) {
+                        // Ignore close failure while propagating original bind error.
+                    }
+                    throw e
+                }
+            }
             val socket = if (preferredPort > 0) {
                 try {
-                    ServerSocket(preferredPort, BACKLOG, bindAddress)
+                    createBound(preferredPort)
                 } catch (_: BindException) {
-                    ServerSocket(0, BACKLOG, bindAddress)
+                    createBound(0)
                 }
             } else {
-                ServerSocket(0, BACKLOG, bindAddress)
+                createBound(0)
             }
             socket.soTimeout = timeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
             return socket
