@@ -301,12 +301,7 @@ class OfflineRepository(
 
     suspend fun cleanupStalePartFiles() = withContext(Dispatchers.IO) {
         runCatching {
-            musicDir.listFiles()?.forEach { file ->
-                if (file.isFile && file.name.endsWith(".part")) file.delete()
-            }
-            artDir.listFiles()?.forEach { file ->
-                if (file.isFile && file.name.endsWith(".part")) file.delete()
-            }
+            OfflineDownloadIntegrity.cleanupOrphanTempFiles(musicDir, artDir)
         }
     }
 

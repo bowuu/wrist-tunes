@@ -7,9 +7,6 @@ import android.content.Intent
 import io.github.wristtunes.BuildConfig
 import io.github.wristtunes.WristTunesApp
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -22,9 +19,10 @@ class PackageReplacedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val appContext = context.applicationContext
+        val app = appContext as? WristTunesApp ?: return
         val pendingResult = goAsync()
 
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        app.container.appScope.launch {
             try {
                 // Clean up any orphaned WorkManager JobScheduler jobs / DB left over from <= v0.2.0.
                 try {
@@ -39,16 +37,13 @@ class PackageReplacedReceiver : BroadcastReceiver() {
                     // Best-effort legacy cleanup.
                 }
                 WristTunesSurfaceUpdater.requestAllUpdates(appContext, force = true)
-                val app = appContext as? WristTunesApp
-                val settingsRepo = app?.container?.settingsRepository
-                if (settingsRepo != null) {
-                    val settings = settingsRepo.settingsFlow.first()
-                    val cached = settings.cachedAvailableUpdate
-                    if (cached != null && !VersionComparator.isNewer(cached.tagName, BuildConfig.VERSION_NAME)) {
-                        settingsRepo.clearCachedAvailableUpdate()
-                    }
-                    app.container.appUpdater.syncBackgroundCheckSchedule(settings.autoCheckUpdates)
+                val settingsRepo = app.container.settingsRepository
+                val settings = settingsRepo.settingsFlow.first()
+                val cached = settings.cachedAvailableUpdate
+                if (cached != null && !VersionComparator.isNewer(cached.tagName, BuildConfig.VERSION_NAME)) {
+                    settingsRepo.clearCachedAvailableUpdate()
                 }
+                app.container.appUpdater.syncBackgroundCheckSchedule(settings.autoCheckUpdates)
             } finally {
                 pendingResult.finish()
             }

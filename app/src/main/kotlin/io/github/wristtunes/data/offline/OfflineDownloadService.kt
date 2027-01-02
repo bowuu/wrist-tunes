@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.github.wristtunes.MainActivity
@@ -304,6 +305,92 @@ class DownloadController internal constructor(
     }
 }
 
+/**
+ * Pure, JVM-testable helpers enforcing offline download integrity (exact byte-length verification,
+ * empty-file rejection, orphan temp cleanup) and Binder IPC notification throttling.
+ */
+internal object OfflineDownloadIntegrity {
+    fun isOrphanTempFile(fileName: String): Boolean =
+        fileName.endsWith(".part") || fileName.endsWith(".tmp")
+
+    fun isExistingFileUsable(file: File?): Boolean =
+        file != null && file.isFile && file.length() > 0L
+
+    fun validateCompletedBytes(copiedBytes: Long, expectedBytes: Long): Result<Long> {
+        if (copiedBytes <= 0L) {
+            return Result.failure(IOException("Downloaded file is empty (0 bytes)"))
+        }
+        if (expectedBytes > 0L && copiedBytes != expectedBytes) {
+            return Result.failure(
+                IOException("Download incomplete: received $copiedBytes of $expectedBytes bytes")
+            )
+        }
+        return Result.success(copiedBytes)
+    }
+
+    fun commitTempFile(
+        tempFile: File,
+        targetFile: File,
+        copiedBytes: Long,
+        expectedBytes: Long
+    ): Result<File> {
+        val validation = validateCompletedBytes(copiedBytes, expectedBytes)
+        if (validation.isFailure) {
+            tempFile.delete()
+            return Result.failure(validation.exceptionOrNull()!!)
+        }
+        if (!tempFile.exists() || tempFile.length() <= 0L) {
+            tempFile.delete()
+            return Result.failure(IOException("Temporary download file missing or empty"))
+        }
+        if (expectedBytes > 0L && tempFile.length() != expectedBytes) {
+            tempFile.delete()
+            return Result.failure(
+                IOException("Downloaded file size mismatch: ${tempFile.length()} of $expectedBytes bytes")
+            )
+        }
+        if (targetFile.exists()) {
+            targetFile.delete()
+        }
+        if (!tempFile.renameTo(targetFile)) {
+            tempFile.delete()
+            return Result.failure(IOException("Unable to finalize downloaded file"))
+        }
+        return Result.success(targetFile)
+    }
+
+    fun cleanupOrphanTempFiles(vararg directories: File): Int {
+        var deleted = 0
+        for (dir in directories) {
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && isOrphanTempFile(file.name) && file.delete()) {
+                    deleted++
+                }
+            }
+        }
+        return deleted
+    }
+}
+
+internal object DownloadNotificationThrottle {
+    const val MIN_INTERVAL_MS = 350L
+
+    fun shouldNotify(
+        percent: Int,
+        lastNotifiedPercent: Int,
+        nowElapsedMs: Long,
+        lastNotifiedElapsedMs: Long,
+        force: Boolean = false,
+        minIntervalMs: Long = MIN_INTERVAL_MS
+    ): Boolean {
+        if (force) return true
+        if (percent <= 0 || percent >= 100) return percent != lastNotifiedPercent
+        if (percent == lastNotifiedPercent) return false
+        if (lastNotifiedElapsedMs < 0L) return true
+        return (nowElapsedMs - lastNotifiedElapsedMs) >= minIntervalMs
+    }
+}
+
 private class BatchAbortDownloadException(message: String) : IllegalStateException(message)
 
 private data class DownloadedAudioFile(
@@ -414,6 +501,7 @@ class OfflineDownloadService : Service() {
                 val index = (state.completedCount + 1).coerceAtMost(total)
                 val trackLabel = "$index/$total: ${task.track.title}"
                 controller.updateProgress(runGeneration, task.track.title, 0f)
+                val initialNotifyMs = SystemClock.elapsedRealtime()
                 notificationManager.notify(
                     NOTIFICATION_ID,
                     buildNotification(trackLabel, 0, 100, indeterminate = false)
@@ -424,6 +512,7 @@ class OfflineDownloadService : Service() {
                         task = task,
                         runGeneration = runGeneration,
                         trackLabel = trackLabel,
+                        initialNotifyElapsedMs = initialNotifyMs,
                         wifiUnavailableThisRun = wifiUnavailableThisRun,
                         onWifiUnavailable = { wifiUnavailableThisRun = true }
                     )
@@ -472,6 +561,7 @@ class OfflineDownloadService : Service() {
         task: DownloadTask,
         runGeneration: Long,
         trackLabel: String,
+        initialNotifyElapsedMs: Long,
         wifiUnavailableThisRun: Boolean,
         onWifiUnavailable: () -> Unit
     ) {
@@ -482,7 +572,11 @@ class OfflineDownloadService : Service() {
         val existing = offlineRepository.getTrack(task.track.ratingKey)
         val existingFile = existing?.localFilePath?.let(::File)
 
-        if (existing != null && existingFile != null && existingFile.exists() && existingFile.length() > 0L) {
+        if (existing != null && existingFile != null && existingFile.exists() && !OfflineDownloadIntegrity.isExistingFileUsable(existingFile)) {
+            existingFile.delete()
+        }
+
+        if (existing != null && OfflineDownloadIntegrity.isExistingFileUsable(existingFile)) {
             val remoteRating = task.track.userRating?.takeIf { it.isFinite() && it > 0f }
             val entityToSave = if (existing.userRating == null && remoteRating != null) {
                 val hasPending = offlineRepository.getPendingRatings().any { it.ratingKey == existing.ratingKey }
@@ -577,6 +671,7 @@ class OfflineDownloadService : Service() {
                     primaryQuality = quality,
                     token = settings.activeToken,
                     trackLabel = trackLabel,
+                    initialNotifyElapsedMs = initialNotifyElapsedMs,
                     runGeneration = runGeneration
                 )
                 break
@@ -680,6 +775,7 @@ class OfflineDownloadService : Service() {
         primaryQuality: DownloadQuality,
         token: String,
         trackLabel: String,
+        initialNotifyElapsedMs: Long,
         runGeneration: Long
     ): DownloadedAudioFile {
         val primaryExt = OfflineFilePaths.sanitizeExtension(plan.fileExtension)
@@ -698,13 +794,19 @@ class OfflineDownloadService : Service() {
         val savedQuality = if (plan.isDirectPlay) DownloadQuality.ORIGINAL else primaryQuality
 
         // Zero-re-download promotion: copy directly from 64 MB SimpleCache when already fully cached.
-        if (streamCacheManager.tryPromoteToFile(primaryCacheKey, primaryTemp, primaryTarget)) {
+        if (streamCacheManager.tryPromoteToFile(primaryCacheKey, primaryTemp, primaryTarget) &&
+            OfflineDownloadIntegrity.isExistingFileUsable(primaryTarget)
+        ) {
             controller.updateProgress(runGeneration, track.title, 1f)
+            notificationManager.notify(
+                NOTIFICATION_ID,
+                buildNotification(trackLabel, 100, 100, indeterminate = false)
+            )
             return DownloadedAudioFile(primaryTarget, primaryExt, savedQuality, savedCodec, savedBitrate)
         }
 
         return try {
-            streamToFile(plan.primaryUrl, token, primaryTemp, primaryTarget, track.title, trackLabel, runGeneration)
+            streamToFile(plan.primaryUrl, token, primaryTemp, primaryTarget, track.title, trackLabel, initialNotifyElapsedMs, runGeneration)
             DownloadedAudioFile(primaryTarget, primaryExt, savedQuality, savedCodec, savedBitrate)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -726,7 +828,7 @@ class OfflineDownloadService : Service() {
                 )
                 val fbTemp = File(fbTarget.parentFile, "${fbTarget.name}.part")
                 try {
-                    streamToFile(transcodeFbUrl, token, fbTemp, fbTarget, track.title, trackLabel, runGeneration)
+                    streamToFile(transcodeFbUrl, token, fbTemp, fbTarget, track.title, trackLabel, SystemClock.elapsedRealtime(), runGeneration)
                     return DownloadedAudioFile(
                         file = fbTarget,
                         extension = transcodeFbExt,
@@ -758,7 +860,7 @@ class OfflineDownloadService : Service() {
                     directExt
                 )
                 val directTemp = File(directTarget.parentFile, "${directTarget.name}.part")
-                streamToFile(directFbUrl, token, directTemp, directTarget, track.title, trackLabel, runGeneration)
+                streamToFile(directFbUrl, token, directTemp, directTarget, track.title, trackLabel, SystemClock.elapsedRealtime(), runGeneration)
                 DownloadedAudioFile(
                     file = directTarget,
                     extension = directExt,
@@ -779,6 +881,7 @@ class OfflineDownloadService : Service() {
         targetFile: File,
         trackTitle: String,
         trackLabel: String,
+        initialNotifyElapsedMs: Long,
         runGeneration: Long
     ) {
         tempFile.delete()
@@ -803,14 +906,17 @@ class OfflineDownloadService : Service() {
                 throw CancellationException("Download cancelled")
             }
 
+            var expectedBytes = -1L
+            var copied = 0L
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     throw MediaServerApiException(response.code, "Download HTTP ${response.code}")
                 }
                 val body = response.body
-                val expectedBytes = body.contentLength()
-                var copied = 0L
+                expectedBytes = body.contentLength()
                 var lastReportedPct = -1
+                var lastNotifiedPct = 0
+                var lastNotifiedElapsedMs = initialNotifyElapsedMs
                 val buffer = ByteArray(16 * 1024)
 
                 body.byteStream().use { input ->
@@ -825,14 +931,26 @@ class OfflineDownloadService : Service() {
                             output.write(buffer, 0, read)
                             copied += read
                             if (expectedBytes > 0L) {
-                                val pct = ((copied * 100L) / expectedBytes).toInt().coerceIn(0, 100)
-                                if (pct != lastReportedPct && (pct == 100 || pct - lastReportedPct >= 4)) {
+                                // Emit 100% only after integrity verification and atomic rename succeed.
+                                val pct = ((copied * 100L) / expectedBytes).toInt().coerceIn(0, 99)
+                                if (pct != lastReportedPct && pct - lastReportedPct >= 4) {
                                     lastReportedPct = pct
                                     controller.updateProgress(runGeneration, trackTitle, pct / 100f)
-                                    notificationManager.notify(
-                                        NOTIFICATION_ID,
-                                        buildNotification(trackLabel, pct, 100, indeterminate = false)
-                                    )
+                                    val nowMs = SystemClock.elapsedRealtime()
+                                    if (DownloadNotificationThrottle.shouldNotify(
+                                            percent = pct,
+                                            lastNotifiedPercent = lastNotifiedPct,
+                                            nowElapsedMs = nowMs,
+                                            lastNotifiedElapsedMs = lastNotifiedElapsedMs
+                                        )
+                                    ) {
+                                        lastNotifiedPct = pct
+                                        lastNotifiedElapsedMs = nowMs
+                                        notificationManager.notify(
+                                            NOTIFICATION_ID,
+                                            buildNotification(trackLabel, pct, 100, indeterminate = false)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -841,11 +959,19 @@ class OfflineDownloadService : Service() {
                 }
             }
 
-            if (targetFile.exists()) {
-                targetFile.delete()
-            }
-            check(tempFile.renameTo(targetFile)) { "Unable to finalize downloaded file" }
+            val commitResult = OfflineDownloadIntegrity.commitTempFile(
+                tempFile = tempFile,
+                targetFile = targetFile,
+                copiedBytes = copied,
+                expectedBytes = expectedBytes
+            )
+            commitResult.exceptionOrNull()?.let { throw it }
             finalized = true
+            controller.updateProgress(runGeneration, trackTitle, 1f)
+            notificationManager.notify(
+                NOTIFICATION_ID,
+                buildNotification(trackLabel, 100, 100, indeterminate = false)
+            )
         } catch (ioe: IOException) {
             if (call.isCanceled() || controller.isCancelRequested(runGeneration) || !currentCoroutineContext().isActive) {
                 throw CancellationException("Download cancelled", ioe)
@@ -921,7 +1047,7 @@ class OfflineDownloadService : Service() {
                         output.fd.sync()
                     }
                 }
-                if (total == 0) return null
+                if (total == 0 || (declaredLen > 0L && total.toLong() != declaredLen)) return null
                 if (dest.exists()) dest.delete()
                 if (!temp.renameTo(dest)) return null
                 finalized = true

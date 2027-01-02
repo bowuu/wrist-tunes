@@ -5,12 +5,9 @@
         cleartextTrafficPermitted="true"
         tools:ignore="InsecureBaseConfiguration" />
 
-    <!-- Enforce TLS strictly for Plex cloud and GitHub self-update endpoints. -->
+    <!-- Enforce TLS strictly for Plex cloud endpoints. -->
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="true">plex.tv</domain>
         <domain includeSubdomains="true">clients.plex.tv</domain>
-        <domain includeSubdomains="true">api.github.com</domain>
-        <domain includeSubdomains="true">github.com</domain>
-        <domain includeSubdomains="true">objects.githubusercontent.com</domain>
     </domain-config>
 </network-security-config>

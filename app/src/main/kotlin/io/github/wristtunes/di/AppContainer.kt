@@ -175,97 +175,124 @@ class AppContainer(context: Context) {
             !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }.getOrDefault(false)
 
-    val authHeaderInterceptor = AuthHeaderInterceptor(
-        clientIdentifierProvider = { cachedAuth.clientId },
-        tokenProvider = { cachedAuth.token },
-        activeBaseUrlProvider = { cachedAuth.baseUrl },
-        allowedOriginsProvider = { cachedAuth.allowedOrigins }
-    )
+    val authHeaderInterceptor: AuthHeaderInterceptor by lazy {
+        AuthHeaderInterceptor(
+            clientIdentifierProvider = { cachedAuth.clientId },
+            tokenProvider = { cachedAuth.token },
+            activeBaseUrlProvider = { cachedAuth.baseUrl },
+            allowedOriginsProvider = { cachedAuth.allowedOrigins }
+        )
+    }
 
-    val wifiDataUsageEventListenerFactory: EventListener.Factory =
+    val wifiDataUsageEventListenerFactory: EventListener.Factory by lazy {
         dataUsageTracker.eventListenerFactory(
             fixedTransport = NetworkTransport.WIFI,
             transportProvider = ::resolveCurrentNetworkTransport
         )
+    }
 
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .addInterceptor(authHeaderInterceptor)
-        .addNetworkInterceptor(CrossOriginRedirectTokenGuard())
-        .eventListenerFactory(
-            dataUsageTracker.eventListenerFactory(
-                transportProvider = ::resolveCurrentNetworkTransport
+    val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .addInterceptor(authHeaderInterceptor)
+            .addNetworkInterceptor(CrossOriginRedirectTokenGuard())
+            .eventListenerFactory(
+                dataUsageTracker.eventListenerFactory(
+                    transportProvider = ::resolveCurrentNetworkTransport
+                )
             )
-        )
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .build()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
 
-    val mediaServerApi = MediaServerApi(httpClient = httpClient)
+    val mediaServerApi: MediaServerApi by lazy {
+        MediaServerApi(httpClient = httpClient)
+    }
 
     // Flavor-provided updater: `github` wires a separate unauthenticated GitHub client;
     // `play` provides a zero-network no-op updater.
-    val appUpdater: AppUpdater = createAppUpdater(
-        context = appContext,
-        settingsRepository = settingsRepository,
-        onBytesTransferred = { transport, bytes ->
-            dataUsageTracker.recordBytes(transport, bytes)
-        },
-        onDiagnosticEvent = { message ->
-            diagnosticsStore.record(DiagnosticTag.OTA, message)
-        },
-        onTransferComplete = {
-            appScope.launch {
-                try {
-                    dataUsageTracker.flush(force = true)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // Retried on next flush trigger.
+    val appUpdater: AppUpdater by lazy {
+        createAppUpdater(
+            context = appContext,
+            settingsRepository = settingsRepository,
+            onBytesTransferred = { transport, bytes ->
+                dataUsageTracker.recordBytes(transport, bytes)
+            },
+            onDiagnosticEvent = { message ->
+                diagnosticsStore.record(DiagnosticTag.OTA, message)
+            },
+            onTransferComplete = {
+                appScope.launch {
+                    try {
+                        dataUsageTracker.flush(force = true)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Retried on next flush trigger.
+                    }
                 }
             }
-        }
-    )
+        )
+    }
 
-    val authRepository = ServerAuthRepository(
-        api = mediaServerApi,
-        settingsRepository = settingsRepository,
-        ensureInitialized = ::ensureInitialized,
-        isCellularOnly = ::isCellularOnlyNetwork,
-        downloadedPlaylistKeysProvider = { offlineRepository.getDownloadedPlaylistKeys() }
-    )
+    val authRepository: ServerAuthRepository by lazy {
+        ServerAuthRepository(
+            api = mediaServerApi,
+            settingsRepository = settingsRepository,
+            ensureInitialized = ::ensureInitialized,
+            isCellularOnly = ::isCellularOnlyNetwork,
+            downloadedPlaylistKeysProvider = { offlineRepository.getDownloadedPlaylistKeys() }
+        )
+    }
 
-    val database = WristTunesDatabase.create(appContext)
+    val database: WristTunesDatabase by lazy {
+        WristTunesDatabase.create(appContext)
+    }
 
-    val offlineRepository = OfflineRepository(
-        context = appContext,
-        dao = database.offlineDao()
-    )
+    val offlineRepository: OfflineRepository by lazy {
+        OfflineRepository(
+            context = appContext,
+            dao = database.offlineDao()
+        )
+    }
 
-    val syncQueueManager = SyncQueueManager(
-        api = mediaServerApi,
-        authRepository = authRepository,
-        offlineRepository = offlineRepository
-    )
+    val syncQueueManager: SyncQueueManager by lazy {
+        SyncQueueManager(
+            api = mediaServerApi,
+            authRepository = authRepository,
+            offlineRepository = offlineRepository
+        )
+    }
 
-    val downloadController = DownloadController(context = appContext)
+    val downloadController: DownloadController by lazy {
+        DownloadController(context = appContext)
+    }
 
-    val audioRoutingGuard = AudioRoutingGuard(context = appContext)
+    val audioRoutingGuard: AudioRoutingGuard by lazy {
+        AudioRoutingGuard(context = appContext)
+    }
 
-    val sleepTimerController = SleepTimerController(scope = appScope)
+    val sleepTimerController: SleepTimerController by lazy {
+        SleepTimerController(scope = appScope)
+    }
 
     // Singleton process-wide 64 MB LRU Media3 SimpleCache shared by PlaybackService,
     // LTE lookahead pre-cacher, OfflineDownloadService promotion, and Settings UI.
-    val streamCacheManager = StreamCacheManager(
-        context = appContext,
-        okHttpClient = httpClient
-    )
+    val streamCacheManager: StreamCacheManager by lazy {
+        StreamCacheManager(
+            context = appContext,
+            okHttpClient = httpClient
+        )
+    }
 
-    val playbackController = PlaybackController(
-        context = appContext,
-        offlineRepository = offlineRepository,
-        settingsRepository = settingsRepository,
-        ensureInitialized = ::ensureInitialized,
-        diagnosticsStore = diagnosticsStore
-    )
+    val playbackController: PlaybackController by lazy {
+        PlaybackController(
+            context = appContext,
+            offlineRepository = offlineRepository,
+            settingsRepository = settingsRepository,
+            ensureInitialized = ::ensureInitialized,
+            diagnosticsStore = diagnosticsStore
+        )
+    }
 }

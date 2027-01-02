@@ -109,8 +109,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun supportsWearComposeAmbientMode(): Boolean =
-        Build.VERSION.SDK_INT >= 36 && runCatching {
+    private fun supportsWearComposeAmbientMode(): Boolean {
+        cachedSupportsWearAmbient?.let { return it }
+        val supported = Build.VERSION.SDK_INT >= 36 && runCatching {
             val sdkClass = Class.forName("com.google.wear.Sdk")
             val registryOwnerClass = Class.forName("com.google.wear.services.ambient.AmbientComponentState")
             val registryClass = Class.forName("com.google.wear.services.ambient.AmbientComponentState\$ActivityStateRegistry")
@@ -139,4 +140,12 @@ class MainActivity : ComponentActivity() {
 
             getWearManager.invoke(null, applicationContext, ambientManagerClass) != null
         }.getOrDefault(false)
+        cachedSupportsWearAmbient = supported
+        return supported
+    }
+
+    private companion object {
+        @Volatile
+        private var cachedSupportsWearAmbient: Boolean? = null
+    }
 }

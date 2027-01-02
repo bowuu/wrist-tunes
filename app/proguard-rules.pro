@@ -22,13 +22,6 @@
 -keepclasseswithmembers class io.github.wristtunes.data.model.SavedServer* {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class io.github.wristtunes.data.update.**$$serializer { *; }
--keepclassmembers class io.github.wristtunes.data.update.** {
-    *** Companion;
-}
--keepclasseswithmembers class io.github.wristtunes.data.update.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
 
 # Preserve Room database, entities, and migrations
 -keep class * extends androidx.room.RoomDatabase

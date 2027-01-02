@@ -8,7 +8,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.Icon
-import android.util.Log
 import androidx.core.graphics.createBitmap
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
@@ -106,40 +105,33 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         val snapshot = NowPlayingSnapshotHolder.get()
-        val live = app.container.playbackController.uiState.value
-        val settings = app.container.settingsRepository.settingsFlow.first()
-
         val title: String
         val artist: String
         val isPlaying: Boolean
 
-        when {
-            snapshot != null && snapshot.hasActiveItem && snapshot.title.isNotBlank() -> {
-                title = snapshot.title
-                artist = snapshot.artist
-                isPlaying = snapshot.isPlaying
-            }
-            live.hasActiveItem && live.title.isNotBlank() -> {
+        if (snapshot != null && snapshot.hasActiveItem && snapshot.title.isNotBlank()) {
+            title = snapshot.title
+            artist = snapshot.artist
+            isPlaying = snapshot.isPlaying
+        } else {
+            val live = app.container.playbackController.uiState.value
+            if (live.hasActiveItem && live.title.isNotBlank()) {
                 title = live.title
                 artist = live.artist
                 isPlaying = live.isPlaying
-            }
-            settings.lastPlayedTitle.isNotBlank() -> {
-                title = settings.lastPlayedTitle
-                artist = settings.lastPlayedArtist
-                isPlaying = false
-            }
-            else -> {
-                title = "WristTunes"
-                artist = ""
-                isPlaying = false
+            } else {
+                val settings = app.container.settingsRepository.settingsFlow.first()
+                if (settings.lastPlayedTitle.isNotBlank()) {
+                    title = settings.lastPlayedTitle
+                    artist = settings.lastPlayedArtist
+                    isPlaying = false
+                } else {
+                    title = "WristTunes"
+                    artist = ""
+                    isPlaying = false
+                }
             }
         }
-
-        Log.d(
-            TAG,
-            "onComplicationRequest type=${request.complicationType} playing=$isPlaying title=$title"
-        )
 
         val tapIntent = Intent(this, MainActivity::class.java).apply {
             action = PlaybackService.ACTION_OPEN_PLAYER
@@ -238,7 +230,6 @@ class NowPlayingComplicationService : SuspendingComplicationDataSourceService() 
     }
 
     companion object {
-        private const val TAG = "WristTunesComplication"
         private const val REQUEST_CODE_OPEN_PLAYER = 3001
         private const val ICON_BITMAP_SIZE_PX = 64
         const val PLAY_ICON_COLOR_HEX = 0xFF4ADE80.toInt()

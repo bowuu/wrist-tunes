@@ -67,7 +67,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.wear.compose.foundation.hierarchicalFocusGroup
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
@@ -93,6 +95,7 @@ import io.github.wristtunes.ui.util.QueueScrollDirection
 import io.github.wristtunes.ui.util.QueueScrollHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -112,7 +115,7 @@ internal fun UpNextQueuePage(
     shuffleEnabled: Boolean = false,
     repeatMode: Int = Player.REPEAT_MODE_OFF,
     isCurrentDownloaded: Boolean = false,
-    sleepTimerState: SleepTimerState = SleepTimerState(),
+    sleepTimerStateFlow: StateFlow<SleepTimerState>? = null,
     onToggleShuffle: (() -> Unit)? = null,
     onCycleRepeat: (() -> Unit)? = null,
     onOpenSleepTimer: (() -> Unit)? = null,
@@ -617,54 +620,16 @@ internal fun UpNextQueuePage(
                                     )
                                 }
 
-                                Box(
-                                    modifier = Modifier
-                                        .size(circleSize)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (sleepTimerState.isActive) WristTunesPalette.PrimaryContainer
-                                            else WristTunesPalette.SurfaceElevated
-                                        )
-                                        .then(
-                                            if (sleepTimerState.isActive) {
-                                                Modifier.border(
-                                                    width = 1.5.dp,
-                                                    color = WristTunesPalette.Primary,
-                                                    shape = CircleShape
-                                                )
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                        .clickable(role = Role.Button) {
-                                            performWatchHaptic(view, isAmbient)
-                                            onOpenSleepTimer()
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Bedtime,
-                                        contentDescription = "Sleep timer: ${sleepTimerState.formattedBadge()}",
-                                        tint = if (sleepTimerState.isActive) {
-                                            WristTunesPalette.Primary
-                                        } else {
-                                            WristTunesPalette.OnSurface
-                                        },
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-
-                            if (sleepTimerState.isActive) {
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = "Sleep: ${sleepTimerState.formattedBadge()}",
-                                    style = MaterialTheme.typography.bodyExtraSmall,
-                                    color = WristTunesPalette.Primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                SleepTimerQuickButton(
+                                    sleepTimerStateFlow = sleepTimerStateFlow,
+                                    circleSize = circleSize,
+                                    isAmbient = isAmbient,
+                                    view = view,
+                                    onOpenSleepTimer = onOpenSleepTimer
                                 )
                             }
+
+                            SleepTimerActiveLabel(sleepTimerStateFlow = sleepTimerStateFlow)
                         }
                     }
                 }
@@ -791,6 +756,75 @@ internal fun UpNextQueuePage(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SleepTimerQuickButton(
+    sleepTimerStateFlow: StateFlow<SleepTimerState>?,
+    circleSize: Dp,
+    isAmbient: Boolean,
+    view: android.view.View,
+    onOpenSleepTimer: () -> Unit
+) {
+    val sleepTimerState = if (sleepTimerStateFlow != null) {
+        sleepTimerStateFlow.collectAsStateWithLifecycle().value
+    } else {
+        SleepTimerState()
+    }
+    Box(
+        modifier = Modifier
+            .size(circleSize)
+            .clip(CircleShape)
+            .background(
+                if (sleepTimerState.isActive) WristTunesPalette.PrimaryContainer
+                else WristTunesPalette.SurfaceElevated
+            )
+            .then(
+                if (sleepTimerState.isActive) {
+                    Modifier.border(
+                        width = 1.5.dp,
+                        color = WristTunesPalette.Primary,
+                        shape = CircleShape
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(role = Role.Button) {
+                performWatchHaptic(view, isAmbient)
+                onOpenSleepTimer()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Bedtime,
+            contentDescription = "Sleep timer: ${sleepTimerState.formattedBadge()}",
+            tint = if (sleepTimerState.isActive) {
+                WristTunesPalette.Primary
+            } else {
+                WristTunesPalette.OnSurface
+            },
+            modifier = Modifier.size(19.dp)
+        )
+    }
+}
+
+@Composable
+private fun SleepTimerActiveLabel(
+    sleepTimerStateFlow: StateFlow<SleepTimerState>?
+) {
+    if (sleepTimerStateFlow == null) return
+    val sleepTimerState by sleepTimerStateFlow.collectAsStateWithLifecycle()
+    if (sleepTimerState.isActive) {
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = "Sleep: ${sleepTimerState.formattedBadge()}",
+            style = MaterialTheme.typography.bodyExtraSmall,
+            color = WristTunesPalette.Primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

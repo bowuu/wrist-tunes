@@ -7,7 +7,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 
 enum class SleepTimerPreset(
     val label: String,
@@ -38,7 +41,7 @@ data class SleepTimerState(
             val totalSeconds = ((remainingMs.coerceAtLeast(0L) + 999L) / 1000L)
             val minutes = totalSeconds / 60L
             val seconds = totalSeconds % 60L
-            return "%d:%02d".format(minutes, seconds)
+            return "%d:%02d".format(Locale.US, minutes, seconds)
         }
     }
 }
@@ -87,7 +90,15 @@ class SleepTimerController(
                             break
                         }
                         _state.value = SleepTimerState(preset = preset, remainingMs = remaining)
-                        delay(minOf(tickIntervalMs, remaining).coerceAtLeast(50L))
+                        if (_state.subscriptionCount.value > 0) {
+                            delay(minOf(tickIntervalMs, remaining).coerceAtLeast(50L))
+                        } else {
+                            // Sleep until expiry when no UI observer is subscribed; wake immediately
+                            // if an observer attaches so 1-second countdown emissions resume cleanly.
+                            withTimeoutOrNull(remaining.coerceAtLeast(1L)) {
+                                _state.subscriptionCount.first { it > 0 }
+                            }
+                        }
                     }
                 }
             }

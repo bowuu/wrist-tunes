@@ -47,11 +47,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
@@ -77,6 +76,7 @@ import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.ui.state.OfflineStorageUiState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.FormatUtils
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Compact 1-to-2-flick Settings hub organized into logical Wear OS sub-screens.
@@ -378,7 +378,7 @@ fun SettingsScreen(
 @Composable
 fun PlaybackSettingsScreen(
     settings: AppSettings,
-    sleepTimerState: SleepTimerState,
+    sleepTimerStateFlow: StateFlow<SleepTimerState>,
     onOpenStreamQuality: () -> Unit,
     onOpenDownloadQuality: () -> Unit,
     onToggleLoudnessLeveling: () -> Unit,
@@ -595,12 +595,7 @@ fun PlaybackSettingsScreen(
                         )
                     },
                     secondaryLabel = {
-                        Text(
-                            text = sleepTimerState.formattedBadge(),
-                            style = ListRowMetrics.SubtitleStyle,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        SleepTimerStatusSubtitle(sleepTimerStateFlow = sleepTimerStateFlow)
                     },
                     icon = {
                         Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
@@ -1076,38 +1071,27 @@ fun AppUpdatesScreen(
                 )
             }
 
-            if (updateState is UpdateState.RequiresPermission) {
-                item(key = "perm_help") {
-                    UpdateHelperCard(
-                        title = "Allow Self-Updates",
-                        body = "Run once via ADB:",
-                        command = "adb shell appops set io.github.wristtunes REQUEST_INSTALL_PACKAGES allow",
+            if (shouldShowUpdateHelpCard(updateState)) {
+                item(key = "update_help") {
+                    UpdateHelpCardSlot(
+                        updateState = updateState,
                         modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
                     )
                 }
             }
 
-            if (updateState is UpdateState.Error) {
+            if (updateState is UpdateState.Error && !updateState.isSignatureMismatch) {
                 item(key = "error_help") {
-                    if (updateState.isSignatureMismatch) {
-                        UpdateHelperCard(
-                            title = "Key Mismatch",
-                            body = "Uninstall once, then install:",
-                            command = "adb install -r wrist-tunes-vX.Y.Z.apk",
-                            modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
-                        )
-                    } else {
-                        Text(
-                            text = updateState.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WristTunesPalette.Error,
-                            textAlign = TextAlign.Center,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+                    Text(
+                        text = updateState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WristTunesPalette.Error,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
             }
 
@@ -1531,50 +1515,14 @@ private fun RelayAlertCard(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun UpdateHelperCard(
-    title: String,
-    body: String,
-    command: String,
-    modifier: Modifier = Modifier
+private fun SleepTimerStatusSubtitle(
+    sleepTimerStateFlow: StateFlow<SleepTimerState>
 ) {
-    Column(
-        modifier = modifier
-            .background(WristTunesPalette.SurfaceElevated, RoundedCornerShape(16.dp))
-            .border(
-                1.dp,
-                WristTunesPalette.Primary.copy(alpha = 0.5f),
-                RoundedCornerShape(16.dp)
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = WristTunesPalette.Primary,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodyExtraSmall,
-            color = WristTunesPalette.OnSurfaceMuted,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = command,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            lineHeight = 13.sp,
-            color = WristTunesPalette.OnSurface,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
+    val sleepTimerState by sleepTimerStateFlow.collectAsStateWithLifecycle()
+    Text(
+        text = sleepTimerState.formattedBadge(),
+        style = ListRowMetrics.SubtitleStyle,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
 }

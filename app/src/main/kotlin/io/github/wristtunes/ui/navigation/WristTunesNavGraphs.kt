@@ -422,7 +422,6 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val queueItems by viewModel.queueState.collectAsStateWithLifecycle()
         val currentQueueIndex by viewModel.currentQueueIndex.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
-        val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
         val hasActiveOverlay = hasActiveOverlayProvider()
         val ambientDetails = LocalAmbientModeManager.current?.currentAmbientMode as? AmbientMode.Ambient
         val isAmbient = ambientDetails != null
@@ -444,7 +443,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             shuffleEnabled = playbackState.shuffleEnabled,
             repeatMode = playbackState.repeatMode,
             isCurrentDownloaded = playbackState.ratingKey in downloadedKeys || playbackState.isOfflineTrack,
-            sleepTimerState = sleepTimerState,
+            sleepTimerStateFlow = viewModel.sleepTimerState,
             onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
             onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
             onOpenSleepTimer = onOpenSleepTimer,
@@ -762,7 +761,6 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val isAuthInitialized by viewModel.isAuthInitialized.collectAsStateWithLifecycle()
         val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
-        val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
         val settings by viewModel.settings.collectAsStateWithLifecycle()
         val playerBackgroundMode = settings.playerBackgroundMode
         val progressRingStyle = settings.progressRingStyle
@@ -787,7 +785,7 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             downloadedKeys = downloadedKeys,
             isCurrentDownloaded = playbackState.ratingKey in downloadedKeys || playbackState.isOfflineTrack,
             currentRatingState = TrackRatingState.fromUserRating(effectiveRating),
-            sleepTimerState = sleepTimerState,
+            sleepTimerStateFlow = viewModel.sleepTimerState,
             audioRoutingGuard = viewModel.audioRoutingGuard,
             backgroundMode = playerBackgroundMode,
             progressRingStyle = progressRingStyle,
@@ -880,10 +878,9 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
 
     composable(Routes.SETTINGS_PLAYBACK) {
         val settings by viewModel.settings.collectAsStateWithLifecycle()
-        val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
         PlaybackSettingsScreen(
             settings = settings,
-            sleepTimerState = sleepTimerState,
+            sleepTimerStateFlow = viewModel.sleepTimerState,
             onOpenStreamQuality = { navController.navigate(Routes.STREAM_QUALITY) },
             onOpenDownloadQuality = { navController.navigate(Routes.DOWNLOAD_QUALITY) },
             onToggleLoudnessLeveling = { viewModel.toggleLoudnessLeveling() },
