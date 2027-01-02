@@ -239,10 +239,10 @@ fun WalkLogExportScreen(
         }
     }
 
-    val qrCardSize = if (isCompactRound) 70.dp else 80.dp
+    val qrCardSize = if (isCompactRound) 64.dp else 80.dp
     val qrInnerPadding = 3.dp
-    val qrTopPadding = if (isCompactRound) 36.dp else 40.dp
-    val qrBottomPadding = if (isCompactRound) 18.dp else 20.dp
+    val qrTopPadding = 44.dp
+    val qrBottomPadding = if (isCompactRound) 14.dp else 20.dp
     val urlFontSize = if (isCompactRound) 8.sp else 9.5.sp
     val urlLineHeight = if (isCompactRound) 10.sp else 12.sp
 

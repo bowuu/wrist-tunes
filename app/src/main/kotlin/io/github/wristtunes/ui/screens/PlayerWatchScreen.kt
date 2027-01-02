@@ -362,6 +362,7 @@ private fun NowPlayingPage(
 
     ScreenScaffold(
         scrollState = fixedScrollState,
+        scrollIndicator = {},
         timeText = { TimeText(backgroundColor = Color.Transparent) }
     ) {
         BoxWithConstraints(

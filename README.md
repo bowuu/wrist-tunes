@@ -6,16 +6,16 @@ A standalone, native Wear OS music client and offline sync player compatible wit
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
 <p align="center">
-  <img src="docs/screenshots/home.png" width="156" alt="Material 3 Expressive Home screen with offline count" />
+  <img src="docs/screenshots/home.png" width="156" alt="Material 3 Expressive Home screen with Coral default accent and color-coded navigation pills" />
   <img src="docs/screenshots/playlist.png" width="156" alt="Compact 4-circle Playlist detail header with first track visible" />
-  <img src="docs/screenshots/player.png" width="156" alt="Now Playing screen with Autumn Orange Wave Ring and queue icon" />
-  <img src="docs/screenshots/player_ambient.png" width="156" alt="Now Playing screen in Ambient Glow mode showing early-second Wave Ring progress" />
+  <img src="docs/screenshots/player.png" width="156" alt="Now Playing screen with Coral symmetric 12-cycle Wave Ring and tightened bottom controls" />
+  <img src="docs/screenshots/player_ambient.png" width="156" alt="Now Playing screen in Ambient Glow mode showing early-second Coral Wave Ring progress" />
 </p>
 <p align="center">
   <img src="docs/screenshots/queue.png" width="156" alt="Up Next queue with stacked position header and 4 quick-control buttons" />
   <img src="docs/screenshots/settings.png" width="156" alt="Material 3 Expressive Settings hub with live summaries" />
   <img src="docs/screenshots/backgrounds.png" width="156" alt="Player Background radio picker with OLED Black, Ambient Glow, and Album Art" />
-  <img src="docs/screenshots/diagnostics.png" width="156" alt="Diagnostics and Data screen showing connection status and metrics" />
+  <img src="docs/screenshots/diagnostics.png" width="156" alt="Diagnostics App and Cache card showing Direct Cache usage and Share Walk Log QR button" />
 </p>
 
 ## Key Features
@@ -33,10 +33,10 @@ A standalone, native Wear OS music client and offline sync player compatible wit
 
 **Requirements:** Wear OS 3+ round watch (`minSdk 30`, `targetSdk 36`) and a Plex Media Server.
 
-1. Download the latest signed APK (e.g., `wrist-tunes-v1.2.2.apk`) from [GitHub Releases](https://github.com/bowuu/wrist-tunes/releases/latest).
+1. Download the latest signed APK (e.g., `wrist-tunes-v1.2.3.apk`) from [GitHub Releases](https://github.com/bowuu/wrist-tunes/releases/latest).
 2. Enable **Developer options → ADB / Wireless debugging** on the watch, connect, and install:
    ```bash
-   adb install -r wrist-tunes-v1.2.2.apk
+   adb install -r wrist-tunes-v1.2.3.apk
    adb shell appops set io.github.wristtunes REQUEST_INSTALL_PACKAGES allow
    ```
    *(The one-time `appops` grant enables in-app updates under **Settings → App Updates** on Wear OS.)*
