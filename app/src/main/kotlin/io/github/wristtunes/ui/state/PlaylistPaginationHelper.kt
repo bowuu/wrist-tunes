@@ -4,7 +4,24 @@ import io.github.wristtunes.data.api.TrackPage
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.playback.WatchQueuePolicy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlin.random.Random
+
+enum class RandomSliceSource(val label: String) {
+    LOCAL("local"),
+    SERVER_RANDOM("server random"),
+    PARALLEL_SLICES("parallel slices"),
+    FALLBACK("fallback")
+}
+
+data class RandomSliceResult(
+    val tracks: List<MediaTrack>,
+    val source: RandomSliceSource
+)
 
 /**
  * Pure pagination helpers shared by playlist browsing, bounded watch-safe Play/Shuffle queuing,
@@ -101,17 +118,36 @@ object PlaylistPaginationHelper {
     /**
      * Builds a truly randomized, watch-safe playlist slice capped at [maxSize] tracks WITHOUT
      * ever fetching all pages of a 1,261- or 20,000-track playlist:
-     * - If `totalSize <= maxSize`, keeps all tracks intact and shuffles them.
+     * - If `totalSize <= maxSize`, keeps all tracks intact and shuffles them (skipping network if
+     *   already loaded in [referenceTracks]).
      * - Otherwise tries one `sort=random` request of size [maxSize]; if the server ignores
-     *   `sort=random`, falls back to stratified disjoint random page slices totaling [maxSize].
+     *   `sort=random`, falls back to parallel stratified disjoint random page slices totaling
+     *   at most [maxSize] with deduplication by `ratingKey`.
      */
     suspend fun fetchBoundedRandomSlice(
         totalSize: Int?,
         referenceTracks: List<MediaTrack>,
         maxSize: Int = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE,
         random: Random = Random.Default,
+        sliceDispatcher: CoroutineDispatcher = Dispatchers.IO,
         fetchPage: suspend (start: Int, size: Int, sort: String?) -> TrackPage
-    ): List<MediaTrack> {
+    ): List<MediaTrack> = fetchBoundedRandomSliceWithMeta(
+        totalSize = totalSize,
+        referenceTracks = referenceTracks,
+        maxSize = maxSize,
+        random = random,
+        sliceDispatcher = sliceDispatcher,
+        fetchPage = fetchPage
+    ).tracks
+
+    suspend fun fetchBoundedRandomSliceWithMeta(
+        totalSize: Int?,
+        referenceTracks: List<MediaTrack>,
+        maxSize: Int = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE,
+        random: Random = Random.Default,
+        sliceDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        fetchPage: suspend (start: Int, size: Int, sort: String?) -> TrackPage
+    ): RandomSliceResult {
         val safeMax = maxSize.coerceAtLeast(1)
         if (totalSize != null && totalSize <= safeMax) {
             val complete = if (referenceTracks.size >= totalSize) {
@@ -119,7 +155,10 @@ object PlaylistPaginationHelper {
             } else {
                 fetchPage(0, totalSize, null).tracks.ifEmpty { referenceTracks }
             }
-            return complete.take(safeMax).shuffled(random)
+            return RandomSliceResult(
+                tracks = complete.distinctBy { it.ratingKey }.take(safeMax).shuffled(random),
+                source = RandomSliceSource.LOCAL
+            )
         }
 
         val sortedPage = runCatchingCancellable { fetchPage(0, safeMax, "random") }.getOrNull()
@@ -128,7 +167,10 @@ object PlaylistPaginationHelper {
             sortedPage.tracks.isNotEmpty() &&
             !isServerIgnoringSort(referenceKeys, sortedPage.tracks)
         if (sortedUsable) {
-            return sortedPage.tracks.take(safeMax).shuffled(random)
+            return RandomSliceResult(
+                tracks = sortedPage.tracks.distinctBy { it.ratingKey }.take(safeMax).shuffled(random),
+                source = RandomSliceSource.SERVER_RANDOM
+            )
         }
 
         val effectiveTotal = sortedPage?.totalSize ?: totalSize
@@ -138,21 +180,38 @@ object PlaylistPaginationHelper {
                 maxSize = safeMax,
                 random = random
             )
+            val pages = coroutineScope {
+                windows.map { (start, size) ->
+                    async(sliceDispatcher) {
+                        runCatchingCancellable { fetchPage(start, size, null) }.getOrNull()
+                    }
+                }.awaitAll()
+            }
+            val seen = HashSet<String>(safeMax * 2)
             val sampled = ArrayList<MediaTrack>(safeMax)
-            for ((start, size) in windows) {
+            for (page in pages) {
+                if (page == null || page.tracks.isEmpty()) continue
+                for (track in page.tracks) {
+                    if (sampled.size >= safeMax) break
+                    if (seen.add(track.ratingKey)) {
+                        sampled.add(track)
+                    }
+                }
                 if (sampled.size >= safeMax) break
-                val page = runCatchingCancellable { fetchPage(start, size, null) }.getOrNull() ?: continue
-                if (page.tracks.isEmpty()) continue
-                val allow = (safeMax - sampled.size).coerceAtLeast(0)
-                sampled.addAll(page.tracks.take(allow))
             }
             if (sampled.isNotEmpty()) {
-                return sampled.take(safeMax).shuffled(random)
+                return RandomSliceResult(
+                    tracks = sampled.shuffled(random),
+                    source = RandomSliceSource.PARALLEL_SLICES
+                )
             }
         }
 
         val fallback = sortedPage?.tracks?.takeIf { it.isNotEmpty() } ?: referenceTracks
-        return WatchQueuePolicy.capShuffledSample(fallback, safeMax, random)
+        return RandomSliceResult(
+            tracks = WatchQueuePolicy.capShuffledSample(fallback.distinctBy { it.ratingKey }, safeMax, random),
+            source = RandomSliceSource.FALLBACK
+        )
     }
 
     /**

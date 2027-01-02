@@ -13,10 +13,13 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.AppSettings
+import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateDownloadTransportPolicy
 import io.github.wristtunes.data.update.UpdateState
+import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.net.SocketTimeoutException
 import io.github.wristtunes.data.offline.OfflineCollectionEntity
@@ -1164,6 +1167,237 @@ class PlaybackReliabilityAndFeaturesTest {
                 hasNextItem = false,
                 nextItemIndex = 0,
                 currentItemIndex = 0
+            )
+        )
+    }
+
+    @Test
+    fun `stream quality queue rebuilder transitions direct to 192k to 128k to direct and preserves offline tracks`() {
+        val baseUrl = "https://host.example.test:32400"
+        val remoteTrack = MediaTrack(
+            ratingKey = "42",
+            title = "Night Walk",
+            artist = "Fictional Artist",
+            album = "Fictional Album",
+            durationMs = 240_000L,
+            partKey = "/library/parts/42/file.mp3",
+            container = "mp3",
+            audioCodec = "mp3",
+            bitrateKbps = 320
+        )
+
+        // Offline local tracks must never be rebuilt.
+        assertNull(
+            StreamQualityQueueRebuilder.planItemRebuild(
+                track = remoteTrack,
+                isOffline = true,
+                uriScheme = "file",
+                baseUrl = baseUrl,
+                newQuality = StreamQuality.EFFICIENT,
+                clientIdentifier = "watch-1",
+                isActiveItem = true,
+                effectivePositionMs = 45_400L,
+                sessionId = "s-off"
+            )
+        )
+        assertNull(
+            StreamQualityQueueRebuilder.planItemRebuild(
+                track = remoteTrack,
+                isOffline = false,
+                uriScheme = "file",
+                baseUrl = baseUrl,
+                newQuality = StreamQuality.HIGH,
+                clientIdentifier = "watch-1",
+                isActiveItem = false,
+                effectivePositionMs = 0L,
+                sessionId = "s-off2"
+            )
+        )
+
+        // Direct (Original) -> 192 kbps Opus (active at 45.4s sets offset=45, seek=0).
+        val to192 = StreamQualityQueueRebuilder.planItemRebuild(
+            track = remoteTrack,
+            isOffline = false,
+            uriScheme = "https",
+            baseUrl = baseUrl,
+            newQuality = StreamQuality.HIGH,
+            clientIdentifier = "watch-1",
+            isActiveItem = true,
+            effectivePositionMs = 45_400L,
+            sessionId = "s-192"
+        )!!
+        assertFalse(to192.isDirectPlay)
+        assertEquals("OPUS 192", to192.formatBadge)
+        assertEquals(45_000L, to192.streamOffsetMs)
+        assertEquals(0L, to192.playerSeekMs)
+        assertTrue(to192.url.contains("/music/:/transcode/universal/start.ogg"))
+        assertTrue(to192.url.contains("maxAudioBitrate=192"))
+        assertTrue(to192.url.contains("offset=45"))
+        assertTrue(to192.cacheKey.endsWith("_HIGH"))
+        assertFalse(to192.url.contains("X-Plex-Token"))
+
+        // 192 kbps Opus -> 128 kbps Opus (active keeps offset=45, seek=0, updates badge & cacheKey).
+        val to128 = StreamQualityQueueRebuilder.planItemRebuild(
+            track = remoteTrack,
+            isOffline = false,
+            uriScheme = "https",
+            baseUrl = baseUrl,
+            newQuality = StreamQuality.EFFICIENT,
+            clientIdentifier = "watch-1",
+            isActiveItem = true,
+            effectivePositionMs = 45_400L,
+            sessionId = "s-128"
+        )!!
+        assertFalse(to128.isDirectPlay)
+        assertEquals("OPUS 128", to128.formatBadge)
+        assertEquals(45_000L, to128.streamOffsetMs)
+        assertEquals(0L, to128.playerSeekMs)
+        assertTrue(to128.url.contains("maxAudioBitrate=128"))
+        assertTrue(to128.url.contains("offset=45"))
+        assertTrue(to128.cacheKey.endsWith("_EFFICIENT"))
+
+        // 128 kbps Opus -> Direct (Original): clears stale offset and seeks directly to 45.4s.
+        val backToDirect = StreamQualityQueueRebuilder.planItemRebuild(
+            track = remoteTrack,
+            isOffline = false,
+            uriScheme = "https",
+            baseUrl = baseUrl,
+            newQuality = StreamQuality.ORIGINAL,
+            clientIdentifier = "watch-1",
+            isActiveItem = true,
+            effectivePositionMs = 45_400L,
+            sessionId = "s-dir"
+        )!!
+        assertTrue(backToDirect.isDirectPlay)
+        assertEquals("DIRECT MP3", backToDirect.formatBadge)
+        assertEquals(0L, backToDirect.streamOffsetMs)
+        assertEquals(45_400L, backToDirect.playerSeekMs)
+        assertEquals("$baseUrl/library/parts/42/file.mp3", backToDirect.url)
+        assertFalse(backToDirect.url.contains("offset="))
+        assertTrue(backToDirect.cacheKey.endsWith("_ORIGINAL"))
+
+        // Non-active queued items always start at offset=0 / seek=0.
+        val nextItem128 = StreamQualityQueueRebuilder.planItemRebuild(
+            track = remoteTrack,
+            isOffline = false,
+            uriScheme = "https",
+            baseUrl = baseUrl,
+            newQuality = StreamQuality.EFFICIENT,
+            clientIdentifier = "watch-1",
+            isActiveItem = false,
+            effectivePositionMs = 0L,
+            sessionId = "s-next"
+        )!!
+        assertEquals(0L, nextItem128.streamOffsetMs)
+        assertEquals(0L, nextItem128.playerSeekMs)
+        assertFalse(nextItem128.url.contains("offset="))
+    }
+
+    @Test
+    fun `playback error stale guard suppresses superseded track errors during rapid skipping`() {
+        val trackATranscode = "https://host.example.test:32400/music/:/transcode/universal/start.ogg?path=%2Flibrary%2Fmetadata%2F101&session=s1"
+        val trackBTranscode = "https://host.example.test:32400/music/:/transcode/universal/start.ogg?path=%2Flibrary%2Fmetadata%2F202&session=s2"
+        val trackADirect = "https://host.example.test:32400/library/parts/101/file.flac"
+        val trackBDirect = "https://host.example.test:32400/library/parts/202/file.flac"
+        val trackBDirectOtherHost = "https://other.example.test:32400/library/parts/202/file.flac"
+
+        assertTrue(
+            PlaybackErrorStaleGuard.isStaleError(
+                currentMediaId = "202",
+                currentMediaUri = trackBTranscode,
+                failedDataSpecUri = trackATranscode,
+                causes = listOf(IOException("reset"))
+            )
+        )
+        assertTrue(
+            PlaybackErrorStaleGuard.isStaleError(
+                currentMediaId = "202",
+                currentMediaUri = trackBDirect,
+                failedDataSpecUri = trackADirect,
+                causes = listOf(IOException("reset"))
+            )
+        )
+        assertTrue(
+            PlaybackErrorStaleGuard.isStaleError(
+                currentMediaId = "202",
+                currentMediaUri = trackBDirect,
+                failedDataSpecUri = trackBDirect,
+                causes = listOf(IOException("reset")),
+                samePlayerErrorReference = false
+            )
+        )
+        assertTrue(
+            PlaybackErrorStaleGuard.isStaleError(
+                currentMediaId = "202",
+                currentMediaUri = trackBDirect,
+                failedDataSpecUri = trackBDirect,
+                causes = listOf(CancellationException("aborted"))
+            )
+        )
+        // Genuine error for current track (including redirected host with same part path) is NOT stale.
+        assertFalse(
+            PlaybackErrorStaleGuard.isStaleError(
+                currentMediaId = "202",
+                currentMediaUri = trackBDirect,
+                failedDataSpecUri = trackBDirectOtherHost,
+                causes = listOf(IOException("reset"))
+            )
+        )
+        assertFalse(
+            PlaybackErrorStaleGuard.isStaleError(
+                currentMediaId = "202",
+                currentMediaUri = trackBTranscode,
+                failedDataSpecUri = trackBTranscode,
+                causes = listOf(IOException("reset"))
+            )
+        )
+    }
+
+    @Test
+    fun `offline error decision policy avoids false offline wait when any usable network signal is online`() {
+        assertEquals(
+            NetworkErrorAction.RETRY_ONLINE,
+            OfflineErrorDecisionPolicy.decide(
+                hasActiveNetwork = true,
+                hasValidatedInternet = true,
+                hasRetryableNetwork = false,
+                hasLivePlatformRetryableNetwork = false
+            )
+        )
+        assertEquals(
+            NetworkErrorAction.RETRY_ONLINE,
+            OfflineErrorDecisionPolicy.decide(
+                hasActiveNetwork = true,
+                hasValidatedInternet = false,
+                hasRetryableNetwork = true,
+                hasLivePlatformRetryableNetwork = false
+            )
+        )
+        assertEquals(
+            NetworkErrorAction.RETRY_ONLINE,
+            OfflineErrorDecisionPolicy.decide(
+                hasActiveNetwork = false,
+                hasValidatedInternet = false,
+                hasRetryableNetwork = false,
+                hasLivePlatformRetryableNetwork = true
+            )
+        )
+        assertEquals(
+            NetworkErrorAction.ENTER_OFFLINE_WAIT,
+            OfflineErrorDecisionPolicy.decide(
+                hasActiveNetwork = false,
+                hasValidatedInternet = false,
+                hasRetryableNetwork = false,
+                hasLivePlatformRetryableNetwork = false
+            )
+        )
+        assertEquals(
+            NetworkErrorAction.ENTER_OFFLINE_WAIT,
+            OfflineErrorDecisionPolicy.decide(
+                hasActiveNetwork = true,
+                hasValidatedInternet = false,
+                hasRetryableNetwork = false,
+                hasLivePlatformRetryableNetwork = false
             )
         )
     }

@@ -4,34 +4,41 @@ import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.api.EndpointType
 import io.github.wristtunes.data.network.DataUsageSnapshot
 import io.github.wristtunes.data.network.NetworkTransport
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackDiagnosticsStoreTest {
 
     @Test
-    fun `ring buffer caps at 120 entries and exposes newest-first and chronological views`() {
+    fun `ring buffer caps at 200 entries and exposes newest-first and chronological views`() {
         var now = 1_000L
         val store = PlaybackDiagnosticsStore(clockMs = { now })
 
-        repeat(150) { idx ->
+        repeat(230) { idx ->
             now = 1_000L + idx * 100L
             store.record(DiagnosticTag.NET, "event-$idx")
         }
 
         val newestFirst = store.recentEvents.value
-        assertEquals(120, newestFirst.size)
-        assertEquals("event-149", newestFirst.first().message)
+        assertEquals(200, newestFirst.size)
+        assertEquals("event-229", newestFirst.first().message)
         assertEquals("event-30", newestFirst.last().message)
-        assertEquals(1_000L + 149 * 100L, newestFirst.first().timestampMs)
+        assertEquals(1_000L + 229 * 100L, newestFirst.first().timestampMs)
         assertEquals(1_000L + 30 * 100L, newestFirst.last().timestampMs)
 
         val chronological = store.eventsChronological()
-        assertEquals(120, chronological.size)
+        assertEquals(200, chronological.size)
         assertEquals("event-30", chronological.first().message)
-        assertEquals("event-149", chronological.last().message)
+        assertEquals("event-229", chronological.last().message)
     }
 
     @Test
@@ -102,7 +109,35 @@ class PlaybackDiagnosticsStoreTest {
             "Retry failed (no connection)",
             DiagnosticEventFormatter.toDisplayMessage(
                 DiagnosticTag.ERR,
-                "direct_offset_retry ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"
+                "direct_offset_retry ERROR_CODE_IO_NETWORK_CONNECTION_FAILED (BT, online=true)"
+            )
+        )
+        assertEquals(
+            "Low power: sleeping (3 flaps)",
+            DiagnosticEventFormatter.toDisplayMessage(
+                DiagnosticTag.OFFLOAD,
+                "Offload: Sleeping (collapsed 3 flaps)"
+            )
+        )
+        assertEquals(
+            "Stream quality: Original -> 192 kbps Opus (rebuilt 5 tracks)",
+            DiagnosticEventFormatter.toDisplayMessage(
+                DiagnosticTag.CFG,
+                "Stream quality: Original -> 192 kbps Opus (rebuilt 5 tracks)"
+            )
+        )
+        assertEquals(
+            "Shuffle loaded 100 tracks in 1.2s (parallel slices)",
+            DiagnosticEventFormatter.toDisplayMessage(
+                DiagnosticTag.QUEUE,
+                "Shuffle loaded 100 tracks in 1.2s (parallel slices)"
+            )
+        )
+        assertEquals(
+            "req=192k Opus Transcode OPUS 192k 48kHz 2ch",
+            DiagnosticEventFormatter.toDisplayMessage(
+                DiagnosticTag.TRACK,
+                "req=192k Opus Transcode OPUS 192k 48kHz 2ch"
             )
         )
         assertEquals(
@@ -144,13 +179,23 @@ class PlaybackDiagnosticsStoreTest {
             streamCacheBytes = 0L,
             pendingScrobbleCount = 2,
             pendingRatingCount = 1,
-            chronologicalEvents = store.eventsChronological()
+            chronologicalEvents = store.eventsChronological(),
+            activeStream = ActiveStreamInfo(
+                requestedQualityLabel = "Original",
+                playbackSource = "Direct",
+                codec = "MP3",
+                bitrateKbps = 320,
+                sampleRateHz = 44_100,
+                channelCount = 2,
+                cacheStatus = "Cached"
+            )
         )
 
         assertTrue(report.contains("App Version: v1.1.5 (1010501)"))
         assertTrue(report.contains("Transport: Wi-Fi"))
         assertTrue(report.contains("Server: Direct (https://direct.example.test:32400)"))
         assertTrue(report.contains("Stream Quality: 128 kbps Opus"))
+        assertTrue(report.contains("Active Stream: Direct · MP3 · 320 kbps · 44.1 kHz (Cached)"))
         assertTrue(report.contains("Low Power Setting: On"))
         assertTrue(report.contains("Low Power State: Sleeping"))
         assertTrue(report.contains("Direct Cache: 0 B / 64.0 MB (Direct Play only)"))
@@ -199,20 +244,124 @@ class PlaybackDiagnosticsStoreTest {
         assertEquals("Sleeping", AudioOffloadRuntimeState.SLEEPING_OFFLOAD.label)
         assertEquals("Software", AudioOffloadRuntimeState.SOFTWARE.label)
 
+        var nowMs = 2_000L
+        val debouncedStore = PlaybackDiagnosticsStore(clockMs = { nowMs })
+        debouncedStore.updateAudioOffloadState(AudioOffloadRuntimeState.ACTIVE_DSP, logTransition = true)
+        debouncedStore.updateAudioOffloadState(AudioOffloadRuntimeState.ACTIVE_DSP, logTransition = true) // duplicate skipped
+        nowMs = 2_005L
+        debouncedStore.updateAudioOffloadState(AudioOffloadRuntimeState.SLEEPING_OFFLOAD, logTransition = true) // sub-2s flap suppressed
+        nowMs = 2_010L
+        debouncedStore.updateAudioOffloadState(AudioOffloadRuntimeState.ACTIVE_DSP, logTransition = true) // flapped back
+        nowMs = 5_000L
+        debouncedStore.updateAudioOffloadState(AudioOffloadRuntimeState.SLEEPING_OFFLOAD, logTransition = true)
+        debouncedStore.updateAudioOffloadState(AudioOffloadRuntimeState.OFF_BY_SETTING, logTransition = false)
+
+        assertEquals(AudioOffloadRuntimeState.OFF_BY_SETTING, debouncedStore.audioOffloadRuntimeState.value)
+        assertEquals(2, debouncedStore.recentEvents.value.size)
+        assertEquals(DiagnosticTag.OFFLOAD, debouncedStore.recentEvents.value[0].tag)
+        assertEquals("Offload: Sleeping (collapsed 2 flaps)", debouncedStore.recentEvents.value[0].message)
+        assertEquals("Low power: sleeping (2 flaps)", debouncedStore.recentEvents.value[0].displayMessage)
+        assertEquals("Offload: Active", debouncedStore.recentEvents.value[1].message)
+        assertEquals("Low power: active", debouncedStore.recentEvents.value[1].displayMessage)
+
+        debouncedStore.updateTransport(NetworkTransport.BLUETOOTH)
+        assertEquals(NetworkTransport.BLUETOOTH, debouncedStore.activeTransport.value)
+    }
+
+    @Test
+    fun `offload single shot debounce collapses rapid flaps and logs sustained transition`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        var nowMs = 1_000L
+        val store = PlaybackDiagnosticsStore(
+            clockMs = { nowMs },
+            offloadDebounceMs = 2_000L,
+            offloadScope = scope
+        )
+
         store.updateAudioOffloadState(AudioOffloadRuntimeState.ACTIVE_DSP, logTransition = true)
-        store.updateAudioOffloadState(AudioOffloadRuntimeState.ACTIVE_DSP, logTransition = true) // duplicate skipped
+        assertEquals(1, store.recentEvents.value.size)
+        assertEquals("Offload: Active", store.recentEvents.value.first().message)
+
+        // Rapid Standby <-> Sleeping flaps 1ms apart must update live UI state without spamming logs.
+        nowMs += 1L
         store.updateAudioOffloadState(AudioOffloadRuntimeState.SLEEPING_OFFLOAD, logTransition = true)
-        store.updateAudioOffloadState(AudioOffloadRuntimeState.OFF_BY_SETTING, logTransition = false)
+        assertEquals(AudioOffloadRuntimeState.SLEEPING_OFFLOAD, store.audioOffloadRuntimeState.value)
+        nowMs += 1L
+        store.updateAudioOffloadState(AudioOffloadRuntimeState.ACTIVE_DSP, logTransition = true)
+        advanceTimeBy(3_000L)
+        runCurrent()
+        assertEquals(1, store.recentEvents.value.size)
 
-        assertEquals(AudioOffloadRuntimeState.OFF_BY_SETTING, store.audioOffloadRuntimeState.value)
+        // Sustained transition for >= 2s logs once with collapsed flap count.
+        nowMs += 3_000L
+        store.updateAudioOffloadState(AudioOffloadRuntimeState.SLEEPING_OFFLOAD, logTransition = true)
+        advanceTimeBy(1_999L)
+        runCurrent()
+        assertEquals(1, store.recentEvents.value.size)
+        advanceTimeBy(1L)
+        runCurrent()
         assertEquals(2, store.recentEvents.value.size)
-        assertEquals(DiagnosticTag.OFFLOAD, store.recentEvents.value[0].tag)
-        assertEquals("Offload: Sleeping", store.recentEvents.value[0].message)
-        assertEquals("Low power: sleeping", store.recentEvents.value[0].displayMessage)
-        assertEquals("Offload: Active", store.recentEvents.value[1].message)
-        assertEquals("Low power: active", store.recentEvents.value[1].displayMessage)
+        assertEquals("Offload: Sleeping (collapsed 1 flap)", store.recentEvents.value.first().message)
+    }
 
-        store.updateTransport(NetworkTransport.BLUETOOTH)
-        assertEquals(NetworkTransport.BLUETOOTH, store.activeTransport.value)
+    @Test
+    fun `stream telemetry formatter handles idle direct transcode offline and redacts tokens`() {
+        assertEquals("Idle", StreamTelemetryFormatter.formatHeaderSummary(null))
+        assertEquals("Idle", StreamTelemetryFormatter.formatHeaderSummary(ActiveStreamInfo()))
+        assertEquals(
+            "Direct · MP3 · 320 kbps · 44.1 kHz (Cached)",
+            StreamTelemetryFormatter.formatHeaderSummary(
+                ActiveStreamInfo(
+                    requestedQualityLabel = "Original",
+                    playbackSource = "Direct",
+                    codec = "MP3",
+                    bitrateKbps = 320,
+                    sampleRateHz = 44_100,
+                    channelCount = 2,
+                    cacheStatus = "Cached"
+                )
+            )
+        )
+        assertEquals(
+            "Transcode · OPUS · 192 kbps · 48 kHz (offset 45s)",
+            StreamTelemetryFormatter.formatHeaderSummary(
+                ActiveStreamInfo(
+                    requestedQualityLabel = "192k Opus",
+                    playbackSource = "Transcode",
+                    codec = "OPUS",
+                    bitrateKbps = 192,
+                    sampleRateHz = 48_000,
+                    channelCount = 2,
+                    offsetSeconds = 45L
+                )
+            )
+        )
+        assertEquals(
+            "req=192k Opus Transcode OPUS 192k 48kHz 2ch offset=45s",
+            StreamTelemetryFormatter.formatTrackEvent(
+                ActiveStreamInfo(
+                    requestedQualityLabel = "192k Opus",
+                    playbackSource = "Transcode",
+                    codec = "OPUS",
+                    bitrateKbps = 192,
+                    sampleRateHz = 48_000,
+                    channelCount = 2,
+                    offsetSeconds = 45L
+                )
+            )
+        )
+        assertEquals("OPUS", StreamTelemetryFormatter.formatMimeToCodec("audio/opus"))
+        assertEquals("MP3", StreamTelemetryFormatter.formatMimeToCodec("audio/mpeg"))
+        assertEquals("AAC", StreamTelemetryFormatter.formatMimeToCodec("audio/mp4a-latm"))
+        assertEquals("FLAC", StreamTelemetryFormatter.formatMimeToCodec("audio/flac"))
+        val redacted = StreamTelemetryFormatter.formatTrackEvent(
+            ActiveStreamInfo(
+                requestedQualityLabel = "Original",
+                playbackSource = "Direct?X-Plex-Token=SECRET999",
+                codec = "FLAC"
+            )
+        )
+        assertFalse(redacted.contains("SECRET999"))
     }
 }

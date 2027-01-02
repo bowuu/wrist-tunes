@@ -17,6 +17,9 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -25,8 +28,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * - Binds strictly to the provided private RFC1918 Wi-Fi IPv4 address (or loopback in tests).
  * - Serves `GET /log/<nonce>` as a tiny, self-contained dark-mode HTML page with a 1-tap
- *   copy button (Clipboard API + hidden-textarea `execCommand('copy')` fallback for LAN HTTP)
- *   and HTML-escaped `<pre>` viewer, plus `GET /log/<nonce>/raw` as `text/plain; charset=utf-8`.
+ *   copy button (Clipboard API + hidden-textarea `execCommand('copy')` fallback for LAN HTTP),
+ *   a **Download `.txt`** button hitting `GET /log/<nonce>/download` with
+ *   `Content-Disposition: attachment; filename="wristtunes-walk-log-YYYYMMDD-HHMM.txt"`,
+ *   HTML-escaped `<pre>` viewer, and `GET /log/<nonce>/raw` as `text/plain; charset=utf-8`.
  * - Rejects every other method/path with `404 Not Found`.
  * - Auto-stops after [timeoutMs] (default 3 minutes) via kernel `SO_TIMEOUT` (zero polling wakeups)
  *   and immediately on [close].
@@ -36,16 +41,21 @@ class WalkLogExportServer(
     payload: String,
     private val nonce: String = generateNonce(),
     timeoutMs: Long = AUTO_STOP_MS,
+    exportedAtMs: Long = System.currentTimeMillis(),
     private val onExpired: () -> Unit = {}
 ) : Closeable {
 
     private val expectedPath = "/log/$nonce"
     private val expectedRawPath = "$expectedPath/raw"
+    private val expectedDownloadPath = "$expectedPath/download"
+    val downloadFileName: String = formatDownloadFileName(exportedAtMs)
     private val rawPayloadBytes = payload.toByteArray(StandardCharsets.UTF_8)
     private val cspNonce = generateNonce(CSP_NONCE_LENGTH)
     private val htmlPayloadBytes = renderHtmlPage(
         payload = payload,
         rawPath = expectedRawPath,
+        downloadPath = expectedDownloadPath,
+        downloadFileName = downloadFileName,
         cspNonce = cspNonce
     ).toByteArray(StandardCharsets.UTF_8)
     private val closed = AtomicBoolean(false)
@@ -125,6 +135,16 @@ class WalkLogExportServer(
                         body = rawPayloadBytes
                     )
                 }
+                method == "GET" && path == expectedDownloadPath -> {
+                    writeResponse(
+                        out = out,
+                        statusLine = "HTTP/1.1 200 OK",
+                        contentType = "text/plain; charset=utf-8",
+                        contentSecurityPolicy = STRICT_PLAIN_CSP,
+                        body = rawPayloadBytes,
+                        contentDisposition = "attachment; filename=\"$downloadFileName\""
+                    )
+                }
                 else -> {
                     writeResponse(
                         out = out,
@@ -180,11 +200,15 @@ class WalkLogExportServer(
         statusLine: String,
         contentType: String,
         contentSecurityPolicy: String,
-        body: ByteArray
+        body: ByteArray,
+        contentDisposition: String? = null
     ) {
         val headers = buildString {
             append(statusLine).append("\r\n")
             append("Content-Type: ").append(contentType).append("\r\n")
+            if (!contentDisposition.isNullOrBlank()) {
+                append("Content-Disposition: ").append(contentDisposition).append("\r\n")
+            }
             append("Content-Length: ").append(body.size).append("\r\n")
             append("Cache-Control: no-store\r\n")
             append("X-Content-Type-Options: nosniff\r\n")
@@ -245,15 +269,24 @@ class WalkLogExportServer(
             }
         }
 
+        internal fun formatDownloadFileName(exportedAtMs: Long): String {
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(exportedAtMs))
+            return "wristtunes-walk-log-$stamp.txt"
+        }
+
         internal fun renderHtmlPage(
             payload: String,
             rawPath: String,
+            downloadPath: String,
+            downloadFileName: String,
             cspNonce: String
         ): String {
             val escapedLog = escapeHtml(payload)
             val escapedRawPath = escapeHtml(rawPath)
+            val escapedDownloadPath = escapeHtml(downloadPath)
+            val escapedFileName = escapeHtml(downloadFileName)
             val escapedNonce = escapeHtml(cspNonce)
-            return buildString(escapedLog.length + 2_200) {
+            return buildString(escapedLog.length + 2_500) {
                 append("<!doctype html>")
                 append("<html lang=\"en\"><head><meta charset=\"utf-8\">")
                 append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
@@ -268,13 +301,13 @@ class WalkLogExportServer(
                 append("h1{margin:0;font-size:18px;font-weight:700;letter-spacing:-0.01em;}")
                 append(".badge{font-size:12px;color:#9eaab8;}")
                 append(".actions{display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap;}")
-                append("button,.raw{border:0;border-radius:12px;padding:12px 18px;font-size:15px;")
+                append("button,.download,.raw{border:0;border-radius:12px;padding:12px 18px;font-size:15px;")
                 append("font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;")
                 append("align-items:center;justify-content:center;line-height:1.1;}")
                 append("button{background:#ff7a00;color:#2e1200;min-width:152px;transition:background .15s;}")
                 append("button:active{transform:scale(0.98);}")
                 append("button.copied{background:#2ecc71;color:#042914;}")
-                append(".raw{background:#1b232c;color:#f3f6fa;border:1px solid #333d49;}")
+                append(".download,.raw{background:#1b232c;color:#f3f6fa;border:1px solid #333d49;}")
                 append(".note{margin:0 0 10px;font-size:12px;color:#9eaab8;}")
                 append("pre{margin:0;padding:14px;background:#10151a;border:1px solid #26303c;")
                 append("border-radius:14px;overflow:auto;max-height:70vh;white-space:pre-wrap;")
@@ -285,6 +318,8 @@ class WalkLogExportServer(
                 append("<span class=\"badge\">LAN only · Sanitized</span></div>")
                 append("<div class=\"actions\">")
                 append("<button type=\"button\" id=\"copyBtn\">Copy Walk Log</button>")
+                append("<a class=\"download\" href=\"").append(escapedDownloadPath)
+                append("\" download=\"").append(escapedFileName).append("\">Download .txt</a>")
                 append("<a class=\"raw\" href=\"").append(escapedRawPath).append("\">Raw Text</a>")
                 append("</div>")
                 append("<p class=\"note\">Auth tokens and query strings are automatically stripped.</p>")

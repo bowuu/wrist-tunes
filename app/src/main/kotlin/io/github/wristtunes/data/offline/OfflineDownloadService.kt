@@ -28,6 +28,7 @@ import io.github.wristtunes.data.network.WifiNetworkLease
 import io.github.wristtunes.data.repository.ServerAuthRepository
 import io.github.wristtunes.playback.StreamCacheKeys
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
+import io.github.wristtunes.ui.state.UserErrorSanitizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -432,13 +433,14 @@ class OfflineDownloadService : Service() {
                 } catch (abort: BatchAbortDownloadException) {
                     controller.abortBatchWithError(
                         runGeneration = runGeneration,
-                        error = abort.message ?: "Downloads paused"
+                        error = UserErrorSanitizer.sanitizeThrowable(abort, "Downloads paused")
+                            ?: "Downloads paused"
                     )
                     break
                 } catch (e: Exception) {
                     controller.markTaskFinished(
                         runGeneration = runGeneration,
-                        error = e.message ?: "Download failed"
+                        error = UserErrorSanitizer.sanitizeThrowable(e, "Download failed")
                     )
                 } finally {
                     controller.markTaskDequeuedKeyDone(task, runGeneration)

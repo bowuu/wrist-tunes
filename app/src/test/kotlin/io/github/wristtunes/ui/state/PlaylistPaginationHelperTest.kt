@@ -3,11 +3,15 @@ package io.github.wristtunes.ui.state
 import io.github.wristtunes.data.api.TrackPage
 import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.playback.WatchQueuePolicy
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 class PlaylistPaginationHelperTest {
@@ -186,8 +190,8 @@ class PlaylistPaginationHelperTest {
     fun `fetchBoundedRandomSlice falls back to stratified disjoint slices when sort=random is ignored`() = runTest {
         for (total in listOf(1_261, 20_000)) {
             val reference = (0 until 50).map(::fakeTrack)
-            val requests = mutableListOf<Triple<Int, Int, String?>>()
-            var totalFetched = 0
+            val requests = Collections.synchronizedList(mutableListOf<Triple<Int, Int, String?>>())
+            val totalFetched = AtomicInteger(0)
             val result = PlaylistPaginationHelper.fetchBoundedRandomSlice(
                 totalSize = total,
                 referenceTracks = reference,
@@ -199,14 +203,14 @@ class PlaylistPaginationHelperTest {
                     // Simulate PMS ignoring sort=random and returning items 0..99 in order.
                     (0 until size).map(::fakeTrack)
                 } else {
-                    totalFetched += size
+                    totalFetched.addAndGet(size)
                     (start until (start + size).coerceAtMost(total)).map(::fakeTrack)
                 }
                 TrackPage(tracks = slice, totalSize = total, offset = start)
             }
             // 1 ignored random probe + 5 stratified slices of 20 = 100 tracks sampled uniformly.
             assertEquals(6, requests.size)
-            assertEquals(100, totalFetched)
+            assertEquals(100, totalFetched.get())
             assertEquals(WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE, result.size)
             assertEquals(100, result.map { it.ratingKey }.toSet().size)
             // Confirm slices span across the entire playlist rather than just the start.
@@ -233,5 +237,46 @@ class PlaylistPaginationHelperTest {
         assertEquals(1, calls)
         assertEquals(60, tail.size)
         assertEquals(100, loadedAfterStart.size + tail.size)
+    }
+
+    @Test
+    fun `fetchBoundedRandomSliceWithMeta runs stratified slices in parallel deduplicates and caps at 100`() = runTest {
+        val total = 1_500
+        val reference = (0 until 50).map(::fakeTrack)
+        val inFlight = AtomicInteger(0)
+        val maxConcurrent = AtomicInteger(0)
+        val allStarted = CompletableDeferred<Unit>()
+        val startedSlices = AtomicInteger(0)
+
+        val result = PlaylistPaginationHelper.fetchBoundedRandomSliceWithMeta(
+            totalSize = total,
+            referenceTracks = reference,
+            maxSize = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE,
+            random = Random(42),
+            sliceDispatcher = Dispatchers.IO
+        ) { start, size, sort ->
+            if (sort == "random") {
+                TrackPage(tracks = (0 until size).map(::fakeTrack), totalSize = total, offset = 0)
+            } else {
+                val nowActive = inFlight.incrementAndGet()
+                maxConcurrent.accumulateAndGet(nowActive, ::maxOf)
+                if (startedSlices.incrementAndGet() >= 5) {
+                    allStarted.complete(Unit)
+                }
+                allStarted.await()
+                inFlight.decrementAndGet()
+                // Inject intentional overlapping duplicate keys across slices to verify deduplication.
+                val tracks = (0 until size).map { i ->
+                    if (i < 3) fakeTrack(9999 + i) else fakeTrack((start + i) % total)
+                }
+                TrackPage(tracks = tracks, totalSize = total, offset = start)
+            }
+        }
+
+        assertEquals(RandomSliceSource.PARALLEL_SLICES, result.source)
+        assertTrue("Expected parallel execution (>=2 concurrent slices), got ${maxConcurrent.get()}", maxConcurrent.get() >= 2)
+        assertEquals(result.tracks.map { it.ratingKey }.toSet().size, result.tracks.size)
+        assertTrue("Expected <= 100 unique tracks, got ${result.tracks.size}", result.tracks.size <= WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE)
+        assertTrue(result.tracks.size >= 85)
     }
 }

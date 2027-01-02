@@ -5,8 +5,11 @@ import io.github.wristtunes.data.model.MediaTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.UnknownHostException
+import java.util.Collections
 
 class CancellationSafetyTest {
 
@@ -31,8 +34,8 @@ class CancellationSafetyTest {
     }
 
     @Test
-    fun `fetchBoundedRandomSlice stops stratified fallback loop immediately on CancellationException`() = runTest {
-        val calls = mutableListOf<String>()
+    fun `fetchBoundedRandomSlice stops stratified fallback immediately on CancellationException`() = runTest {
+        val calls = Collections.synchronizedList(mutableListOf<String>())
         val refTracks = (1..20).map { MediaTrack(ratingKey = "t$it", title = "Track $it", artist = "A", album = "Al") }
 
         val thrown = runCatching {
@@ -43,7 +46,7 @@ class CancellationSafetyTest {
             ) { start, size, sort ->
                 calls.add("$start:$size:${sort ?: "none"}")
                 if (sort == "random") {
-                    // Simulate server ignoring sort=random so stratified fallback begins.
+                    // Simulate server ignoring sort=random so parallel stratified fallback begins.
                     TrackPage(tracks = refTracks, offset = 0, totalSize = 500)
                 } else {
                     throw CancellationException("cancelled during stratified slice")
@@ -52,8 +55,21 @@ class CancellationSafetyTest {
         }.exceptionOrNull()
 
         assertTrue("Expected CancellationException, got $thrown", thrown is CancellationException)
-        assertEquals("Should stop after first cancelled slice", 2, calls.size)
+        assertTrue("Expected random probe plus at least one slice call", calls.size >= 2)
         assertEquals("0:100:random", calls[0])
+    }
+
+    @Test
+    fun `user error sanitizer suppresses CancellationException obfuscated names and internal messages`() {
+        assertNull(UserErrorSanitizer.sanitizeThrowable(CancellationException("nj4 cancelled"), "Playback failed"))
+        assertNull(UserErrorSanitizer.sanitizeThrowable(IllegalStateException("wrapped", CancellationException("cancelled")), "Playback failed"))
+        assertNull(UserErrorSanitizer.sanitizeMessage("nj4 cancelled", fallback = null))
+        assertNull(UserErrorSanitizer.sanitizeMessage("StandaloneCoroutine was cancelled", fallback = null))
+        assertNull(UserErrorSanitizer.sanitizeMessage("Cancelled", fallback = null))
+        assertEquals("Playback failed", UserErrorSanitizer.sanitizeMessage("nj4 cancelled", fallback = "Playback failed"))
+        assertEquals("Playback failed", UserErrorSanitizer.sanitizeMessage("kotlinx.coroutines.JobCancellationException", fallback = "Playback failed"))
+        assertEquals("Can't reach server", UserErrorSanitizer.sanitizeThrowable(UnknownHostException("offline"), "Playback failed"))
+        assertEquals("No tracks found", UserErrorSanitizer.sanitizeMessage("No tracks found", fallback = null))
     }
 
     @Test

@@ -42,8 +42,10 @@ import io.github.wristtunes.data.repository.ServerSelectionResult
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
 import io.github.wristtunes.data.update.VersionComparator
+import io.github.wristtunes.playback.ActiveStreamInfo
 import io.github.wristtunes.playback.AudioOffloadRuntimeState
 import io.github.wristtunes.playback.DiagnosticEvent
+import io.github.wristtunes.playback.DiagnosticTag
 import io.github.wristtunes.playback.PlaybackUiState
 import io.github.wristtunes.playback.QueueItemUi
 import io.github.wristtunes.playback.SleepTimerPreset
@@ -65,6 +67,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class WristTunesViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -134,6 +137,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     val streamCacheUsedBytes: StateFlow<Long> = streamCacheManager.usedBytes
 
     val activeTransport: StateFlow<NetworkTransport> = container.diagnosticsStore.activeTransport
+    val activeStream: StateFlow<ActiveStreamInfo?> = container.diagnosticsStore.activeStream
     val audioOffloadRuntimeState: StateFlow<AudioOffloadRuntimeState> =
         container.diagnosticsStore.audioOffloadRuntimeState
     val recentDiagnosticEvents: StateFlow<List<DiagnosticEvent>> =
@@ -242,6 +246,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _loadingCollectionAction = MutableStateFlow<CollectionLoadingAction?>(null)
+    val loadingCollectionAction: StateFlow<CollectionLoadingAction?> =
+        _loadingCollectionAction.asStateFlow()
+    private var collectionActionToken: Long = 0L
+
     private var pinPollingJob: Job? = null
     private var playlistsJob: Job? = null
     private var recentAlbumsJob: Job? = null
@@ -270,6 +279,44 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     } catch (t: Throwable) {
         Result.failure(t)
     }
+    private fun emitToast(raw: String?) {
+        val clean = UserErrorSanitizer.sanitizeMessage(raw, fallback = null) ?: return
+        _toastMessage.value = clean
+    }
+
+    private fun emitErrorToast(throwable: Throwable?, fallback: String) {
+        val clean = UserErrorSanitizer.sanitizeThrowable(throwable, fallback) ?: return
+        _toastMessage.value = clean
+    }
+
+    private fun formatElapsedDuration(startNanos: Long): String {
+        val elapsedMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+        return if (elapsedMs >= 1_000L) {
+            String.format(Locale.US, "%.1fs", elapsedMs / 1000.0)
+        } else {
+            "${elapsedMs}ms"
+        }
+    }
+
+    private fun beginCollectionAction(
+        collectionId: String,
+        action: CollectionActionType
+    ): Long? {
+        val target = CollectionLoadingAction(collectionId = collectionId, action = action)
+        if (_loadingCollectionAction.value == target) {
+            return null
+        }
+        val token = ++collectionActionToken
+        _loadingCollectionAction.value = target
+        return token
+    }
+
+    private fun finishCollectionAction(token: Long) {
+        if (collectionActionToken == token) {
+            _loadingCollectionAction.value = null
+        }
+    }
+
     private val offlineDownloadCoordinator = OfflineDownloadCoordinator(
         scope = viewModelScope,
         ensureInitialized = container::ensureInitialized,
@@ -281,7 +328,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         isOnWifi = ::isOnWifiNetwork,
         isOnCellular = ::isOnCellularNetwork,
         onPromptLteDownload = { _pendingLteDownload.value = it },
-        onToast = { _toastMessage.value = it }
+        onToast = ::emitToast
     )
     private val radioStationResolver = RadioStationResolver(
         api = api,
@@ -406,7 +453,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             _authState.value = AuthUiState.RequestingPin
             val pinResult = authRepository.requestPin()
             val challenge = pinResult.getOrElse { err ->
-                _authState.value = AuthUiState.Error(err.message ?: "Unable to request code.")
+                val msg = UserErrorSanitizer.sanitizeThrowable(err, "Unable to request code.")
+                    ?: return@launch
+                _authState.value = AuthUiState.Error(msg)
                 return@launch
             }
             collectPinPoll(challenge)
@@ -476,7 +525,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 _toastMessage.value = "Connected"
                 onSuccess()
             }.onFailure { err ->
-                _manualAuthMessage.value = err.message ?: "Connection failed"
+                _manualAuthMessage.value = UserErrorSanitizer.sanitizeThrowable(err, "Connection failed")
             }
         }
     }
@@ -521,7 +570,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 _toastMessage.value = "Connected to ${server.name}"
                 onConnected()
             }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Unreachable"
+                emitErrorToast(err, "Unreachable")
             }
         }
     }
@@ -542,8 +591,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     _musicSectionsState.value = UiLoadState.Loaded(sections)
                 }
                 .onFailure { err ->
-                    if (err is kotlinx.coroutines.CancellationException) throw err
-                    _musicSectionsState.value = UiLoadState.Error(err.message ?: "Failed to load libraries")
+                    val msg = UserErrorSanitizer.sanitizeThrowable(err, "Failed to load libraries")
+                        ?: return@onFailure
+                    _musicSectionsState.value = UiLoadState.Error(msg)
                 }
         }
     }
@@ -599,7 +649,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
                 .onFailure { err ->
-                    _toastMessage.value = err.message ?: "Refresh failed"
+                    emitErrorToast(err, "Refresh failed")
                 }
         }
     }
@@ -684,7 +734,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         playlistsJob?.cancel()
         playlistsJob = viewModelScope.launch {
             _playlistsState.value = UiLoadState.Loading
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     api.getPlaylists(url, token)
                 }
@@ -694,8 +744,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     _playlistsState.value = UiLoadState.Loaded(it)
                 }
                 .onFailure {
-                    if (it is kotlinx.coroutines.CancellationException) throw it
-                    _playlistsState.value = UiLoadState.Error(it.message ?: "Failed to load")
+                    val msg = UserErrorSanitizer.sanitizeThrowable(it, "Failed to load")
+                        ?: return@onFailure
+                    _playlistsState.value = UiLoadState.Error(msg)
                 }
         }
     }
@@ -721,7 +772,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         recentAlbumsJob?.cancel()
         recentAlbumsJob = viewModelScope.launch {
             _recentAlbumsState.value = UiLoadState.Loading
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     val sectionId = effectiveSection ?: ensureMusicSectionId(current, url, token)
                     sectionId to api.getRecentlyAddedAlbums(url, token, sectionId)
@@ -730,8 +781,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 recentAlbumsCacheKey = "${settings.value.activeBaseUrl}|$sectionId"
                 _recentAlbumsState.value = UiLoadState.Loaded(albums)
             }.onFailure {
-                if (it is kotlinx.coroutines.CancellationException) throw it
-                _recentAlbumsState.value = UiLoadState.Error(it.message ?: "Failed to load")
+                val msg = UserErrorSanitizer.sanitizeThrowable(it, "Failed to load")
+                    ?: return@onFailure
+                _recentAlbumsState.value = UiLoadState.Error(msg)
             }
         }
     }
@@ -757,7 +809,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         artistsJob?.cancel()
         artistsJob = viewModelScope.launch {
             _artistsState.value = UiLoadState.Loading
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     val sectionId = effectiveSection ?: ensureMusicSectionId(current, url, token)
                     sectionId to api.getArtists(url, token, sectionId)
@@ -766,8 +818,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 artistsCacheKey = "${settings.value.activeBaseUrl}|$sectionId"
                 _artistsState.value = UiLoadState.Loaded(artists)
             }.onFailure {
-                if (it is kotlinx.coroutines.CancellationException) throw it
-                _artistsState.value = UiLoadState.Error(it.message ?: "Failed to load")
+                val msg = UserErrorSanitizer.sanitizeThrowable(it, "Failed to load")
+                    ?: return@onFailure
+                _artistsState.value = UiLoadState.Error(msg)
             }
         }
     }
@@ -785,7 +838,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         artistAlbumsJob?.cancel()
         artistAlbumsJob = viewModelScope.launch {
             _artistAlbumsState.value = UiLoadState.Loading
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     api.getArtistAlbums(url, token, artistKey)
                 }
@@ -793,8 +846,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 artistAlbumsCacheKey = key
                 _artistAlbumsState.value = UiLoadState.Loaded(it)
             }.onFailure {
-                if (it is kotlinx.coroutines.CancellationException) throw it
-                _artistAlbumsState.value = UiLoadState.Error(it.message ?: "Failed to load")
+                val msg = UserErrorSanitizer.sanitizeThrowable(it, "Failed to load")
+                    ?: return@onFailure
+                _artistAlbumsState.value = UiLoadState.Error(msg)
             }
         }
     }
@@ -810,15 +864,16 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         _trackPagination.value = TrackListPaginationState()
         tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     api.getAlbumTracks(url, token, albumKey)
                 }
             }.onSuccess {
                 _tracksState.value = UiLoadState.Loaded(it)
             }.onFailure {
-                if (it is kotlinx.coroutines.CancellationException) throw it
-                _tracksState.value = UiLoadState.Error(it.message ?: "Failed to load")
+                val msg = UserErrorSanitizer.sanitizeThrowable(it, "Failed to load")
+                    ?: return@onFailure
+                _tracksState.value = UiLoadState.Error(msg)
             }
         }
     }
@@ -846,7 +901,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         tracksJob = viewModelScope.launch {
             _tracksState.value = UiLoadState.Loading
             val pageSize = MediaServerApi.DEFAULT_PLAYLIST_PAGE_SIZE
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     api.getPlaylistTracksPage(
                         baseUrl = url,
@@ -872,8 +927,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     hasMore = hasMore
                 )
             }.onFailure {
-                if (it is kotlinx.coroutines.CancellationException) throw it
-                _tracksState.value = UiLoadState.Error(it.message ?: "Failed to load")
+                val msg = UserErrorSanitizer.sanitizeThrowable(it, "Failed to load")
+                    ?: return@onFailure
+                _tracksState.value = UiLoadState.Error(msg)
             }
         }
     }
@@ -889,7 +945,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         loadMoreTracksJob?.cancel()
         _trackPagination.value = pagination.copy(isLoadingMore = true, loadMoreError = null)
         loadMoreTracksJob = viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     api.getPlaylistTracksPage(
                         baseUrl = url,
@@ -925,10 +981,11 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                     hasMore = hasMore
                 )
             }.onFailure {
-                if (it is kotlinx.coroutines.CancellationException) throw it
+                val msg = UserErrorSanitizer.sanitizeThrowable(it, "Failed to load more")
+                    ?: return@onFailure
                 _trackPagination.value = pagination.copy(
                     isLoadingMore = false,
-                    loadMoreError = it.message ?: "Failed to load more"
+                    loadMoreError = msg
                 )
             }
         }
@@ -960,7 +1017,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 _recentlyPlayedState.value = UiLoadState.Loaded(localFallback)
                 return@launch
             }
-            val remoteResult = runCatching {
+            val remoteResult = runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     val sectionId = ensureMusicSectionId(current, url, token)
                     api.getRecentlyPlayedTracks(url, token, sectionId, limit = 50)
@@ -970,11 +1027,12 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 val merged = if (remote.isNotEmpty()) remote else localFallback
                 _recentlyPlayedState.value = UiLoadState.Loaded(merged)
             }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
                 if (localFallback.isNotEmpty()) {
                     _recentlyPlayedState.value = UiLoadState.Loaded(localFallback)
                 } else if (!alreadyLoaded) {
-                    _recentlyPlayedState.value = UiLoadState.Error(err.message ?: "Failed to load")
+                    val msg = UserErrorSanitizer.sanitizeThrowable(err, "Failed to load")
+                        ?: return@onFailure
+                    _recentlyPlayedState.value = UiLoadState.Error(msg)
                 }
             }
         }
@@ -1020,7 +1078,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
 
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     val sectionId = ensureMusicSectionId(current, url, token)
                     api.searchLibrary(url, token, sectionId, clean, limit = 25)
@@ -1033,12 +1091,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 _searchState.value = UiLoadState.Loaded(finalResults)
             }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
                 val offlineFallback = queryOffline()
                 if (!offlineFallback.isEmpty) {
                     _searchState.value = UiLoadState.Loaded(offlineFallback)
                 } else {
-                    _searchState.value = UiLoadState.Error(err.message ?: "Search failed")
+                    val msg = UserErrorSanitizer.sanitizeThrowable(err, "Search failed")
+                        ?: return@onFailure
+                    _searchState.value = UiLoadState.Error(msg)
                 }
             }
         }
@@ -1067,7 +1126,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         stationsJob?.cancel()
         stationsJob = viewModelScope.launch {
             _stationsState.value = UiLoadState.Loading
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     val sectionId = effectiveSection ?: ensureMusicSectionId(current, url, token)
                     sectionId to api.getLibraryStations(url, token, sectionId)
@@ -1077,8 +1136,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 _stationsState.value = UiLoadState.Loaded(stations)
                 opportunisticallyFlushPendingSync()
             }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                _stationsState.value = UiLoadState.Error(err.message ?: "Failed to load stations")
+                val msg = UserErrorSanitizer.sanitizeThrowable(err, "Failed to load stations")
+                    ?: return@onFailure
+                _stationsState.value = UiLoadState.Error(msg)
             }
         }
     }
@@ -1093,6 +1153,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     override fun onCleared() {
+        collectionActionToken++
+        _loadingCollectionAction.value = null
         cancelPendingPlaybackLoads()
     }
 
@@ -1119,9 +1181,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                         offlineOnly = false,
                         enableShuffle = true
                     ).onSuccess { onStarted() }
-                        .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
+                        .onFailure { emitErrorToast(it, "Playback failed") }
                 } else {
-                    _toastMessage.value = "No radio tracks found"
+                    emitToast("No radio tracks found")
                 }
             }
         }
@@ -1150,9 +1212,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                         offlineOnly = false,
                         enableShuffle = false
                     ).onSuccess { onStarted() }
-                        .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
+                        .onFailure { emitErrorToast(it, "Playback failed") }
                 } else {
-                    _toastMessage.value = "Station is empty"
+                    emitToast("Station is empty")
                 }
             }
         }
@@ -1181,9 +1243,9 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                         offlineOnly = false,
                         enableShuffle = false
                     ).onSuccess { onStarted() }
-                        .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
+                        .onFailure { emitErrorToast(it, "Playback failed") }
                 } else {
-                    _toastMessage.value = "No radio tracks found"
+                    emitToast("No radio tracks found")
                 }
             }
         }
@@ -1198,15 +1260,16 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         similarTracksJob?.cancel()
         similarTracksJob = viewModelScope.launch {
             _similarTracksState.value = UiLoadState.Loading
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     api.getSonicallySimilarTracks(url, token, ratingKey, limit = 50, maxDistance = 0.25f)
                 }
             }.onSuccess {
                 _similarTracksState.value = UiLoadState.Loaded(it)
             }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                _similarTracksState.value = UiLoadState.Error(err.message ?: "Couldn't find similar tracks")
+                val msg = UserErrorSanitizer.sanitizeThrowable(err, "Couldn't find similar tracks")
+                    ?: return@onFailure
+                _similarTracksState.value = UiLoadState.Error(msg)
             }
         }
     }
@@ -1220,15 +1283,16 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         similarAlbumsJob?.cancel()
         similarAlbumsJob = viewModelScope.launch {
             _similarAlbumsState.value = UiLoadState.Loading
-            runCatching {
+            runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     api.getSonicallySimilarAlbums(url, token, albumRatingKey, limit = 20)
                 }
             }.onSuccess {
                 _similarAlbumsState.value = UiLoadState.Loaded(it)
             }.onFailure { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                _similarAlbumsState.value = UiLoadState.Error(err.message ?: "Couldn't find similar albums")
+                val msg = UserErrorSanitizer.sanitizeThrowable(err, "Couldn't find similar albums")
+                    ?: return@onFailure
+                _similarAlbumsState.value = UiLoadState.Error(msg)
             }
         }
     }
@@ -1297,6 +1361,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         offlineOnly: Boolean,
         enableShuffle: Boolean = false,
         playlistPaginationKey: String? = null,
+        collectionId: String? = null,
+        actionType: CollectionActionType = if (enableShuffle) CollectionActionType.SHUFFLE else CollectionActionType.PLAY,
         onStarted: () -> Unit = {}
     ) {
         if (tracks.isEmpty()) return
@@ -1315,43 +1381,60 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             windowTracks.size < WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
 
         runWithSpeakerGuard {
+            val loadingToken = collectionId?.let { beginCollectionAction(it, actionType) }
+            if (collectionId != null && loadingToken == null) return@runWithSpeakerGuard
             cancelPendingPlaybackLoads()
+            val startNanos = System.nanoTime()
             playlistExpandJob = viewModelScope.launch {
-                val result = playbackController.playTracks(
-                    tracks = windowTracks,
-                    startIndex = windowStartIndex,
-                    offlineOnly = offlineOnly,
-                    enableShuffle = enableShuffle
-                )
-                result.onSuccess { queueGen ->
-                    onStarted()
-                    if (shouldTopUpWindow) {
-                        val tail = PlaylistPaginationHelper.fetchBoundedSequentialTail(
-                            alreadyLoadedAfterStart = windowTracks,
-                            nextOffset = tracks.size,
-                            totalHint = pagination.totalCount,
-                            maxSize = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
-                        ) { start, size ->
-                            authRepository.executeWithFailover { url, token ->
-                                api.getPlaylistTracksPage(
-                                    baseUrl = url,
-                                    token = token,
-                                    playlistRatingKey = playlistPaginationKey,
-                                    start = start,
-                                    size = size
+                try {
+                    val result = playbackController.playTracks(
+                        tracks = windowTracks,
+                        startIndex = windowStartIndex,
+                        offlineOnly = offlineOnly,
+                        enableShuffle = enableShuffle
+                    )
+                    result.onSuccess { queueGen ->
+                        val verb = if (enableShuffle) "Shuffle loaded" else "Loaded"
+                        container.diagnosticsStore.record(
+                            DiagnosticTag.QUEUE,
+                            "$verb ${windowTracks.size} tracks in ${formatElapsedDuration(startNanos)} (local)"
+                        )
+                        onStarted()
+                        if (loadingToken != null) {
+                            finishCollectionAction(loadingToken)
+                        }
+                        if (shouldTopUpWindow) {
+                            val tail = PlaylistPaginationHelper.fetchBoundedSequentialTail(
+                                alreadyLoadedAfterStart = windowTracks,
+                                nextOffset = tracks.size,
+                                totalHint = pagination.totalCount,
+                                maxSize = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
+                            ) { start, size ->
+                                authRepository.executeWithFailover { url, token ->
+                                    api.getPlaylistTracksPage(
+                                        baseUrl = url,
+                                        token = token,
+                                        playlistRatingKey = playlistPaginationKey,
+                                        start = start,
+                                        size = size
+                                    )
+                                }
+                            }
+                            if (tail.isNotEmpty()) {
+                                playbackController.appendTracksIfQueueMatches(
+                                    expectedGeneration = queueGen,
+                                    tracks = tail,
+                                    offlineOnly = false
                                 )
                             }
                         }
-                        if (tail.isNotEmpty()) {
-                            playbackController.appendTracksIfQueueMatches(
-                                expectedGeneration = queueGen,
-                                tracks = tail,
-                                offlineOnly = false
-                            )
-                        }
+                    }.onFailure { err ->
+                        emitErrorToast(err, "Playback failed")
                     }
-                }.onFailure { err ->
-                    _toastMessage.value = err.message ?: "Playback failed"
+                } finally {
+                    if (loadingToken != null) {
+                        finishCollectionAction(loadingToken)
+                    }
                 }
             }
         }
@@ -1361,49 +1444,66 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         loadedTracks: List<MediaTrack>,
         offlineOnly: Boolean,
         playlistPaginationKey: String? = null,
+        collectionId: String? = null,
         onStarted: () -> Unit = {}
     ) {
         if (loadedTracks.isEmpty()) return
         val pagination = _trackPagination.value
+        val alreadyHasFullList = pagination.totalCount != null &&
+            loadedTracks.size >= pagination.totalCount &&
+            pagination.totalCount <= WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
         val isRemotePaginated = !offlineOnly &&
             playlistPaginationKey != null &&
             pagination.isPlaylist &&
             pagination.playlistKey == playlistPaginationKey &&
-            pagination.hasMore
+            pagination.hasMore &&
+            !alreadyHasFullList
 
         if (isRemotePaginated) {
             runWithSpeakerGuard {
+                val effectiveCollectionId = collectionId ?: "playlist:$playlistPaginationKey"
+                val loadingToken = beginCollectionAction(effectiveCollectionId, CollectionActionType.SHUFFLE)
+                    ?: return@runWithSpeakerGuard
                 cancelPendingPlaybackLoads()
+                val startNanos = System.nanoTime()
                 playlistExpandJob = viewModelScope.launch {
-                    val sample = PlaylistPaginationHelper.fetchBoundedRandomSlice(
-                        totalSize = pagination.totalCount,
-                        referenceTracks = loadedTracks,
-                        maxSize = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
-                    ) { start, size, sort ->
-                        authRepository.executeWithFailover { url, token ->
-                            api.getPlaylistTracksPage(
-                                baseUrl = url,
-                                token = token,
-                                playlistRatingKey = playlistPaginationKey,
-                                start = start,
-                                size = size,
-                                sort = sort
-                            )
+                    try {
+                        val sliceResult = PlaylistPaginationHelper.fetchBoundedRandomSliceWithMeta(
+                            totalSize = pagination.totalCount,
+                            referenceTracks = loadedTracks,
+                            maxSize = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
+                        ) { start, size, sort ->
+                            authRepository.executeWithFailover { url, token ->
+                                api.getPlaylistTracksPage(
+                                    baseUrl = url,
+                                    token = token,
+                                    playlistRatingKey = playlistPaginationKey,
+                                    start = start,
+                                    size = size,
+                                    sort = sort
+                                )
+                            }
                         }
-                    }
-                    if (sample.isEmpty()) {
-                        _toastMessage.value = "Playback failed"
-                        return@launch
-                    }
-                    playbackController.playTracks(
-                        tracks = sample,
-                        startIndex = 0,
-                        offlineOnly = false,
-                        enableShuffle = true
-                    ).onSuccess {
-                        onStarted()
-                    }.onFailure { err ->
-                        _toastMessage.value = err.message ?: "Playback failed"
+                        if (sliceResult.tracks.isEmpty()) {
+                            emitToast("Playback failed")
+                            return@launch
+                        }
+                        playbackController.playTracks(
+                            tracks = sliceResult.tracks,
+                            startIndex = 0,
+                            offlineOnly = false,
+                            enableShuffle = true
+                        ).onSuccess {
+                            container.diagnosticsStore.record(
+                                DiagnosticTag.QUEUE,
+                                "Shuffle loaded ${sliceResult.tracks.size} tracks in ${formatElapsedDuration(startNanos)} (${sliceResult.source.label})"
+                            )
+                            onStarted()
+                        }.onFailure { err ->
+                            emitErrorToast(err, "Playback failed")
+                        }
+                    } finally {
+                        finishCollectionAction(loadingToken)
                     }
                 }
             }
@@ -1414,6 +1514,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                 offlineOnly = offlineOnly,
                 enableShuffle = true,
                 playlistPaginationKey = null,
+                collectionId = collectionId,
+                actionType = CollectionActionType.SHUFFLE,
                 onStarted = onStarted
             )
         }
@@ -1499,53 +1601,71 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun shuffleAllLibrary(onStarted: () -> Unit = {}) {
+    fun shuffleAllLibrary(
+        collectionId: String? = "artists_shuffle_all",
+        onStarted: () -> Unit = {}
+    ) {
         val current = settings.value
         if (!current.hasServerCredentials) {
             requestShuffleAllOffline(onStarted)
             return
         }
         runWithSpeakerGuard {
+            val loadingToken = collectionId?.let { beginCollectionAction(it, CollectionActionType.SHUFFLE) }
+            if (collectionId != null && loadingToken == null) return@runWithSpeakerGuard
             cancelPendingPlaybackLoads()
+            val startNanos = System.nanoTime()
             collectionActionJob = viewModelScope.launch {
-                val remoteTracks = runCatchingCancellable {
-                    authRepository.executeWithFailover { url, token ->
-                        val sectionId = ensureMusicSectionId(current, url, token)
-                        api.getRandomLibraryTracks(
-                            url,
-                            token,
-                            sectionId,
-                            limit = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
+                try {
+                    val remoteTracks = runCatchingCancellable {
+                        authRepository.executeWithFailover { url, token ->
+                            val sectionId = ensureMusicSectionId(current, url, token)
+                            api.getRandomLibraryTracks(
+                                url,
+                                token,
+                                sectionId,
+                                limit = WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
+                            )
+                        }
+                    }.getOrDefault(emptyList())
+
+                    val useOfflineFallback = remoteTracks.isEmpty()
+                    val tracks = if (useOfflineFallback) {
+                        WatchQueuePolicy.capShuffledSample(
+                            offlineRepository.getAllOfflineTracks(),
+                            WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
+                        )
+                    } else {
+                        WatchQueuePolicy.capShuffledSample(
+                            remoteTracks,
+                            WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
                         )
                     }
-                }.getOrDefault(emptyList())
-
-                val useOfflineFallback = remoteTracks.isEmpty()
-                val tracks = if (useOfflineFallback) {
-                    WatchQueuePolicy.capShuffledSample(
-                        offlineRepository.getAllOfflineTracks(),
-                        WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
-                    )
-                } else {
-                    WatchQueuePolicy.capShuffledSample(
-                        remoteTracks,
-                        WatchQueuePolicy.MAX_WATCH_QUEUE_SIZE
-                    )
+                    if (tracks.isEmpty()) {
+                        emitToast("No tracks found")
+                        return@launch
+                    }
+                    if (useOfflineFallback) {
+                        emitToast("Offline shuffle")
+                    }
+                    playbackController.playTracks(
+                        tracks = tracks,
+                        startIndex = 0,
+                        offlineOnly = useOfflineFallback,
+                        enableShuffle = true
+                    ).onSuccess {
+                        val source = if (useOfflineFallback) "offline" else "library random"
+                        container.diagnosticsStore.record(
+                            DiagnosticTag.QUEUE,
+                            "Shuffle loaded ${tracks.size} tracks in ${formatElapsedDuration(startNanos)} ($source)"
+                        )
+                        onStarted()
+                    }.onFailure { emitErrorToast(it, "Playback failed") }
+                } finally {
+                    if (loadingToken != null) {
+                        finishCollectionAction(loadingToken)
+                    }
                 }
-                if (tracks.isEmpty()) {
-                    _toastMessage.value = "No tracks found"
-                    return@launch
-                }
-                if (useOfflineFallback) {
-                    _toastMessage.value = "Offline shuffle"
-                }
-                playbackController.playTracks(
-                    tracks = tracks,
-                    startIndex = 0,
-                    offlineOnly = useOfflineFallback,
-                    enableShuffle = true
-                ).onSuccess { onStarted() }
-                    .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
             }
         }
     }
@@ -1553,26 +1673,40 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     fun playArtistTracks(artistKey: String, shuffle: Boolean, onStarted: () -> Unit = {}) {
         val current = settings.value
         if (!current.hasServerCredentials || artistKey.isBlank()) {
-            _toastMessage.value = "Connect a server first"
+            emitToast("Connect a server first")
             return
         }
         runWithSpeakerGuard {
+            val actionType = if (shuffle) CollectionActionType.SHUFFLE else CollectionActionType.PLAY
+            val loadingToken = beginCollectionAction("artist:$artistKey", actionType)
+                ?: return@runWithSpeakerGuard
             cancelPendingPlaybackLoads()
+            val startNanos = System.nanoTime()
             collectionActionJob = viewModelScope.launch {
-                val tracks = radioStationResolver.resolveArtistTracks(artistKey)
+                try {
+                    val tracks = radioStationResolver.resolveArtistTracks(artistKey)
 
-                if (tracks.isEmpty()) {
-                    _toastMessage.value = "No tracks found for artist"
-                    return@launch
+                    if (tracks.isEmpty()) {
+                        emitToast("No tracks found for artist")
+                        return@launch
+                    }
+                    val ordered = if (shuffle) tracks.shuffled() else tracks
+                    playbackController.playTracks(
+                        tracks = ordered,
+                        startIndex = 0,
+                        offlineOnly = false,
+                        enableShuffle = shuffle
+                    ).onSuccess {
+                        val verb = if (shuffle) "Shuffle loaded" else "Loaded"
+                        container.diagnosticsStore.record(
+                            DiagnosticTag.QUEUE,
+                            "$verb ${ordered.size} tracks in ${formatElapsedDuration(startNanos)} (artist)"
+                        )
+                        onStarted()
+                    }.onFailure { emitErrorToast(it, "Playback failed") }
+                } finally {
+                    finishCollectionAction(loadingToken)
                 }
-                val ordered = if (shuffle) tracks.shuffled() else tracks
-                playbackController.playTracks(
-                    tracks = ordered,
-                    startIndex = 0,
-                    offlineOnly = false,
-                    enableShuffle = shuffle
-                ).onSuccess { onStarted() }
-                    .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
             }
         }
     }
@@ -1584,30 +1718,44 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         val current = settings.value
         if (!current.hasServerCredentials) {
-            _toastMessage.value = "Connect a server first"
+            emitToast("Connect a server first")
             return
         }
         runWithSpeakerGuard {
+            val actionType = if (shuffle) CollectionActionType.SHUFFLE else CollectionActionType.PLAY
+            val loadingToken = beginCollectionAction("recently_added", actionType)
+                ?: return@runWithSpeakerGuard
             cancelPendingPlaybackLoads()
+            val startNanos = System.nanoTime()
             collectionActionJob = viewModelScope.launch {
-                val tracks = radioStationResolver.resolveRecentlyAddedTracks(
-                    current = current,
-                    loadedAlbums = loadedAlbums,
-                    ensureMusicSectionId = ::ensureMusicSectionId
-                )
+                try {
+                    val tracks = radioStationResolver.resolveRecentlyAddedTracks(
+                        current = current,
+                        loadedAlbums = loadedAlbums,
+                        ensureMusicSectionId = ::ensureMusicSectionId
+                    )
 
-                if (tracks.isEmpty()) {
-                    _toastMessage.value = "No recent tracks found"
-                    return@launch
+                    if (tracks.isEmpty()) {
+                        emitToast("No recent tracks found")
+                        return@launch
+                    }
+                    val ordered = if (shuffle) tracks.shuffled() else tracks
+                    playbackController.playTracks(
+                        tracks = ordered,
+                        startIndex = 0,
+                        offlineOnly = false,
+                        enableShuffle = shuffle
+                    ).onSuccess {
+                        val verb = if (shuffle) "Shuffle loaded" else "Loaded"
+                        container.diagnosticsStore.record(
+                            DiagnosticTag.QUEUE,
+                            "$verb ${ordered.size} tracks in ${formatElapsedDuration(startNanos)} (recently added)"
+                        )
+                        onStarted()
+                    }.onFailure { emitErrorToast(it, "Playback failed") }
+                } finally {
+                    finishCollectionAction(loadingToken)
                 }
-                val ordered = if (shuffle) tracks.shuffled() else tracks
-                playbackController.playTracks(
-                    tracks = ordered,
-                    startIndex = 0,
-                    offlineOnly = false,
-                    enableShuffle = shuffle
-                ).onSuccess { onStarted() }
-                    .onFailure { _toastMessage.value = it.message ?: "Playback failed" }
             }
         }
     }
@@ -1637,7 +1785,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
                         ).onSuccess {
                             onStarted()
                         }.onFailure { err ->
-                            _toastMessage.value = err.message ?: "Unable to resume"
+                            emitErrorToast(err, "Unable to resume")
                         }
                     }
                 }
@@ -1829,11 +1977,10 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         playlistDownloadJob?.cancel()
         if (!silent) _toastMessage.value = "Syncing changes…"
         playlistDownloadJob = viewModelScope.launch {
-            val remoteTracks = runCatching {
+            val remoteTracks = runCatchingCancellable {
                 fetchAllPlaylistTracks(playlistKey = playlistKey, initial = emptyList(), totalHint = null)
             }.getOrElse { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                if (!silent) _toastMessage.value = err.message ?: "Sync failed"
+                if (!silent) emitErrorToast(err, "Sync failed")
                 return@launch
             }
             applyIncrementalDiffSync(
@@ -1858,13 +2005,12 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         playlistDownloadJob?.cancel()
         if (!silent) _toastMessage.value = "Syncing album…"
         playlistDownloadJob = viewModelScope.launch {
-            val remoteTracks = runCatching {
+            val remoteTracks = runCatchingCancellable {
                 authRepository.executeWithFailover { url, token ->
                     api.getAlbumTracks(url, token, albumKey)
                 }
             }.getOrElse { err ->
-                if (err is kotlinx.coroutines.CancellationException) throw err
-                if (!silent) _toastMessage.value = err.message ?: "Sync failed"
+                if (!silent) emitErrorToast(err, "Sync failed")
                 return@launch
             }
             applyIncrementalDiffSync(

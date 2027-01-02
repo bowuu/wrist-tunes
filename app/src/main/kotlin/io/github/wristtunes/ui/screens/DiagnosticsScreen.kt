@@ -161,7 +161,8 @@ fun DiagnosticsScreen(
                             WristTunesPalette.Primary
                         } else {
                             WristTunesPalette.OnSurface
-                        }
+                        },
+                        valueMaxLines = 2
                     )
                     DiagnosticsRow(
                         label = "Low Power",
@@ -257,28 +258,29 @@ fun DiagnosticsScreen(
             item(key = "card_cache") {
                 DiagnosticsSummaryCard(modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)) {
                     DiagnosticsRow(
-                        label = "Pending Sync",
+                        label = "Pending",
                         value = if (pendingTotal > 0) {
                             "$pendingTotal ($pendingScrobbleCount play / $pendingRatingCount rate)"
                         } else {
                             "0 pending"
-                        }
+                        },
+                        valueMaxLines = 2
                     )
                     DiagnosticsRow(
                         label = StorageSettingsCopyFormatter.directCacheLabel(),
-                        value = "${FormatUtils.formatBytes(streamCacheBytes)} / 64.0 MB"
+                        value = StorageSettingsCopyFormatter.formatDirectCacheUsage(streamCacheBytes)
                     )
                     Text(
                         text = "Caches Direct Play streams only",
                         style = MaterialTheme.typography.bodyExtraSmall,
                         color = WristTunesPalette.OnSurfaceMuted,
                         textAlign = TextAlign.End,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 2,
+                        softWrap = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     DiagnosticsRow(
-                        label = "App Version",
+                        label = "Version",
                         value = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
                     )
                 }
@@ -402,7 +404,8 @@ private fun DiagnosticsSummaryCard(
 private fun DiagnosticsRow(
     label: String,
     value: String,
-    valueColor: Color = WristTunesPalette.OnSurface
+    valueColor: Color = WristTunesPalette.OnSurface,
+    valueMaxLines: Int = 1
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -421,7 +424,8 @@ private fun DiagnosticsRow(
             style = MaterialTheme.typography.bodyExtraSmall,
             color = valueColor,
             textAlign = TextAlign.End,
-            maxLines = 1,
+            maxLines = valueMaxLines,
+            softWrap = valueMaxLines > 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
         )
@@ -437,10 +441,13 @@ private fun DiagnosticEventRow(
     val badgeColor = when (event.tag) {
         DiagnosticTag.ERR -> WristTunesPalette.Error
         DiagnosticTag.URL,
-        DiagnosticTag.OFFLOAD -> WristTunesPalette.Primary
+        DiagnosticTag.OFFLOAD,
+        DiagnosticTag.CFG,
+        DiagnosticTag.TRACK -> WristTunesPalette.Primary
         DiagnosticTag.NET,
         DiagnosticTag.BUF,
         DiagnosticTag.FOCUS,
+        DiagnosticTag.QUEUE,
         DiagnosticTag.OTA -> WristTunesPalette.OnSurface
     }
     Column(

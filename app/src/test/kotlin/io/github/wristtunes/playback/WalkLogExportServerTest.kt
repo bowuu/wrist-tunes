@@ -63,6 +63,9 @@ class WalkLogExportServerTest {
             assertTrue(htmlBody.contains("Copy Walk Log"))
             assertTrue(htmlBody.contains("execCommand('copy')"))
             assertTrue(htmlBody.contains("Copied!"))
+            assertTrue(htmlBody.contains("href=\"/log/abc12345/download\""))
+            assertTrue(htmlBody.contains("Download .txt"))
+            assertTrue(htmlBody.contains("download=\"${server.downloadFileName}\""))
             assertTrue(htmlBody.contains("href=\"/log/abc12345/raw\""))
             assertTrue(htmlBody.contains("Raw Text"))
             assertTrue(htmlBody.contains("Switched LTE -&gt; Wi-Fi"))
@@ -84,10 +87,29 @@ class WalkLogExportServerTest {
             assertEquals(samplePayload, rawBody)
             rawConn.disconnect()
 
+            // 2b. Attachment download at /log/<nonce>/download
+            val dlConn = URI.create("${server.url}/download").toURL().openConnection() as HttpURLConnection
+            dlConn.requestMethod = "GET"
+            dlConn.connectTimeout = 2_000
+            dlConn.readTimeout = 2_000
+            assertEquals(200, dlConn.responseCode)
+            assertEquals("text/plain; charset=utf-8", dlConn.getHeaderField("Content-Type"))
+            assertEquals(
+                "attachment; filename=\"${server.downloadFileName}\"",
+                dlConn.getHeaderField("Content-Disposition")
+            )
+            assertTrue(Regex("""^wristtunes-walk-log-\d{8}-\d{4}\.txt$""").matches(server.downloadFileName))
+            assertEquals("no-store", dlConn.getHeaderField("Cache-Control"))
+            assertEquals("nosniff", dlConn.getHeaderField("X-Content-Type-Options"))
+            val dlBody = dlConn.inputStream.use { String(it.readBytes(), StandardCharsets.UTF_8) }
+            assertEquals(samplePayload, dlBody)
+            dlConn.disconnect()
+
             // 3. Invalid paths and methods return 404
             for (badPath in listOf(
                 "/log/wrong999",
                 "/log/wrong999/raw",
+                "/log/wrong999/download",
                 "/log/abc12345/other",
                 "/log/abc12345/",
                 "/log/abc12345?x=1",
@@ -109,6 +131,11 @@ class WalkLogExportServerTest {
             postRawConn.requestMethod = "POST"
             assertEquals(404, postRawConn.responseCode)
             postRawConn.disconnect()
+
+            val postDlConn = URI.create("${server.url}/download").toURL().openConnection() as HttpURLConnection
+            postDlConn.requestMethod = "POST"
+            assertEquals(404, postDlConn.responseCode)
+            postDlConn.disconnect()
         } finally {
             server.close()
             server.awaitStopForTest(1_000L)

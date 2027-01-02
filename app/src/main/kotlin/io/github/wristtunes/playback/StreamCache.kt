@@ -312,6 +312,15 @@ class StreamCacheManager(
         return bytes
     }
 
+    /**
+     * Checks whether any bytes for [cacheKey] are present in the rolling direct-play cache.
+     * Call off the main thread to avoid SimpleCache lock contention.
+     */
+    fun hasAnyCachedBytes(cacheKey: String): Boolean {
+        if (cacheKey.isBlank()) return false
+        return runCatching { cache.getCachedSpans(cacheKey).isNotEmpty() }.getOrDefault(false)
+    }
+
     suspend fun clear(): Long = withContext(Dispatchers.IO) {
         try {
             val keys = cache.keys.toList()

@@ -10,8 +10,10 @@ import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.data.offline.DownloadQueueState
 import io.github.wristtunes.data.update.AvailableUpdate
 import io.github.wristtunes.data.update.UpdateState
+import io.github.wristtunes.playback.StreamCacheManager
 import io.github.wristtunes.ui.state.OfflineStorageUiState
 import io.github.wristtunes.ui.util.FormatUtils
+import java.util.Locale
 
 data class UpdatePillCopy(
     val title: String,
@@ -210,6 +212,30 @@ object StorageSettingsCopyFormatter {
     }
 
     fun directCacheLabel(): String = "Direct Cache"
+
+    /**
+     * Compact cache usage label (e.g. `"39.8 / 64 MB"`, `"0 B / 64 MB"`) so watch cards
+     * never clip the unit on 192dp or Galaxy Watch 8 round screens.
+     */
+    fun formatDirectCacheUsage(
+        cacheBytes: Long,
+        maxBytes: Long = StreamCacheManager.MAX_CACHE_BYTES
+    ): String {
+        val safeUsed = cacheBytes.coerceAtLeast(0L)
+        val safeMax = maxBytes.coerceAtLeast(1L)
+        val mb = 1024.0 * 1024.0
+        val maxMbText = if (safeMax >= mb) {
+            "${String.format(Locale.US, "%.1f", safeMax / mb).removeSuffix(".0")} MB"
+        } else {
+            FormatUtils.formatBytes(safeMax)
+        }
+        val usedText = if (safeUsed >= mb) {
+            String.format(Locale.US, "%.1f", safeUsed / mb).removeSuffix(".0")
+        } else {
+            FormatUtils.formatBytes(safeUsed)
+        }
+        return "$usedText / $maxMbText"
+    }
 
     fun clearCacheSubtitle(cacheBytes: Long): String =
         "Direct play · ${FormatUtils.formatBytes(cacheBytes)}"

@@ -55,6 +55,7 @@ import io.github.wristtunes.ui.screens.LteDownloadConfirmDialog
 import io.github.wristtunes.ui.screens.SleepTimerDialog
 import io.github.wristtunes.ui.screens.SpeakerGuardDialog
 import io.github.wristtunes.ui.screens.TrackActionsDialog
+import io.github.wristtunes.ui.state.UserErrorSanitizer
 import io.github.wristtunes.ui.state.WristTunesViewModel
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -148,20 +149,29 @@ fun WristTunesNavHost(
     }
 
     LaunchedEffect(toastMessage) {
-        val msg = toastMessage ?: return@LaunchedEffect
-        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        val raw = toastMessage ?: return@LaunchedEffect
+        val msg = UserErrorSanitizer.sanitizeMessage(raw, fallback = null)
+        if (msg != null) {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
         viewModel.consumeToast()
     }
 
     LaunchedEffect(playbackError) {
-        val err = playbackError ?: return@LaunchedEffect
-        Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+        val raw = playbackError ?: return@LaunchedEffect
+        val err = UserErrorSanitizer.sanitizeMessage(raw, fallback = "Playback failed")
+        if (err != null) {
+            Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+        }
         viewModel.playbackController.clearError()
     }
 
     LaunchedEffect(downloadError) {
-        val err = downloadError ?: return@LaunchedEffect
-        Toast.makeText(context, "Download failed: $err", Toast.LENGTH_SHORT).show()
+        val raw = downloadError ?: return@LaunchedEffect
+        val err = UserErrorSanitizer.sanitizeMessage(raw, fallback = "Download failed")
+        if (err != null) {
+            Toast.makeText(context, "Download failed: $err", Toast.LENGTH_SHORT).show()
+        }
         viewModel.downloadController.clearLastError()
     }
 

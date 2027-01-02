@@ -70,6 +70,7 @@ import io.github.wristtunes.data.model.MediaTrack
 import io.github.wristtunes.data.model.PlaylistSorter
 import io.github.wristtunes.data.model.TrackRatingState
 import io.github.wristtunes.data.offline.DownloadQueueState
+import io.github.wristtunes.ui.state.CollectionActionType
 import io.github.wristtunes.ui.state.TrackListPaginationState
 import io.github.wristtunes.ui.state.UiLoadState
 import io.github.wristtunes.ui.theme.WristTunesPalette
@@ -208,7 +209,8 @@ fun AlbumsScreen(
     onRetry: () -> Unit,
     onAlbumClick: (MediaAlbum) -> Unit,
     onShuffleCollection: ((List<MediaAlbum>) -> Unit)? = null,
-    onPlayCollection: ((List<MediaAlbum>) -> Unit)? = null
+    onPlayCollection: ((List<MediaAlbum>) -> Unit)? = null,
+    loadingAction: CollectionActionType? = null
 ) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -260,43 +262,62 @@ fun AlbumsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (onShuffleCollection != null) {
+                                        val isShuffleBusy = loadingAction == CollectionActionType.SHUFFLE
                                         Box(
                                             modifier = Modifier
                                                 .size(circleSize)
                                                 .clip(CircleShape)
                                                 .background(WristTunesPalette.Primary)
-                                                .clickable(role = Role.Button) {
+                                                .clickable(enabled = !isShuffleBusy, role = Role.Button) {
                                                     performWatchHaptic(view, isAmbient)
                                                     onShuffleCollection(state.data)
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = PlayerIcons.Shuffle,
-                                                contentDescription = "Shuffle",
-                                                tint = WristTunesPalette.OnPrimary,
-                                                modifier = Modifier.size(19.dp)
-                                            )
+                                            if (isShuffleBusy) {
+                                                SmallIndeterminateSpinner(
+                                                    indicatorColor = WristTunesPalette.OnPrimary,
+                                                    trackColor = WristTunesPalette.OnPrimary.copy(alpha = 0.28f),
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = PlayerIcons.Shuffle,
+                                                    contentDescription = "Shuffle",
+                                                    tint = WristTunesPalette.OnPrimary,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     if (onPlayCollection != null) {
+                                        val isPlayBusy = loadingAction == CollectionActionType.PLAY
                                         Box(
                                             modifier = Modifier
                                                 .size(circleSize)
                                                 .clip(CircleShape)
                                                 .background(WristTunesPalette.SurfaceElevated)
-                                                .clickable(role = Role.Button) {
+                                                .clickable(enabled = !isPlayBusy, role = Role.Button) {
                                                     performWatchHaptic(view, isAmbient)
                                                     onPlayCollection(state.data)
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PlayArrow,
-                                                contentDescription = "Play All",
-                                                tint = WristTunesPalette.OnSurface,
-                                                modifier = Modifier.size(21.dp)
-                                            )
+                                            if (isPlayBusy) {
+                                                SmallIndeterminateSpinner(
+                                                    indicatorColor = WristTunesPalette.Primary,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Play All",
+                                                    tint = WristTunesPalette.OnSurface,
+                                                    modifier = Modifier.size(21.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -381,7 +402,8 @@ fun ArtistsScreen(
     artworkUrlProvider: (String?) -> String?,
     onRetry: () -> Unit,
     onArtistClick: (MediaArtist) -> Unit,
-    onShuffleAllLibrary: () -> Unit = {}
+    onShuffleAllLibrary: () -> Unit = {},
+    isShuffleAllLoading: Boolean = false
 ) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -414,9 +436,10 @@ fun ArtistsScreen(
             item(key = "shuffle_all_library") {
                 Button(
                     onClick = onShuffleAllLibrary,
+                    enabled = !isShuffleAllLoading,
                     label = {
                         Text(
-                            text = "Shuffle All",
+                            text = if (isShuffleAllLoading) "Shuffling…" else "Shuffle All",
                             style = ListRowMetrics.TitleStyle,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -432,11 +455,20 @@ fun ArtistsScreen(
                     },
                     icon = {
                         Box(modifier = Modifier.size(ListRowMetrics.MenuIconBoxSize), contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = PlayerIcons.Shuffle,
-                                contentDescription = "Shuffle all library tracks",
-                                modifier = Modifier.size(ListRowMetrics.MenuIconSize)
-                            )
+                            if (isShuffleAllLoading) {
+                                SmallIndeterminateSpinner(
+                                    indicatorColor = WristTunesPalette.OnPrimary,
+                                    trackColor = WristTunesPalette.OnPrimary.copy(alpha = 0.28f),
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = PlayerIcons.Shuffle,
+                                    contentDescription = "Shuffle all library tracks",
+                                    modifier = Modifier.size(ListRowMetrics.MenuIconSize)
+                                )
+                            }
                         }
                     },
                     transformation = SurfaceTransformation(transformationSpec),
@@ -598,7 +630,8 @@ fun TrackListScreen(
     onTrackLongClick: ((MediaTrack) -> Unit)? = null,
     ratingOverrides: Map<String, Float> = emptyMap(),
     isPinned: Boolean = false,
-    onTogglePin: (() -> Unit)? = null
+    onTogglePin: (() -> Unit)? = null,
+    loadingAction: CollectionActionType? = null
 ) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -665,41 +698,60 @@ fun TrackListScreen(
                                 horizontalArrangement = Arrangement.spacedBy(buttonGap, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val isShuffleBusy = loadingAction == CollectionActionType.SHUFFLE
                                 Box(
                                     modifier = Modifier
                                         .size(circleSize)
                                         .clip(CircleShape)
                                         .background(WristTunesPalette.Primary)
-                                        .clickable(role = Role.Button) {
+                                        .clickable(enabled = !isShuffleBusy, role = Role.Button) {
                                             performWatchHaptic(view, isAmbient)
                                             onShufflePlay(tracks)
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = PlayerIcons.Shuffle,
-                                        contentDescription = "Shuffle",
-                                        tint = WristTunesPalette.OnPrimary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
+                                    if (isShuffleBusy) {
+                                        SmallIndeterminateSpinner(
+                                            indicatorColor = WristTunesPalette.OnPrimary,
+                                            trackColor = WristTunesPalette.OnPrimary.copy(alpha = 0.28f),
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = PlayerIcons.Shuffle,
+                                            contentDescription = "Shuffle",
+                                            tint = WristTunesPalette.OnPrimary,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
                                 }
+                                val isPlayBusy = loadingAction == CollectionActionType.PLAY
                                 Box(
                                     modifier = Modifier
                                         .size(circleSize)
                                         .clip(CircleShape)
                                         .background(WristTunesPalette.SurfaceElevated)
-                                        .clickable(role = Role.Button) {
+                                        .clickable(enabled = !isPlayBusy, role = Role.Button) {
                                             performWatchHaptic(view, isAmbient)
                                             onPlayTrack(tracks, 0)
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = "Play All",
-                                        tint = WristTunesPalette.OnSurface,
-                                        modifier = Modifier.size(21.dp)
-                                    )
+                                    if (isPlayBusy) {
+                                        SmallIndeterminateSpinner(
+                                            indicatorColor = WristTunesPalette.Primary,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Play All",
+                                            tint = WristTunesPalette.OnSurface,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
                                 }
                                 if (showDownloadAction) {
                                     Box(

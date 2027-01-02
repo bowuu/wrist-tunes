@@ -14,6 +14,7 @@ import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.data.network.WifiNetworkBinder
 import io.github.wristtunes.data.network.WifiNetworkLease
 import io.github.wristtunes.data.settings.SettingsRepository
+import io.github.wristtunes.ui.state.UserErrorSanitizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -414,11 +415,16 @@ class AppSelfUpdater(
             } catch (error: SecurityException) {
                 isBusy.set(false)
                 onDiagnosticEvent("DL verify failed")
-                _state.value = UpdateState.Error(error.message ?: "Update verification failed.")
+                val safeMsg = UserErrorSanitizer.sanitizeThrowable(error, "Update verification failed.")
+                    ?: "Update verification failed."
+                _state.value = UpdateState.Error(safeMsg)
             } catch (error: Exception) {
                 isBusy.set(false)
-                onDiagnosticEvent("DL failed: ${error.message ?: "error"}")
-                _state.value = UpdateState.Error(error.message ?: "Update download failed.")
+                val safeMsg = UserErrorSanitizer.sanitizeThrowable(error, "Update download failed.")
+                if (safeMsg != null) {
+                    onDiagnosticEvent("DL failed: $safeMsg")
+                    _state.value = UpdateState.Error(safeMsg)
+                }
             } finally {
                 if (!committed) {
                     closeQuietly { session?.abandon() }

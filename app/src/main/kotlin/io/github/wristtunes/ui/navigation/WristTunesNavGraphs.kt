@@ -44,6 +44,7 @@ import io.github.wristtunes.ui.screens.StreamQualityScreen
 import io.github.wristtunes.ui.screens.TrackListScreen
 import io.github.wristtunes.ui.screens.UpNextQueuePage
 import io.github.wristtunes.ui.screens.WalkLogExportScreen
+import io.github.wristtunes.ui.state.CollectionActionType
 import io.github.wristtunes.ui.state.WristTunesViewModel
 import java.io.File
 
@@ -249,6 +250,11 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
         val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
+        val loadingCollectionAction by viewModel.loadingCollectionAction.collectAsStateWithLifecycle()
+        val sonicCollectionId = "sonic:$trackKey"
+        val activeLoadingAction = loadingCollectionAction
+            ?.takeIf { it.collectionId == sonicCollectionId }
+            ?.action
         LaunchedEffect(trackKey) { viewModel.loadSonicallySimilarTracks(trackKey) }
         TrackListScreen(
             title = "Similar: $title",
@@ -259,12 +265,22 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             artworkUrlProvider = { viewModel.artworkUrl(it) },
             onRetry = { viewModel.loadSonicallySimilarTracks(trackKey) },
             onPlayTrack = { tracks, index ->
-                viewModel.requestPlayTracks(tracks, index, offlineOnly = false) {
+                viewModel.requestPlayTracks(
+                    tracks = tracks,
+                    startIndex = index,
+                    offlineOnly = false,
+                    collectionId = if (index == 0) sonicCollectionId else null,
+                    actionType = CollectionActionType.PLAY
+                ) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
             },
             onShufflePlay = { tracks ->
-                viewModel.requestShuffleTracks(tracks, offlineOnly = false) {
+                viewModel.requestShuffleTracks(
+                    loadedTracks = tracks,
+                    offlineOnly = false,
+                    collectionId = sonicCollectionId
+                ) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
             },
@@ -276,7 +292,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                     )
                 )
             },
-            ratingOverrides = ratingOverrides
+            ratingOverrides = ratingOverrides,
+            loadingAction = activeLoadingAction
         )
     }
 
@@ -323,7 +340,12 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
         val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val loadingCollectionAction by viewModel.loadingCollectionAction.collectAsStateWithLifecycle()
         val hasServerCredentials = settings.hasServerCredentials
+        val collectionId = "recently_played"
+        val activeLoadingAction = loadingCollectionAction
+            ?.takeIf { it.collectionId == collectionId }
+            ?.action
         LaunchedEffect(Unit) { viewModel.loadRecentlyPlayed() }
         TrackListScreen(
             title = "Recently Played",
@@ -334,13 +356,23 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             onRetry = { viewModel.loadRecentlyPlayed(forceRefresh = true) },
             onPlayTrack = { tracks, index ->
                 val offlineOnly = !hasServerCredentials
-                viewModel.requestPlayTracks(tracks, index, offlineOnly = offlineOnly) {
+                viewModel.requestPlayTracks(
+                    tracks = tracks,
+                    startIndex = index,
+                    offlineOnly = offlineOnly,
+                    collectionId = if (index == 0) collectionId else null,
+                    actionType = CollectionActionType.PLAY
+                ) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
             },
             onShufflePlay = { tracks ->
                 val offlineOnly = !hasServerCredentials
-                viewModel.requestShuffleTracks(tracks, offlineOnly = offlineOnly) {
+                viewModel.requestShuffleTracks(
+                    loadedTracks = tracks,
+                    offlineOnly = offlineOnly,
+                    collectionId = collectionId
+                ) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
             },
@@ -353,7 +385,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                     )
                 )
             },
-            ratingOverrides = ratingOverrides
+            ratingOverrides = ratingOverrides,
+            loadingAction = activeLoadingAction
         )
     }
 
@@ -421,6 +454,10 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
 
     composable(Routes.RECENTLY_ADDED) {
         val recentAlbumsState by viewModel.recentAlbumsState.collectAsStateWithLifecycle()
+        val loadingCollectionAction by viewModel.loadingCollectionAction.collectAsStateWithLifecycle()
+        val activeLoadingAction = loadingCollectionAction
+            ?.takeIf { it.collectionId == "recently_added" }
+            ?.action
         LaunchedEffect(Unit) { viewModel.loadRecentlyAddedAlbums() }
         AlbumsScreen(
             headerTitle = "Recently Added",
@@ -439,12 +476,15 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 viewModel.playRecentlyAddedTracks(albums, shuffle = false) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
-            }
+            },
+            loadingAction = activeLoadingAction
         )
     }
 
     composable(Routes.ARTISTS) {
         val artistsState by viewModel.artistsState.collectAsStateWithLifecycle()
+        val loadingCollectionAction by viewModel.loadingCollectionAction.collectAsStateWithLifecycle()
+        val isShuffleAllLoading = loadingCollectionAction?.collectionId == "artists_shuffle_all"
         LaunchedEffect(Unit) { viewModel.loadArtists() }
         ArtistsScreen(
             state = artistsState,
@@ -457,7 +497,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 viewModel.shuffleAllLibrary {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
-            }
+            },
+            isShuffleAllLoading = isShuffleAllLoading
         )
     }
 
@@ -471,6 +512,10 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val artistKey = entry.arguments?.getString("artistKey").orEmpty()
         val artistTitle = entry.arguments?.getString("artistTitle").orEmpty()
         val artistAlbumsState by viewModel.artistAlbumsState.collectAsStateWithLifecycle()
+        val loadingCollectionAction by viewModel.loadingCollectionAction.collectAsStateWithLifecycle()
+        val activeLoadingAction = loadingCollectionAction
+            ?.takeIf { it.collectionId == "artist:$artistKey" }
+            ?.action
         LaunchedEffect(artistKey) { viewModel.loadArtistAlbums(artistKey) }
         AlbumsScreen(
             headerTitle = artistTitle.ifBlank { "Albums" },
@@ -489,7 +534,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 viewModel.playArtistTracks(artistKey, shuffle = false) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
-            }
+            },
+            loadingAction = activeLoadingAction
         )
     }
 
@@ -508,9 +554,13 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val offlineCollections by viewModel.offlineCollections.collectAsStateWithLifecycle()
         val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
         val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val loadingCollectionAction by viewModel.loadingCollectionAction.collectAsStateWithLifecycle()
         val hasServerCredentials = settings.hasServerCredentials
         val albumCollectionKey = OfflineCollectionEntity.albumKey(albumKey)
         val isAlbumSynced = offlineCollections.any { it.collectionKey == albumCollectionKey }
+        val activeLoadingAction = loadingCollectionAction
+            ?.takeIf { it.collectionId == albumCollectionKey }
+            ?.action
         LaunchedEffect(albumKey) { viewModel.loadAlbumTracks(albumKey) }
         TrackListScreen(
             title = albumTitle.ifBlank { "Album" },
@@ -521,12 +571,22 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             artworkUrlProvider = { viewModel.artworkUrl(it) },
             onRetry = { viewModel.loadAlbumTracks(albumKey) },
             onPlayTrack = { tracks, index ->
-                viewModel.requestPlayTracks(tracks, index, offlineOnly = false) {
+                viewModel.requestPlayTracks(
+                    tracks = tracks,
+                    startIndex = index,
+                    offlineOnly = false,
+                    collectionId = if (index == 0) albumCollectionKey else null,
+                    actionType = CollectionActionType.PLAY
+                ) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
             },
             onShufflePlay = { tracks ->
-                viewModel.requestShuffleTracks(tracks, offlineOnly = false) {
+                viewModel.requestShuffleTracks(
+                    loadedTracks = tracks,
+                    offlineOnly = false,
+                    collectionId = albumCollectionKey
+                ) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
             },
@@ -549,7 +609,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                     )
                 )
             },
-            ratingOverrides = ratingOverrides
+            ratingOverrides = ratingOverrides,
+            loadingAction = activeLoadingAction
         )
     }
 
@@ -569,10 +630,14 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val offlineCollections by viewModel.offlineCollections.collectAsStateWithLifecycle()
         val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
         val settings by viewModel.settings.collectAsStateWithLifecycle()
+        val loadingCollectionAction by viewModel.loadingCollectionAction.collectAsStateWithLifecycle()
         val hasServerCredentials = settings.hasServerCredentials
         val pinnedPlaylistKeys = settings.pinnedPlaylistKeys
         val playlistCollectionKey = OfflineCollectionEntity.playlistKey(playlistKey)
         val isPlaylistSynced = offlineCollections.any { it.collectionKey == playlistCollectionKey }
+        val activeLoadingAction = loadingCollectionAction
+            ?.takeIf { it.collectionId == playlistCollectionKey }
+            ?.action
         LaunchedEffect(playlistKey) {
             viewModel.loadPlaylistTracks(playlistKey)
             viewModel.maybeAutoSyncPlaylistInBackground(playlistKey, playlistTitle)
@@ -590,7 +655,9 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                     tracks = tracks,
                     startIndex = index,
                     offlineOnly = false,
-                    playlistPaginationKey = playlistKey
+                    playlistPaginationKey = playlistKey,
+                    collectionId = if (index == 0) playlistCollectionKey else null,
+                    actionType = CollectionActionType.PLAY
                 ) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
@@ -599,7 +666,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                 viewModel.requestShuffleTracks(
                     loadedTracks = tracks,
                     offlineOnly = false,
-                    playlistPaginationKey = playlistKey
+                    playlistPaginationKey = playlistKey,
+                    collectionId = playlistCollectionKey
                 ) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
@@ -623,7 +691,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             },
             ratingOverrides = ratingOverrides,
             isPinned = playlistKey in pinnedPlaylistKeys,
-            onTogglePin = { viewModel.togglePinnedPlaylist(playlistKey, playlistTitle) }
+            onTogglePin = { viewModel.togglePinnedPlaylist(playlistKey, playlistTitle) },
+            loadingAction = activeLoadingAction
         )
     }
 
@@ -639,6 +708,11 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
         val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()
+        val loadingCollectionAction by viewModel.loadingCollectionAction.collectAsStateWithLifecycle()
+        val offlineId = "offline:$collectionKey"
+        val activeLoadingAction = loadingCollectionAction
+            ?.takeIf { it.collectionId == offlineId }
+            ?.action
         LaunchedEffect(collectionKey) { viewModel.loadOfflineCollectionTracks(collectionKey) }
         TrackListScreen(
             title = title.ifBlank { "Offline" },
@@ -648,12 +722,22 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             artworkUrlProvider = { null },
             onRetry = { viewModel.loadOfflineCollectionTracks(collectionKey) },
             onPlayTrack = { tracks, index ->
-                viewModel.requestPlayTracks(tracks, index, offlineOnly = true) {
+                viewModel.requestPlayTracks(
+                    tracks = tracks,
+                    startIndex = index,
+                    offlineOnly = true,
+                    collectionId = if (index == 0) offlineId else null,
+                    actionType = CollectionActionType.PLAY
+                ) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
             },
             onShufflePlay = { tracks ->
-                viewModel.requestShuffleTracks(tracks, offlineOnly = true) {
+                viewModel.requestShuffleTracks(
+                    loadedTracks = tracks,
+                    offlineOnly = true,
+                    collectionId = offlineId
+                ) {
                     navController.navigate(Routes.PLAYER) { launchSingleTop = true }
                 }
             },
@@ -666,7 +750,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
                     )
                 )
             },
-            ratingOverrides = ratingOverrides
+            ratingOverrides = ratingOverrides,
+            loadingAction = activeLoadingAction
         )
     }
 
@@ -1018,6 +1103,7 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
         val pendingRatingCount by viewModel.pendingRatingCount.collectAsStateWithLifecycle()
         val streamCacheBytes by viewModel.streamCacheUsedBytes.collectAsStateWithLifecycle()
         val recentEvents by viewModel.recentDiagnosticEvents.collectAsStateWithLifecycle()
+        val activeStream by viewModel.activeStream.collectAsStateWithLifecycle()
         LaunchedEffect(Unit) { viewModel.refreshDiagnosticsSnapshot() }
         WalkLogExportScreen(
             activeTransport = activeTransport,
@@ -1029,6 +1115,7 @@ internal fun NavGraphBuilder.wristTunesSettingsRoutes(
             pendingRatingCount = pendingRatingCount,
             streamCacheBytes = streamCacheBytes,
             recentEvents = recentEvents,
+            activeStream = activeStream,
             onClose = {
                 onSuppressNextPop()
                 navController.popBackStack()

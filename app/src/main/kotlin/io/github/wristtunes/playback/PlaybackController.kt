@@ -386,7 +386,8 @@ class PlaybackController(
     private val context: Context,
     private val offlineRepository: OfflineRepository,
     private val settingsRepository: SettingsRepository,
-    private val ensureInitialized: suspend () -> Unit = { settingsRepository.ensureInitialized() }
+    private val ensureInitialized: suspend () -> Unit = { settingsRepository.ensureInitialized() },
+    private val diagnosticsStore: PlaybackDiagnosticsStore? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val controllerMutex = Mutex()
@@ -402,6 +403,7 @@ class PlaybackController(
     private var queueGeneration: Long = 0L
     private var isBatchMutatingQueue: Boolean = false
     private var lastSyncedMediaId: String? = null
+    private var lastSyncedOffsetMs: Long = 0L
     private val positionSmoother = PlaybackPositionSmoother()
     private val offsetTracker = PlaybackOffsetTracker()
 
@@ -663,6 +665,7 @@ class PlaybackController(
                 .mediaMetadata.extras?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
             val startMediaId = resolvedItems[safeStart].mediaId
             lastSyncedMediaId = startMediaId
+            lastSyncedOffsetMs = startOffsetMs
             offsetTracker.reset(startMediaId, startOffsetMs)
             val clampedStartPos = positionSmoother.reset(
                 mediaId = startMediaId,
@@ -812,6 +815,7 @@ class PlaybackController(
     fun seekToNext() {
         val player = controller ?: return
         if (player.hasNextMediaItem() || (player.mediaItemCount > 1 && player.repeatMode == Player.REPEAT_MODE_ALL)) {
+            diagnosticsStore?.record(DiagnosticTag.QUEUE, "Skip: Next")
             player.seekToNextMediaItem()
         }
     }
@@ -833,6 +837,7 @@ class PlaybackController(
             durationMs = currentDur
         )
         if (effectivePos > PREVIOUS_RESTART_THRESHOLD_MS || !player.hasPreviousMediaItem()) {
+            diagnosticsStore?.record(DiagnosticTag.QUEUE, "Skip: Restart")
             val dur = _positionState.value.durationMs
             val isAdvancing = player.isPlaying && player.playbackState != Player.STATE_BUFFERING
             positionSmoother.reset(
@@ -850,6 +855,7 @@ class PlaybackController(
             )
             return
         }
+        diagnosticsStore?.record(DiagnosticTag.QUEUE, "Skip: Prev")
         positionSmoother.invalidate()
         player.seekToPrevious()
     }
@@ -881,6 +887,7 @@ class PlaybackController(
     fun skipToQueueIndex(index: Int) {
         val player = controller ?: return
         if (index !in 0 until player.mediaItemCount) return
+        diagnosticsStore?.record(DiagnosticTag.QUEUE, "Skip: Queue #${index + 1}")
         positionSmoother.invalidate()
         val targetOffsetMs = player.getMediaItemAt(index).mediaMetadata.extras
             ?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
@@ -956,12 +963,13 @@ class PlaybackController(
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val nextId = mediaItem?.mediaId
-            if (nextId != lastSyncedMediaId) {
+            val streamOffsetMs = mediaItem?.mediaMetadata?.extras
+                ?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
+            if (nextId != lastSyncedMediaId || streamOffsetMs != lastSyncedOffsetMs) {
                 lastSyncedMediaId = nextId
+                lastSyncedOffsetMs = streamOffsetMs
                 val metaDur = mediaItem?.mediaMetadata?.extras
                     ?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
-                val streamOffsetMs = mediaItem?.mediaMetadata?.extras
-                    ?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
                 offsetTracker.reset(nextId, streamOffsetMs)
                 val safeDur = metaDur.coerceAtLeast(0L)
                 val clampedStart = PlaybackPositionResolver.effectivePositionMs(
@@ -1053,15 +1061,19 @@ class PlaybackController(
         val artworkModel = resolveArtworkModel(ratingKey, localThumb, remoteArt, meta?.artworkUri)
         val metadataDurationMs = extras?.getLong(PlaybackService.EXTRA_DURATION_MS, 0L) ?: 0L
 
+        val streamOffsetMs = extras?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
         val transitionReset = ratingKey.isNotEmpty() && ratingKey != lastSyncedMediaId
         if (transitionReset) {
             lastSyncedMediaId = ratingKey
+            lastSyncedOffsetMs = streamOffsetMs
         } else if (ratingKey.isEmpty()) {
             lastSyncedMediaId = null
+            lastSyncedOffsetMs = 0L
             offsetTracker.reset(null, 0L)
+        } else if (streamOffsetMs != lastSyncedOffsetMs) {
+            lastSyncedOffsetMs = streamOffsetMs
         }
 
-        val streamOffsetMs = extras?.getLong(PlaybackService.EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L
         val dur = PlaybackDurationResolver.resolveDurationMs(
             playerDurationMs = player.duration,
             metadataDurationMs = metadataDurationMs,

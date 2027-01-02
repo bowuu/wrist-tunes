@@ -5,9 +5,13 @@ import io.github.wristtunes.data.api.EndpointType
 import io.github.wristtunes.data.network.DataUsageSnapshot
 import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.ui.util.FormatUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,7 +45,88 @@ enum class DiagnosticTag(val label: String) {
     OFFLOAD("OFFLOAD"),
     BUF("BUF"),
     ERR("ERR"),
-    OTA("OTA")
+    OTA("OTA"),
+    CFG("CFG"),
+    QUEUE("QUEUE"),
+    TRACK("TRACK")
+}
+
+data class ActiveStreamInfo(
+    val requestedQualityLabel: String = "",
+    val playbackSource: String = "",
+    val codec: String = "",
+    val bitrateKbps: Int? = null,
+    val sampleRateHz: Int? = null,
+    val channelCount: Int? = null,
+    val cacheStatus: String? = null,
+    val offsetSeconds: Long = 0L
+) {
+    val isIdle: Boolean
+        get() = playbackSource.isBlank() && codec.isBlank()
+
+    fun signature(): String =
+        "$requestedQualityLabel|$playbackSource|$codec|${bitrateKbps ?: -1}|${sampleRateHz ?: -1}|${channelCount ?: -1}|${cacheStatus.orEmpty()}|$offsetSeconds"
+}
+
+/**
+ * Formats sanitized active-stream audio telemetry for `[TRACK]` events and the Walk Log header.
+ * Never includes tokens, raw URLs, or personal file paths.
+ */
+object StreamTelemetryFormatter {
+    fun formatSampleRate(sampleRateHz: Int?, withSpace: Boolean): String? {
+        val hz = sampleRateHz?.takeIf { it > 0 } ?: return null
+        val khz = hz / 1_000.0
+        val num = String.format(Locale.US, "%.1f", khz).removeSuffix(".0")
+        return if (withSpace) "$num kHz" else "${num}kHz"
+    }
+
+    fun formatMimeToCodec(mimeType: String?): String? {
+        val mime = mimeType?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return null
+        return when {
+            mime == "audio/mpeg" || mime.contains("mp3") -> "MP3"
+            mime.contains("opus") -> "OPUS"
+            mime.contains("flac") -> "FLAC"
+            mime == "audio/mp4a-latm" || mime.contains("aac") -> "AAC"
+            mime.contains("vorbis") -> "OGG"
+            mime.contains("alac") -> "ALAC"
+            mime.contains("raw") || mime.contains("pcm") -> "PCM"
+            mime.contains("wav") -> "WAV"
+            else -> mime.substringAfter('/').uppercase(Locale.US).take(8).takeIf { it.isNotBlank() }
+        }
+    }
+
+    fun formatHeaderSummary(info: ActiveStreamInfo?): String {
+        if (info == null || info.isIdle) return "Idle"
+        val parts = ArrayList<String>(4)
+        if (info.playbackSource.isNotBlank()) parts.add(info.playbackSource)
+        if (info.codec.isNotBlank()) parts.add(info.codec)
+        info.bitrateKbps?.takeIf { it > 0 }?.let { parts.add("$it kbps") }
+        formatSampleRate(info.sampleRateHz, withSpace = true)?.let { parts.add(it) }
+        val base = parts.joinToString(" · ")
+        val suffixParts = ArrayList<String>(2)
+        if (!info.cacheStatus.isNullOrBlank()) suffixParts.add(info.cacheStatus)
+        if (info.offsetSeconds > 0L) suffixParts.add("offset ${info.offsetSeconds}s")
+        return if (suffixParts.isNotEmpty()) {
+            PlaybackErrorDiagnostics.sanitizeLogMessage("$base (${suffixParts.joinToString(", ")})")
+        } else {
+            PlaybackErrorDiagnostics.sanitizeLogMessage(base)
+        }
+    }
+
+    fun formatTrackEvent(info: ActiveStreamInfo): String {
+        val parts = ArrayList<String>(7)
+        if (info.requestedQualityLabel.isNotBlank()) {
+            parts.add("req=${info.requestedQualityLabel}")
+        }
+        if (info.playbackSource.isNotBlank()) parts.add(info.playbackSource)
+        if (info.codec.isNotBlank()) parts.add(info.codec)
+        info.bitrateKbps?.takeIf { it > 0 }?.let { parts.add("${it}k") }
+        formatSampleRate(info.sampleRateHz, withSpace = false)?.let { parts.add(it) }
+        info.channelCount?.takeIf { it > 0 }?.let { parts.add("${it}ch") }
+        if (!info.cacheStatus.isNullOrBlank()) parts.add("cache=${info.cacheStatus.lowercase(Locale.US)}")
+        if (info.offsetSeconds > 0L) parts.add("offset=${info.offsetSeconds}s")
+        return PlaybackErrorDiagnostics.sanitizeLogMessage(parts.joinToString(" "))
+    }
 }
 
 data class DiagnosticEvent(
@@ -65,7 +150,8 @@ object DiagnosticEventFormatter {
     private val RETRYABLE_GAINED_REGEX = Regex("""^Retryable gained \(([^)]+)\)$""")
     private val RETESTING_DIRECT_REGEX = Regex("""^Retesting Direct \(on ([^)]+)\)$""")
     private val BUFFER_STALL_REGEX = Regex("""^Buffering stall (\d+)ms$""")
-    private val ERR_REGEX = Regex("""^([a-z_]+)(?:\s+HTTP\s+(\d+))?\s+(ERROR_CODE_[A-Z0-9_]+)$""")
+    private val ERR_REGEX = Regex("""^([a-z_]+)(?:\s+HTTP\s+(\d+))?\s+(ERROR_CODE_[A-Z0-9_]+)(?:\s+\(([^)]+)\))?$""")
+    private val COLLAPSED_FLAPS_REGEX = Regex("""^(.+?)\s+\(collapsed (\d+) flaps?\)$""")
     private val OTA_CHECK_REGEX = Regex("""^(Bg )?[Cc]heck \(([^)]+)\)$""")
     private val OTA_FOUND_REGEX = Regex("""^(Bg )?[Ff]ound (v[^\s(]+).*$""")
     private val OTA_UP_TO_DATE_REGEX = Regex("""^(Bg )?[Uu]p to date.*$""")
@@ -83,6 +169,9 @@ object DiagnosticEventFormatter {
             DiagnosticTag.ERR -> formatError(cleaned)
             DiagnosticTag.URL -> formatUrl(cleaned)
             DiagnosticTag.OTA -> formatOta(cleaned)
+            DiagnosticTag.CFG -> cleaned
+            DiagnosticTag.QUEUE -> cleaned
+            DiagnosticTag.TRACK -> cleaned
         }
     }
 
@@ -114,12 +203,15 @@ object DiagnosticEventFormatter {
     }
 
     private fun formatOffload(msg: String): String {
-        val rawState = msg
+        val collapsedMatch = COLLAPSED_FLAPS_REGEX.matchEntire(msg)
+        val coreMsg = collapsedMatch?.groupValues?.get(1) ?: msg
+        val collapsedCount = collapsedMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
+        val rawState = coreMsg
             .removePrefix("Offload:")
             .removePrefix("Low Power:")
             .trim()
             .lowercase(Locale.US)
-        return when (rawState) {
+        val label = when (rawState) {
             "active (dsp)", "active" -> "Low power: active"
             "sleeping" -> "Low power: sleeping"
             "waiting", "standby" -> "Low power: standby"
@@ -127,6 +219,7 @@ object DiagnosticEventFormatter {
             "software" -> "Low power: software"
             else -> "Low power: $rawState"
         }
+        return if (collapsedCount > 0) "$label ($collapsedCount flaps)" else label
     }
 
     private fun formatFocus(msg: String): String = when (msg.lowercase(Locale.US)) {
@@ -235,7 +328,8 @@ object WalkLogExportFormatter {
         streamCacheBytes: Long,
         pendingScrobbleCount: Int,
         pendingRatingCount: Int,
-        chronologicalEvents: List<DiagnosticEvent>
+        chronologicalEvents: List<DiagnosticEvent>,
+        activeStream: ActiveStreamInfo? = null
     ): String {
         val headerDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US)
         val eventTimeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -247,7 +341,7 @@ object WalkLogExportFormatter {
             else -> "Direct (${PlaybackErrorDiagnostics.safeHostForLog(endpointHealth.activeUrl)})"
         }
         val pendingTotal = pendingScrobbleCount + pendingRatingCount
-        val lines = ArrayList<String>(chronologicalEvents.size + 18)
+        val lines = ArrayList<String>(chronologicalEvents.size + 20)
 
         lines.add("WristTunes Walk Log")
         lines.add("===================")
@@ -256,6 +350,7 @@ object WalkLogExportFormatter {
         lines.add("Transport: ${activeTransport.label}")
         lines.add("Server: $serverMode")
         lines.add("Stream Quality: $streamQualityLabel")
+        lines.add("Active Stream: ${StreamTelemetryFormatter.formatHeaderSummary(activeStream)}")
         lines.add("Low Power Setting: ${if (audioOffloadSettingEnabled) "On" else "Off"}")
         lines.add("Low Power State: ${audioOffloadRuntimeState.label}")
         lines.add(
@@ -297,7 +392,9 @@ object WalkLogExportFormatter {
  */
 class PlaybackDiagnosticsStore(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
-    private val maxEvents: Int = MAX_EVENTS
+    private val maxEvents: Int = MAX_EVENTS,
+    private val offloadDebounceMs: Long = OFFLOAD_FLAP_DEBOUNCE_MS,
+    private val offloadScope: CoroutineScope? = null
 ) {
     private val _activeTransport = MutableStateFlow(NetworkTransport.OFFLINE)
     val activeTransport: StateFlow<NetworkTransport> = _activeTransport.asStateFlow()
@@ -305,6 +402,15 @@ class PlaybackDiagnosticsStore(
     private val _audioOffloadRuntimeState = MutableStateFlow(AudioOffloadRuntimeState.ENABLED_WAITING)
     val audioOffloadRuntimeState: StateFlow<AudioOffloadRuntimeState> =
         _audioOffloadRuntimeState.asStateFlow()
+
+    private val _activeStream = MutableStateFlow<ActiveStreamInfo?>(null)
+    val activeStream: StateFlow<ActiveStreamInfo?> = _activeStream.asStateFlow()
+
+    private val offloadLogLock = Any()
+    private var lastLoggedOffloadState: AudioOffloadRuntimeState? = null
+    private var lastLoggedOffloadMs: Long = Long.MIN_VALUE
+    private var suppressedOffloadFlaps: Int = 0
+    private var pendingOffloadJob: Job? = null
 
     private val eventsLock = Any()
     private val eventsRing = ArrayDeque<DiagnosticEvent>(maxEvents.coerceAtLeast(1))
@@ -315,14 +421,81 @@ class PlaybackDiagnosticsStore(
         _activeTransport.value = transport
     }
 
+    fun updateActiveStream(info: ActiveStreamInfo?) {
+        _activeStream.value = info
+    }
+
+    /**
+     * Immediately updates the live Diagnostics UI offload state while debouncing/collapsing
+     * sub-2-second `Standby <-> Sleeping` flaps using a single-shot coroutine timer (zero polling).
+     */
     fun updateAudioOffloadState(
         state: AudioOffloadRuntimeState,
         logTransition: Boolean = true
     ) {
         val previous = _audioOffloadRuntimeState.value
         _audioOffloadRuntimeState.value = state
-        if (logTransition && previous != state) {
-            record(DiagnosticTag.OFFLOAD, "Offload: ${state.label}")
+        if (!logTransition || previous == state) return
+
+        val scope = offloadScope
+        var immediateMessage: String? = null
+        synchronized(offloadLogLock) {
+            pendingOffloadJob?.cancel()
+            pendingOffloadJob = null
+
+            if (state == lastLoggedOffloadState) {
+                suppressedOffloadFlaps++
+                return
+            }
+
+            val now = clockMs()
+            val shouldLogImmediately = state == AudioOffloadRuntimeState.OFF_BY_SETTING ||
+                lastLoggedOffloadState == null ||
+                (scope == null && (lastLoggedOffloadMs == Long.MIN_VALUE || now - lastLoggedOffloadMs >= offloadDebounceMs))
+
+            if (shouldLogImmediately) {
+                immediateMessage = formatAndCommitOffloadLocked(state, now)
+            } else if (scope != null) {
+                val targetState = state
+                var spawned: Job? = null
+                spawned = scope.launch {
+                    delay(offloadDebounceMs.coerceAtLeast(0L))
+                    val committedMessage = synchronized(offloadLogLock) {
+                        if (pendingOffloadJob !== spawned) return@synchronized null
+                        pendingOffloadJob = null
+                        if (_audioOffloadRuntimeState.value != targetState || targetState == lastLoggedOffloadState) {
+                            suppressedOffloadFlaps++
+                            return@synchronized null
+                        }
+                        formatAndCommitOffloadLocked(targetState, clockMs())
+                    }
+                    if (committedMessage != null) {
+                        record(DiagnosticTag.OFFLOAD, committedMessage)
+                    }
+                }
+                pendingOffloadJob = spawned
+            } else {
+                suppressedOffloadFlaps++
+            }
+        }
+        if (immediateMessage != null) {
+            record(DiagnosticTag.OFFLOAD, immediateMessage)
+        }
+    }
+
+    private fun formatAndCommitOffloadLocked(
+        state: AudioOffloadRuntimeState,
+        timestampMs: Long
+    ): String {
+        val flaps = suppressedOffloadFlaps
+        suppressedOffloadFlaps = 0
+        lastLoggedOffloadState = state
+        lastLoggedOffloadMs = timestampMs
+        return if (flaps > 0) {
+            val word = if (flaps == 1) "flap" else "flaps"
+            "Offload: ${state.label} (collapsed $flaps $word)"
+        } else {
+            "Offload: ${state.label}"
         }
     }
 
@@ -359,7 +532,8 @@ class PlaybackDiagnosticsStore(
     }
 
     companion object {
-        const val MAX_EVENTS = 120
+        const val MAX_EVENTS = 200
         const val ON_WRIST_MAX_EVENTS = 20
+        const val OFFLOAD_FLAP_DEBOUNCE_MS = 2_000L
     }
 }

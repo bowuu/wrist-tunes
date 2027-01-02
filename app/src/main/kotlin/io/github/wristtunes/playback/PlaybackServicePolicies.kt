@@ -11,10 +11,165 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.ShuffleOrder
 import io.github.wristtunes.data.api.ConnectionHealth
 import io.github.wristtunes.data.api.MediaUrlBuilder
+import io.github.wristtunes.data.model.MediaTrack
+import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.network.NetworkTransport
+import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
+import java.util.UUID
 import kotlin.random.Random
+
+internal data class RebuiltStreamItemPlan(
+    val url: String,
+    val formatBadge: String,
+    val isDirectPlay: Boolean,
+    val cacheKey: String,
+    val transcodeFallbackUrl: String? = null,
+    val transcodeFallbackBadge: String? = null,
+    val transcodeFallbackCacheKey: String? = null,
+    val directFallbackUrl: String? = null,
+    val directFallbackBadge: String? = null,
+    val directFallbackCacheKey: String? = null,
+    val streamOffsetMs: Long = 0L,
+    val playerSeekMs: Long = 0L
+)
+
+/**
+ * Pure, JVM-testable planner for rebuilding active queue items immediately when `StreamQuality`
+ * changes: offline/local items return `null` (kept untouched with zero network calls), while the
+ * active remote item preserves approximate playback position cleanly across Direct <-> Transcode.
+ */
+internal object StreamQualityQueueRebuilder {
+    private const val OFFSET_START_THRESHOLD_MS = 1_000L
+
+    fun planItemRebuild(
+        track: MediaTrack,
+        isOffline: Boolean,
+        uriScheme: String?,
+        baseUrl: String,
+        newQuality: StreamQuality,
+        clientIdentifier: String?,
+        isActiveItem: Boolean,
+        effectivePositionMs: Long,
+        sessionId: String = UUID.randomUUID().toString()
+    ): RebuiltStreamItemPlan? {
+        if (isOffline || StreamCacheKeys.isLocalScheme(uriScheme)) return null
+        if (baseUrl.isBlank()) return null
+
+        val streamPlan = MediaUrlBuilder.resolveStreamPlan(
+            baseUrl = baseUrl,
+            track = track,
+            quality = newQuality,
+            sessionId = sessionId,
+            clientIdentifier = clientIdentifier
+        )
+        val tier = StreamCacheKeys.qualityTierForStream(newQuality)
+        val primaryCacheKey = StreamCacheKeys.forTrack(track.ratingKey, tier)
+        val transcodeFbCacheKey = streamPlan.transcodeFallbackUrl?.let {
+            StreamCacheKeys.forTrack(track.ratingKey, tier, StreamCacheKeys.VARIANT_MP3_FALLBACK)
+        }
+        val directFbCacheKey = streamPlan.directFallbackUrl?.let {
+            StreamCacheKeys.forTrack(track.ratingKey, tier, StreamCacheKeys.VARIANT_DIRECT_FALLBACK)
+        }
+
+        val safePosMs = effectivePositionMs.coerceAtLeast(0L)
+        val (effectiveUrl, offsetMs, seekMs) = if (!isActiveItem) {
+            Triple(streamPlan.primaryUrl, 0L, 0L)
+        } else if (streamPlan.isDirectPlay) {
+            Triple(streamPlan.primaryUrl, 0L, safePosMs)
+        } else if (safePosMs >= OFFSET_START_THRESHOLD_MS) {
+            val rewritten = MediaUrlBuilder.withTranscodeOffsetAndFreshSession(
+                url = streamPlan.primaryUrl,
+                positionMs = safePosMs,
+                sessionId = sessionId
+            )
+            if (rewritten != null) {
+                Triple(rewritten.first, rewritten.second, 0L)
+            } else {
+                Triple(streamPlan.primaryUrl, 0L, 0L)
+            }
+        } else {
+            Triple(streamPlan.primaryUrl, 0L, 0L)
+        }
+
+        return RebuiltStreamItemPlan(
+            url = effectiveUrl,
+            formatBadge = streamPlan.formatBadge,
+            isDirectPlay = streamPlan.isDirectPlay,
+            cacheKey = primaryCacheKey,
+            transcodeFallbackUrl = streamPlan.transcodeFallbackUrl,
+            transcodeFallbackBadge = streamPlan.transcodeFallbackBadge,
+            transcodeFallbackCacheKey = transcodeFbCacheKey,
+            directFallbackUrl = streamPlan.directFallbackUrl,
+            directFallbackBadge = streamPlan.directFallbackBadge,
+            directFallbackCacheKey = directFbCacheKey,
+            streamOffsetMs = offsetMs,
+            playerSeekMs = seekMs
+        )
+    }
+}
+
+/**
+ * Guards `onPlayerError` against stale or superseded errors emitted during rapid track skipping.
+ */
+internal object PlaybackErrorStaleGuard {
+    private val METADATA_ID_REGEX = Regex("""/library/metadata/([^/?&]+)""")
+
+    fun extractStreamIdentity(rawUrl: String?): String? {
+        val clean = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (clean.startsWith("file:", ignoreCase = true)) return clean
+        val parsed = clean.toHttpUrlOrNull() ?: return null
+        if (MediaUrlBuilder.isUniversalTranscodeUrl(clean)) {
+            val pathParam = parsed.queryParameter("path")
+            val match = pathParam?.let { METADATA_ID_REGEX.find(it) }
+            if (match != null) return "transcode:${match.groupValues[1]}"
+        }
+        return "path:${parsed.encodedPath}"
+    }
+
+    fun isStaleError(
+        currentMediaId: String?,
+        currentMediaUri: String?,
+        failedDataSpecUri: String?,
+        causes: List<Throwable>,
+        samePlayerErrorReference: Boolean = true
+    ): Boolean {
+        if (currentMediaId.isNullOrBlank()) return true
+        if (!samePlayerErrorReference) return true
+        if (causes.any { it is CancellationException }) return true
+        val failedId = extractStreamIdentity(failedDataSpecUri)
+        val currentId = extractStreamIdentity(currentMediaUri)
+        if (failedId != null && currentId != null && failedId != currentId) {
+            return true
+        }
+        return false
+    }
+}
+
+internal enum class NetworkErrorAction {
+    RETRY_ONLINE,
+    ENTER_OFFLINE_WAIT
+}
+
+/**
+ * Confirms genuine lack of usable connectivity before entering the offline-wait state so a
+ * transient server or cancelled-stream error while online never strands playback.
+ */
+internal object OfflineErrorDecisionPolicy {
+    fun decide(
+        hasActiveNetwork: Boolean,
+        hasValidatedInternet: Boolean,
+        hasRetryableNetwork: Boolean,
+        hasLivePlatformRetryableNetwork: Boolean
+    ): NetworkErrorAction = when {
+        hasValidatedInternet || hasRetryableNetwork || hasLivePlatformRetryableNetwork ->
+            NetworkErrorAction.RETRY_ONLINE
+        hasActiveNetwork && hasLivePlatformRetryableNetwork ->
+            NetworkErrorAction.RETRY_ONLINE
+        else -> NetworkErrorAction.ENTER_OFFLINE_WAIT
+    }
+}
 
 internal data class QueueReplacementBatch<T>(
     val fromIndex: Int,

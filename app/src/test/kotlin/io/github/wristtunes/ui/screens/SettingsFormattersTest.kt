@@ -365,6 +365,11 @@ class SettingsFormattersTest {
         )
 
         assertEquals("Direct Cache", StorageSettingsCopyFormatter.directCacheLabel())
+        assertEquals("0 B / 64 MB", StorageSettingsCopyFormatter.formatDirectCacheUsage(0L))
+        assertEquals("512 KB / 64 MB", StorageSettingsCopyFormatter.formatDirectCacheUsage(512L * 1024L))
+        assertEquals("1 / 64 MB", StorageSettingsCopyFormatter.formatDirectCacheUsage(1024L * 1024L))
+        assertEquals("39.8 / 64 MB", StorageSettingsCopyFormatter.formatDirectCacheUsage((39.8 * 1024 * 1024).toLong()))
+        assertEquals("64 / 64 MB", StorageSettingsCopyFormatter.formatDirectCacheUsage(64L * 1024L * 1024L))
         assertEquals("Direct play · 0 B", StorageSettingsCopyFormatter.clearCacheSubtitle(0L))
         assertEquals("Clear direct cache?", StorageSettingsCopyFormatter.clearCacheDialogTitle())
         assertTrue(StorageSettingsCopyFormatter.clearCacheDialogMessage(0L).contains("Direct Play streams"))

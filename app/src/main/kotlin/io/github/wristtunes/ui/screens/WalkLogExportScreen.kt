@@ -67,6 +67,7 @@ import io.github.wristtunes.data.network.DataUsageSnapshot
 import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.data.network.WifiIpv4Lease
 import io.github.wristtunes.data.network.WifiNetworkBinder
+import io.github.wristtunes.playback.ActiveStreamInfo
 import io.github.wristtunes.playback.AudioOffloadRuntimeState
 import io.github.wristtunes.playback.DiagnosticEvent
 import io.github.wristtunes.playback.WalkLogExportFormatter
@@ -98,6 +99,7 @@ fun WalkLogExportScreen(
     pendingRatingCount: Int,
     streamCacheBytes: Long,
     recentEvents: List<DiagnosticEvent>,
+    activeStream: ActiveStreamInfo? = null,
     onClose: () -> Unit
 ) {
     val hostContext = LocalContext.current
@@ -127,6 +129,7 @@ fun WalkLogExportScreen(
     val latestPendingRatings by rememberUpdatedState(pendingRatingCount)
     val latestCacheBytes by rememberUpdatedState(streamCacheBytes)
     val latestEvents by rememberUpdatedState(recentEvents)
+    val latestActiveStream by rememberUpdatedState(activeStream)
 
     fun releaseSessionResources() {
         serverRef.getAndSet(null)?.close()
@@ -151,10 +154,11 @@ fun WalkLogExportScreen(
         }
         wifiLeaseRef.getAndSet(acquiredLease)?.release()
 
+        val exportedAtMs = System.currentTimeMillis()
         val payload = WalkLogExportFormatter.formatWalkLogExport(
             versionName = BuildConfig.VERSION_NAME,
             versionCode = BuildConfig.VERSION_CODE,
-            exportedAtMs = System.currentTimeMillis(),
+            exportedAtMs = exportedAtMs,
             activeTransport = latestActiveTransport,
             endpointHealth = latestEndpointHealth,
             streamQualityLabel = latestSettings.streamQuality.label,
@@ -164,7 +168,8 @@ fun WalkLogExportScreen(
             streamCacheBytes = latestCacheBytes,
             pendingScrobbleCount = latestPendingScrobbles,
             pendingRatingCount = latestPendingRatings,
-            chronologicalEvents = latestEvents.asReversed()
+            chronologicalEvents = latestEvents.asReversed(),
+            activeStream = latestActiveStream
         )
 
         val started = withContext(Dispatchers.IO) {
@@ -172,6 +177,7 @@ fun WalkLogExportScreen(
                 WalkLogExportServer(
                     bindAddress = acquiredLease.address,
                     payload = payload,
+                    exportedAtMs = exportedAtMs,
                     onExpired = {
                         uiScope.launch {
                             releaseSessionResources()

@@ -13,11 +13,13 @@ import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
@@ -25,7 +27,9 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -42,6 +46,7 @@ import io.github.wristtunes.complication.NowPlayingSnapshotHolder
 import io.github.wristtunes.data.api.ConnectionHealth
 import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.model.SavedServerConnection
+import io.github.wristtunes.data.model.StreamQuality
 import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.data.offline.OfflineRepository
 import io.github.wristtunes.data.offline.ScrobbleCompletionTracker
@@ -53,10 +58,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
@@ -126,6 +134,19 @@ class PlaybackService : MediaLibraryService() {
     private var activeBaseUrl: String = ""
     @Volatile
     private var lastObservedBaseUrl: String? = null
+    @Volatile
+    private var lastObservedStreamQuality: StreamQuality? = null
+    @Volatile
+    private var activeClientIdentifier: String = ""
+    @Volatile
+    private var isRebuildingQuality: Boolean = false
+    private val qualityRebuildMutex = Mutex()
+    private val trackTelemetryLock = Any()
+    @Volatile
+    private var lastLoggedTrackSignature: String? = null
+    @Volatile
+    private var lastDecodedFormat: Format? = null
+    private var activeTrackTelemetryJob: Job? = null
     @Volatile
     private var activeServerConnections: List<SavedServerConnection> = emptyList()
     private val relayRetestLock = Any()
@@ -446,6 +467,17 @@ class PlaybackService : MediaLibraryService() {
             }
         })
 
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: DecoderReuseEvaluation?
+            ) {
+                lastDecodedFormat = format
+                publishActiveStreamTelemetry(logEvent = true)
+            }
+        })
+
         // Hardware audio offload preference is applied reactively from DataStore below (default
         // enabled) so toggling it in Settings takes effect immediately without restarting the app.
         // In Media3 1.11.2, offload scheduling is enabled automatically when audio offload is
@@ -511,6 +543,19 @@ class PlaybackService : MediaLibraryService() {
                             excludeIndex = player.currentMediaItemIndex
                         )
                     }
+                }
+        }
+
+        serviceScope.launch {
+            settingsRepository.settingsFlow
+                .map { it.streamQuality to it.clientIdentifier }
+                .distinctUntilChanged()
+                .collectLatest { (quality, clientId) ->
+                    activeClientIdentifier = clientId
+                    val prevQuality = lastObservedStreamQuality
+                    lastObservedStreamQuality = quality
+                    if (prevQuality == null || prevQuality == quality) return@collectLatest
+                    rebuildQueueForStreamQuality(previousQuality = prevQuality, targetQuality = quality)
                 }
         }
 
@@ -626,6 +671,15 @@ class PlaybackService : MediaLibraryService() {
                     updatedUserRatings.clear()
                     queueItemsDirty = true
                     savedQueuePersisted = false
+                    clearActiveStreamTelemetry()
+                }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val selectedAudio = extractSelectedAudioFormat(tracks)
+                if (selectedAudio != null && lastDecodedFormat == null) {
+                    lastDecodedFormat = selectedAudio
+                    publishActiveStreamTelemetry(logEvent = true)
                 }
             }
 
@@ -733,8 +787,22 @@ class PlaybackService : MediaLibraryService() {
                 if (mediaItem?.mediaId != pendingNetworkRetryMediaId) {
                     clearPendingNetworkRetry()
                 }
-                scrobbledMediaKey = null
-                cancelScrobbleThresholdCheck()
+                val rebuilding = isRebuildingQuality
+                if (!rebuilding) {
+                    scrobbledMediaKey = null
+                    cancelScrobbleThresholdCheck()
+                }
+                lastDecodedFormat = null
+                synchronized(trackTelemetryLock) {
+                    lastLoggedTrackSignature = null
+                }
+                activeTrackTelemetryJob?.cancel()
+                activeTrackTelemetryJob = null
+                if (mediaItem == null) {
+                    clearActiveStreamTelemetry()
+                } else {
+                    publishActiveStreamTelemetry(logEvent = false)
+                }
                 if (!StreamCacheKeys.isRemoteScheme(mediaItem?.localConfiguration?.uri?.scheme)) {
                     stopOnlineTimelineReporting()
                 }
@@ -751,7 +819,7 @@ class PlaybackService : MediaLibraryService() {
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                     flushDataUsageAsync()
                 }
-                if (mediaItem != null) {
+                if (mediaItem != null && !rebuilding) {
                     val extras = mediaItem.mediaMetadata.extras
                     val offlineOnly = extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false
                     val recentTrack = MediaItemFactory.toMediaTrack(mediaItem)
@@ -781,6 +849,22 @@ class PlaybackService : MediaLibraryService() {
                 val currentUri = current.localConfiguration?.uri?.toString().orEmpty()
                 val isLocal = StreamCacheKeys.isLocalScheme(current.localConfiguration?.uri?.scheme)
                 val causes = generateSequence<Throwable>(error.cause) { it.cause }.toList()
+                val failedDataSpecUri = causes
+                    .filterIsInstance<HttpDataSource.HttpDataSourceException>()
+                    .firstOrNull()
+                    ?.dataSpec
+                    ?.uri
+                    ?.toString()
+                if (PlaybackErrorStaleGuard.isStaleError(
+                        currentMediaId = current.mediaId,
+                        currentMediaUri = currentUri,
+                        failedDataSpecUri = failedDataSpecUri,
+                        causes = causes,
+                        samePlayerErrorReference = (player.playerError === error)
+                    )
+                ) {
+                    return
+                }
                 val httpStatus = PlaybackErrorDiagnostics.extractHttpStatusCode(causes)
                 val causeSummary = PlaybackErrorDiagnostics.summarizeCauseChain(error)
                 val logHost = PlaybackErrorDiagnostics.safeHostForLog(currentUri)
@@ -866,7 +950,17 @@ class PlaybackService : MediaLibraryService() {
 
                 if (isPlaybackFailoverEligible(error)) {
                     val currentBaseUrl = extractOriginUrl(currentUri)
-                    val retryableNetwork = hasRetryableNetwork()
+                    val trackedRetryable = activeNetwork?.let { net ->
+                        runCatching { connectivityManager.getNetworkCapabilities(net) }.getOrNull()
+                    }?.let(::isRetryableCapabilities) ?: false
+                    val liveRetryable = hasRetryableNetwork()
+                    val onlineDecision = OfflineErrorDecisionPolicy.decide(
+                        hasActiveNetwork = (activeNetwork != null || connectivityManager.activeNetwork != null),
+                        hasValidatedInternet = hasValidatedInternet(),
+                        hasRetryableNetwork = trackedRetryable,
+                        hasLivePlatformRetryableNetwork = liveRetryable
+                    )
+                    val retryableNetwork = onlineDecision == NetworkErrorAction.RETRY_ONLINE
                     val userMessage = PlaybackErrorDiagnostics.formatUserErrorMessage(
                         errorCode = error.errorCode,
                         causes = causes,
@@ -898,6 +992,7 @@ class PlaybackService : MediaLibraryService() {
                     if (!currentBaseUrl.isNullOrBlank()) {
                         val failedIndex = player.currentMediaItemIndex
                         val failedMediaId = current.mediaId
+                        val failedUri = currentUri
                         val failedPositionMs = currentPosMs
                         val isRelay = ConnectionHealth.isRelayOrigin(currentBaseUrl, activeServerConnections)
                         val isUnreachableLanOnCellular =
@@ -946,8 +1041,10 @@ class PlaybackService : MediaLibraryService() {
                                     directRetryJob = null
                                     if (!::player.isInitialized || !player.playWhenReady) return@withContext
                                     val active = player.currentMediaItem ?: return@withContext
+                                    val activeUri = active.localConfiguration?.uri?.toString().orEmpty()
                                     if (player.currentMediaItemIndex != failedIndex ||
                                         active.mediaId != failedMediaId ||
+                                        activeUri != failedUri ||
                                         StreamCacheKeys.isLocalScheme(active.localConfiguration?.uri?.scheme) ||
                                         player.playerError == null
                                     ) {
@@ -997,7 +1094,11 @@ class PlaybackService : MediaLibraryService() {
                                 failoverJob = null
                                 failoverMediaId = null
                                 val active = player.currentMediaItem ?: return@withContext
-                                if (player.currentMediaItemIndex != failedIndex || active.mediaId != failedMediaId) {
+                                val activeUri = active.localConfiguration?.uri?.toString().orEmpty()
+                                if (player.currentMediaItemIndex != failedIndex ||
+                                    active.mediaId != failedMediaId ||
+                                    activeUri != failedUri
+                                ) {
                                     return@withContext
                                 }
                                 if (alternateBaseUrl != null) {
@@ -1546,13 +1647,306 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    private suspend fun rebuildQueueForStreamQuality(
+        previousQuality: StreamQuality,
+        targetQuality: StreamQuality
+    ) {
+        qualityRebuildMutex.withLock {
+            // Abort immediately if a newer quality choice superseded this rebuild.
+            val latestQuality = settingsRepository.settingsFlow.first().streamQuality
+            if (latestQuality != targetQuality) return@withLock
+            val baseUrl = activeBaseUrl
+            val clientId = activeClientIdentifier
+            val rebuiltCount = withContext(Dispatchers.Main.immediate) {
+                if (!::player.isInitialized || player.mediaItemCount == 0) {
+                    return@withContext -1
+                }
+                if (baseUrl.isBlank()) {
+                    return@withContext -2
+                }
+                val itemCount = player.mediaItemCount
+                val currentIndex = player.currentMediaItemIndex.coerceIn(0, itemCount - 1)
+                val wasPlaying = player.playWhenReady
+                val effectivePosMs = currentEffectivePositionMs(player)
+                val savedScrobbledKey = scrobbledMediaKey
+
+                cancelPendingNetworkRetry()
+                failoverJob?.cancel()
+                failoverJob = null
+                failoverMediaId = null
+                preCacheController.cancel()
+
+                var touched = 0
+                isRebuildingQuality = true
+                try {
+                    val batches = QueueRebasePlanner.planReplacements(
+                        itemCount = itemCount,
+                        excludeIndex = currentIndex
+                    ) { index ->
+                        val item = player.getMediaItemAt(index)
+                        buildRebuiltRemoteMediaItem(
+                            item = item,
+                            baseUrl = baseUrl,
+                            newQuality = targetQuality,
+                            clientIdentifier = clientId,
+                            isActiveItem = false,
+                            effectivePositionMs = 0L
+                        )?.first
+                    }
+                    for (batch in batches) {
+                        player.replaceMediaItems(batch.fromIndex, batch.toIndexExclusive, batch.items)
+                        touched += batch.items.size
+                    }
+
+                    val activeItem = player.getMediaItemAt(currentIndex)
+                    val activeRebuilt = buildRebuiltRemoteMediaItem(
+                        item = activeItem,
+                        baseUrl = baseUrl,
+                        newQuality = targetQuality,
+                        clientIdentifier = clientId,
+                        isActiveItem = true,
+                        effectivePositionMs = effectivePosMs
+                    )
+                    if (activeRebuilt != null) {
+                        val (updatedItem, seekMs) = activeRebuilt
+                        lastDecodedFormat = null
+                        synchronized(trackTelemetryLock) {
+                            lastLoggedTrackSignature = null
+                        }
+                        player.replaceMediaItem(currentIndex, updatedItem)
+                        player.seekTo(currentIndex, seekMs)
+                        player.prepare()
+                        if (wasPlaying) player.play() else player.pause()
+                        touched++
+                    }
+                } finally {
+                    scrobbledMediaKey = savedScrobbledKey
+                    isRebuildingQuality = false
+                }
+
+                queueItemsDirty = true
+                updateWakeModeFor(player.currentMediaItem)
+                applyLoudnessLeveling(player.currentMediaItem)
+                publishActiveStreamTelemetry(logEvent = false)
+                if (player.playbackState == Player.STATE_READY && player.isPlaying) {
+                    scheduleLookaheadPreCacheIfReady(forceReschedule = true)
+                }
+                pushComplicationSnapshot()
+                persistActiveQueueSnapshot(immediate = true)
+                touched
+            }
+
+            val detail = when (rebuiltCount) {
+                -1 -> "no active queue"
+                -2 -> "offline/no server"
+                0 -> "0 remote tracks"
+                1 -> "rebuilt 1 track"
+                else -> "rebuilt $rebuiltCount tracks"
+            }
+            diagnosticsStore.record(
+                DiagnosticTag.CFG,
+                "Stream quality: ${previousQuality.label} -> ${targetQuality.label} ($detail)"
+            )
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildRebuiltRemoteMediaItem(
+        item: MediaItem,
+        baseUrl: String,
+        newQuality: StreamQuality,
+        clientIdentifier: String,
+        isActiveItem: Boolean,
+        effectivePositionMs: Long
+    ): Pair<MediaItem, Long>? {
+        val extras = item.mediaMetadata.extras
+        val isOffline = extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false
+        val uriScheme = item.localConfiguration?.uri?.scheme
+        val track = MediaItemFactory.toMediaTrack(item)
+        val plan = StreamQualityQueueRebuilder.planItemRebuild(
+            track = track,
+            isOffline = isOffline,
+            uriScheme = uriScheme,
+            baseUrl = baseUrl,
+            newQuality = newQuality,
+            clientIdentifier = clientIdentifier.takeIf { it.isNotBlank() },
+            isActiveItem = isActiveItem,
+            effectivePositionMs = effectivePositionMs
+        ) ?: return null
+
+        val artworkUrl = extras?.getString(EXTRA_ARTWORK_URL)
+            ?.takeIf { it.isNotBlank() }
+            ?: MediaUrlBuilder.buildArtworkUrl(
+                baseUrl = baseUrl,
+                thumbPath = track.thumbPath,
+                sizePx = MediaUrlBuilder.BACKDROP_ARTWORK_SIZE_PX
+            )
+        val nextExtras = (extras?.let { Bundle(it) } ?: Bundle()).apply {
+            putBoolean(EXTRA_IS_OFFLINE, false)
+            putString(EXTRA_PLAYBACK_FORMAT_LABEL, plan.formatBadge)
+            putString(EXTRA_CACHE_KEY, plan.cacheKey)
+            putLong(EXTRA_STREAM_OFFSET_MS, plan.streamOffsetMs)
+            putString(EXTRA_TRANSCODE_FALLBACK_URL, plan.transcodeFallbackUrl)
+            putString(EXTRA_TRANSCODE_FALLBACK_BADGE, plan.transcodeFallbackBadge)
+            putString(EXTRA_TRANSCODE_FALLBACK_CACHE_KEY, plan.transcodeFallbackCacheKey)
+            putString(EXTRA_DIRECT_FALLBACK_URL, plan.directFallbackUrl)
+            putString(EXTRA_DIRECT_FALLBACK_BADGE, plan.directFallbackBadge)
+            putString(EXTRA_DIRECT_FALLBACK_CACHE_KEY, plan.directFallbackCacheKey)
+            if (!artworkUrl.isNullOrBlank()) {
+                putString(EXTRA_ARTWORK_URL, artworkUrl)
+            }
+            remove(EXTRA_USED_TRANSCODE_FALLBACK)
+            remove(EXTRA_USED_DIRECT_FALLBACK)
+            remove(EXTRA_REFRESHED_TRANSCODE_SESSION)
+            remove(EXTRA_TRIED_BASE_URLS)
+            if (updatedUserRatings.containsKey(track.ratingKey)) {
+                val overrideRating = updatedUserRatings[track.ratingKey]
+                if (overrideRating != null && overrideRating > 0f) {
+                    putFloat(EXTRA_USER_RATING, overrideRating)
+                } else {
+                    remove(EXTRA_USER_RATING)
+                }
+            }
+        }
+        val rebuilt = item.buildUpon()
+            .setUri(plan.url.toUri())
+            .setCustomCacheKey(plan.cacheKey)
+            .setMediaMetadata(
+                item.mediaMetadata.buildUpon()
+                    .setArtworkUri(artworkUrl?.toUri())
+                    .setExtras(nextExtras)
+                    .build()
+            )
+            .build()
+        return rebuilt to plan.playerSeekMs
+    }
+
+    private fun extractSelectedAudioFormat(tracks: Tracks): Format? {
+        for (group in tracks.groups) {
+            if (group.type == C.TRACK_TYPE_AUDIO && group.isSelected) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        return group.getTrackFormat(i)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun cancelPendingNetworkRetry() {
+        clearPendingNetworkRetry()
+    }
+
+    private fun clearActiveStreamTelemetry() {
+        activeTrackTelemetryJob?.cancel()
+        activeTrackTelemetryJob = null
+        lastDecodedFormat = null
+        synchronized(trackTelemetryLock) {
+            lastLoggedTrackSignature = null
+        }
+        diagnosticsStore.updateActiveStream(null)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun publishActiveStreamTelemetry(logEvent: Boolean) {
+        if (!::player.isInitialized) return
+        val item = player.currentMediaItem ?: run {
+            clearActiveStreamTelemetry()
+            return
+        }
+        val extras = item.mediaMetadata.extras
+        val uriString = item.localConfiguration?.uri?.toString().orEmpty()
+        val isOffline = (extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false) ||
+            StreamCacheKeys.isLocalScheme(item.localConfiguration?.uri?.scheme)
+        val isTranscode = !isOffline && MediaUrlBuilder.isUniversalTranscodeUrl(uriString)
+        val playbackSource = when {
+            isOffline -> "Offline"
+            isTranscode -> "Transcode"
+            else -> "Direct"
+        }
+        val decoded = lastDecodedFormat
+        val codecFromFormat = StreamTelemetryFormatter.formatMimeToCodec(decoded?.sampleMimeType)
+        val codecFromExtra = extras?.getString(EXTRA_AUDIO_CODEC)?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+            ?: extras?.getString(EXTRA_CONTAINER)?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        val codec = codecFromFormat ?: codecFromExtra.orEmpty()
+        val formatBitrateKbps = decoded?.let { fmt ->
+            val raw = when {
+                fmt.bitrate > 0 -> fmt.bitrate
+                fmt.averageBitrate > 0 -> fmt.averageBitrate
+                fmt.peakBitrate > 0 -> fmt.peakBitrate
+                else -> 0
+            }
+            if (raw > 0) (raw / 1_000) else null
+        }
+        val extraBitrateKbps = if (extras != null && extras.containsKey(EXTRA_BITRATE_KBPS)) {
+            extras.getInt(EXTRA_BITRATE_KBPS).takeIf { it > 0 }
+        } else {
+            null
+        }
+        val bitrateKbps = formatBitrateKbps ?: if (!isTranscode) extraBitrateKbps else null
+        val sampleRateHz = decoded?.sampleRate?.takeIf { it > 0 }
+        val channelCount = decoded?.channelCount?.takeIf { it > 0 }
+        val offsetSeconds = (extras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L) / 1_000L
+        val requestedLabel = lastObservedStreamQuality?.compactLabel.orEmpty()
+        val cacheKey = if (playbackSource == "Direct") {
+            extras?.getString(EXTRA_CACHE_KEY)?.takeIf { it.isNotBlank() }
+                ?: item.localConfiguration?.customCacheKey?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val mediaId = item.mediaId
+
+        val baseInfo = ActiveStreamInfo(
+            requestedQualityLabel = requestedLabel,
+            playbackSource = playbackSource,
+            codec = codec,
+            bitrateKbps = bitrateKbps,
+            sampleRateHz = sampleRateHz,
+            channelCount = channelCount,
+            cacheStatus = null,
+            offsetSeconds = offsetSeconds
+        )
+        diagnosticsStore.updateActiveStream(baseInfo)
+        if (!logEvent) return
+
+        activeTrackTelemetryJob?.cancel()
+        activeTrackTelemetryJob = serviceScope.launch {
+            val cacheStatus = cacheKey?.let { key ->
+                if (streamCacheManager.hasAnyCachedBytes(key)) "Cached" else "Miss"
+            }
+            val finalInfo = baseInfo.copy(cacheStatus = cacheStatus)
+            diagnosticsStore.updateActiveStream(finalInfo)
+            val signature = "$mediaId|${finalInfo.signature()}"
+            val shouldRecord = synchronized(trackTelemetryLock) {
+                if (signature != lastLoggedTrackSignature && finalInfo.codec.isNotBlank()) {
+                    lastLoggedTrackSignature = signature
+                    true
+                } else {
+                    false
+                }
+            }
+            if (shouldRecord) {
+                diagnosticsStore.record(
+                    DiagnosticTag.TRACK,
+                    StreamTelemetryFormatter.formatTrackEvent(finalInfo)
+                )
+            }
+        }
+    }
+
     private fun recordDiagError(
         branch: PlaybackRecoveryBranch,
         httpStatus: Int?,
         errorCodeName: String
     ) {
         val httpPart = httpStatus?.let { " HTTP $it" }.orEmpty()
-        diagnosticsStore.record(DiagnosticTag.ERR, "${branch.label}$httpPart $errorCodeName")
+        val transportLabel = diagnosticsStore.activeTransport.value.label
+        val online = hasValidatedInternet()
+        diagnosticsStore.record(
+            DiagnosticTag.ERR,
+            "${branch.label}$httpPart $errorCodeName ($transportLabel, online=$online)"
+        )
     }
 
     private fun formatPlayWhenReadyEvent(playWhenReady: Boolean, reason: Int): String {
@@ -2244,6 +2638,9 @@ class PlaybackService : MediaLibraryService() {
             NowPlayingSnapshotHolder.clear()
         }
         cancelNetworkRetryJob()
+        activeTrackTelemetryJob?.cancel()
+        activeTrackTelemetryJob = null
+        diagnosticsStore.updateActiveStream(null)
         if (networkCallbackRegistered) {
             try {
                 connectivityManager.unregisterNetworkCallback(networkCallback)

@@ -75,7 +75,9 @@ class AppContainer(context: Context) {
         }
     )
 
-    val diagnosticsStore = PlaybackDiagnosticsStore()
+    val diagnosticsStore = PlaybackDiagnosticsStore(
+        offloadScope = appScope
+    )
 
     val dataUsageTracker = DataUsageTracker(
         storage = settingsRepository.dataUsageStorage
@@ -263,6 +265,7 @@ class AppContainer(context: Context) {
         context = appContext,
         offlineRepository = offlineRepository,
         settingsRepository = settingsRepository,
-        ensureInitialized = ::ensureInitialized
+        ensureInitialized = ::ensureInitialized,
+        diagnosticsStore = diagnosticsStore
     )
 }
