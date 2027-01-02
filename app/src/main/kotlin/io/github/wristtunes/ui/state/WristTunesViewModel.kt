@@ -1599,12 +1599,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             }
             return
         }
-        viewModelScope.launch {
+        collectionActionJob?.cancel()
+        collectionActionJob = viewModelScope.launch {
             val snapshot = offlineRepository.loadPlaybackSnapshot()
             if (snapshot != null && snapshot.items.isNotEmpty()) {
                 runWithSpeakerGuard {
-                    playlistExpandJob?.cancel()
-                    viewModelScope.launch {
+                    cancelPendingPlaybackLoads()
+                    collectionActionJob = viewModelScope.launch {
                         playbackController.playTracks(
                             tracks = snapshot.items,
                             startIndex = snapshot.currentIndex.coerceIn(0, snapshot.items.lastIndex),
@@ -1712,6 +1713,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
         }
         val pagination = _trackPagination.value
         if (pagination.isPlaylist && pagination.playlistKey == playlistKey && pagination.hasMore) {
+            silentSyncJob?.cancel()
+            silentSyncJob = null
             playlistDownloadJob?.cancel()
             _toastMessage.value = "Checking full playlist…"
             playlistDownloadJob = viewModelScope.launch {
@@ -1800,6 +1803,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val collectionKey = OfflineCollectionEntity.playlistKey(playlistKey)
+        silentSyncJob?.cancel()
+        silentSyncJob = null
         playlistDownloadJob?.cancel()
         if (!silent) _toastMessage.value = "Syncing changes…"
         playlistDownloadJob = viewModelScope.launch {
@@ -1827,6 +1832,8 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val collectionKey = OfflineCollectionEntity.albumKey(albumKey)
+        silentSyncJob?.cancel()
+        silentSyncJob = null
         playlistDownloadJob?.cancel()
         if (!silent) _toastMessage.value = "Syncing album…"
         playlistDownloadJob = viewModelScope.launch {

@@ -829,10 +829,37 @@ class PlaybackService : MediaLibraryService() {
                         )
                     )
                     maybeRecordScrobbleForCurrent(ended = true)
-                    if (player.hasNextMediaItem()) {
-                        player.seekToNextMediaItem()
-                        player.prepare()
-                        player.play()
+                    when (
+                        PlaybackServiceHelpers.resolveNearEofAction(
+                            sleepTimerExpiredAtBoundary = app.container.sleepTimerController.onTrackBoundary(),
+                            repeatMode = player.repeatMode,
+                            hasNextItem = player.hasNextMediaItem(),
+                            nextItemIndex = player.nextMediaItemIndex,
+                            currentItemIndex = player.currentMediaItemIndex
+                        )
+                    ) {
+                        NearEofAction.SLEEP_STOP -> {
+                            player.pause()
+                            pushComplicationSnapshot()
+                            updateWakeModeFor(current)
+                            updateIdleStopSchedule()
+                        }
+                        NearEofAction.REPEAT_CURRENT -> {
+                            val idx = player.currentMediaItemIndex
+                            val cleared = clearTranscodeOffset(current)
+                            replaceAndResume(idx, 0L, cleared)
+                        }
+                        NearEofAction.ADVANCE_NEXT -> {
+                            player.seekToNextMediaItem()
+                            player.prepare()
+                            player.play()
+                        }
+                        NearEofAction.STOP_END -> {
+                            reportCurrentTimelineState("stopped")
+                            pushComplicationSnapshot()
+                            updateWakeModeFor(current)
+                            updateIdleStopSchedule()
+                        }
                     }
                     return
                 }

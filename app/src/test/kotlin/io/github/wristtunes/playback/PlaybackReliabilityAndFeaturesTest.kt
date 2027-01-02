@@ -1123,4 +1123,48 @@ class PlaybackReliabilityAndFeaturesTest {
         assertEquals(0, WatchQueuePolicy.remainingAppendCapacity(100))
         assertEquals(0, WatchQueuePolicy.remainingAppendCapacity(250))
     }
+
+    @Test
+    fun `resolveNearEofAction handles sleep timer repeat one next item and queue end`() {
+        assertEquals(
+            NearEofAction.SLEEP_STOP,
+            PlaybackServiceHelpers.resolveNearEofAction(
+                sleepTimerExpiredAtBoundary = true,
+                repeatMode = Player.REPEAT_MODE_ONE,
+                hasNextItem = true,
+                nextItemIndex = 1,
+                currentItemIndex = 0
+            )
+        )
+        assertEquals(
+            NearEofAction.REPEAT_CURRENT,
+            PlaybackServiceHelpers.resolveNearEofAction(
+                sleepTimerExpiredAtBoundary = false,
+                repeatMode = Player.REPEAT_MODE_ONE,
+                hasNextItem = true,
+                nextItemIndex = 1,
+                currentItemIndex = 0
+            )
+        )
+        assertEquals(
+            NearEofAction.ADVANCE_NEXT,
+            PlaybackServiceHelpers.resolveNearEofAction(
+                sleepTimerExpiredAtBoundary = false,
+                repeatMode = Player.REPEAT_MODE_ALL,
+                hasNextItem = true,
+                nextItemIndex = 2,
+                currentItemIndex = 1
+            )
+        )
+        assertEquals(
+            NearEofAction.STOP_END,
+            PlaybackServiceHelpers.resolveNearEofAction(
+                sleepTimerExpiredAtBoundary = false,
+                repeatMode = Player.REPEAT_MODE_OFF,
+                hasNextItem = false,
+                nextItemIndex = 0,
+                currentItemIndex = 0
+            )
+        )
+    }
 }

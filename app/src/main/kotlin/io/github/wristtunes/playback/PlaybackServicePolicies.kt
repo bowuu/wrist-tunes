@@ -350,9 +350,29 @@ internal object NetworkHandoffPolicy {
     }
 }
 
+internal enum class NearEofAction {
+    SLEEP_STOP,
+    REPEAT_CURRENT,
+    ADVANCE_NEXT,
+    STOP_END
+}
+
 internal object PlaybackServiceHelpers {
     const val NEAR_EOF_TOLERANCE_MS = 5_000L
     const val NEAR_EOF_RATIO = 0.96f
+
+    fun resolveNearEofAction(
+        sleepTimerExpiredAtBoundary: Boolean,
+        repeatMode: Int,
+        hasNextItem: Boolean,
+        nextItemIndex: Int,
+        currentItemIndex: Int
+    ): NearEofAction = when {
+        sleepTimerExpiredAtBoundary -> NearEofAction.SLEEP_STOP
+        repeatMode == Player.REPEAT_MODE_ONE -> NearEofAction.REPEAT_CURRENT
+        hasNextItem && nextItemIndex != currentItemIndex -> NearEofAction.ADVANCE_NEXT
+        else -> NearEofAction.STOP_END
+    }
 
     @OptIn(UnstableApi::class)
     fun createShuffleOrderWithFirst(
