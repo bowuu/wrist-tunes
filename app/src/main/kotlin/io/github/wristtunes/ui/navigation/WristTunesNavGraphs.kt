@@ -1,6 +1,5 @@
 package io.github.wristtunes.ui.navigation
 
-import android.net.Uri
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -244,8 +243,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             navArgument("title") { type = NavType.StringType }
         )
     ) { entry ->
-        val trackKey = Uri.decode(entry.arguments?.getString("trackKey").orEmpty())
-        val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+        val trackKey = entry.arguments?.getString("trackKey").orEmpty()
+        val title = entry.arguments?.getString("title").orEmpty()
         val similarState by viewModel.similarTracksState.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
@@ -288,8 +287,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             navArgument("title") { type = NavType.StringType }
         )
     ) { entry ->
-        val albumKey = Uri.decode(entry.arguments?.getString("albumKey").orEmpty())
-        val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+        val albumKey = entry.arguments?.getString("albumKey").orEmpty()
+        val title = entry.arguments?.getString("title").orEmpty()
         val similarAlbumsState by viewModel.similarAlbumsState.collectAsStateWithLifecycle()
         LaunchedEffect(albumKey) { viewModel.loadSonicallySimilarAlbums(albumKey) }
         AlbumsScreen(
@@ -469,8 +468,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             navArgument("artistTitle") { type = NavType.StringType }
         )
     ) { entry ->
-        val artistKey = Uri.decode(entry.arguments?.getString("artistKey").orEmpty())
-        val artistTitle = Uri.decode(entry.arguments?.getString("artistTitle").orEmpty())
+        val artistKey = entry.arguments?.getString("artistKey").orEmpty()
+        val artistTitle = entry.arguments?.getString("artistTitle").orEmpty()
         val artistAlbumsState by viewModel.artistAlbumsState.collectAsStateWithLifecycle()
         LaunchedEffect(artistKey) { viewModel.loadArtistAlbums(artistKey) }
         AlbumsScreen(
@@ -501,8 +500,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             navArgument("albumTitle") { type = NavType.StringType }
         )
     ) { entry ->
-        val albumKey = Uri.decode(entry.arguments?.getString("albumKey").orEmpty())
-        val albumTitle = Uri.decode(entry.arguments?.getString("albumTitle").orEmpty())
+        val albumKey = entry.arguments?.getString("albumKey").orEmpty()
+        val albumTitle = entry.arguments?.getString("albumTitle").orEmpty()
         val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
@@ -561,8 +560,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             navArgument("playlistTitle") { type = NavType.StringType }
         )
     ) { entry ->
-        val playlistKey = Uri.decode(entry.arguments?.getString("playlistKey").orEmpty())
-        val playlistTitle = Uri.decode(entry.arguments?.getString("playlistTitle").orEmpty())
+        val playlistKey = entry.arguments?.getString("playlistKey").orEmpty()
+        val playlistTitle = entry.arguments?.getString("playlistTitle").orEmpty()
         val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
         val trackPagination by viewModel.trackPagination.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
@@ -635,8 +634,8 @@ internal fun NavGraphBuilder.wristTunesLibraryRoutes(
             navArgument("title") { type = NavType.StringType }
         )
     ) { entry ->
-        val collectionKey = Uri.decode(entry.arguments?.getString("collectionKey").orEmpty())
-        val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+        val collectionKey = entry.arguments?.getString("collectionKey").orEmpty()
+        val title = entry.arguments?.getString("title").orEmpty()
         val tracksState by viewModel.tracksState.collectAsStateWithLifecycle()
         val downloadedKeys by viewModel.downloadedKeys.collectAsStateWithLifecycle()
         val ratingOverrides by viewModel.ratingOverrides.collectAsStateWithLifecycle()

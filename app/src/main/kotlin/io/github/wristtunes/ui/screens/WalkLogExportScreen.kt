@@ -74,6 +74,7 @@ import io.github.wristtunes.playback.WalkLogExportServer
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.QrCodeBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
@@ -185,6 +186,9 @@ fun WalkLogExportScreen(
         if (started == null) {
             releaseSessionResources()
             status = WalkLogExportStatus.ERROR
+        } else if (!isActive) {
+            started.close()
+            releaseSessionResources()
         } else {
             serverRef.getAndSet(started)?.close()
             exportUrl = started.url
