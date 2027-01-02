@@ -81,6 +81,7 @@ import io.github.wristtunes.data.model.ProgressRingStyle
 import io.github.wristtunes.playback.PlaybackPositionState
 import io.github.wristtunes.ui.theme.WristTunesPalette
 import io.github.wristtunes.ui.util.PlayerSeekDialHelper
+import io.github.wristtunes.ui.util.WaveRingGeometry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.PI
@@ -477,10 +478,8 @@ internal fun PlayerCircularPlayButton(
 
 private const val MINIMAL_RING_STROKE_MULTIPLIER = 1.28f
 private const val WAVE_RING_STROKE_MULTIPLIER = 0.68f
-private const val WAVE_RING_CYCLES = 10
 private const val WAVE_RING_AMPLITUDE_DP = 1.6f
 private const val WAVE_RING_STEP_DEG = 1f
-private const val WAVE_RING_TAPER_DEG = 18f
 private const val WAVE_AMP_ANIMATION_MS = 260
 
 @Composable
@@ -635,14 +634,17 @@ private fun PlayerProgressRingCanvas(
                     return@Canvas
                 }
 
-                // Unplayed smooth track arc with clean visual gap around the radial playhead pill.
-                val unplayedStartDeg = -90f + sweep + gapDeg
-                val unplayedSweepDeg = (360f - sweep - gapDeg * 2f).coerceAtLeast(0f)
-                if (unplayedSweepDeg > 0.5f) {
+                // Compute gap-ramped layout so tiny early progress values immediately draw a
+                // rounded orange arc at 12 o'clock with no blank hole before the ticker bar.
+                val waveLayout = WaveRingGeometry.computeLayout(
+                    progress = displayProgress,
+                    fullGapDeg = gapDeg
+                )
+                if (waveLayout.unplayedSweepDeg > 0.5f) {
                     drawArc(
                         color = trackColor,
-                        startAngle = unplayedStartDeg,
-                        sweepAngle = unplayedSweepDeg,
+                        startAngle = waveLayout.unplayedStartDeg,
+                        sweepAngle = waveLayout.unplayedSweepDeg,
                         useCenter = false,
                         topLeft = topLeft,
                         size = arcSize,
@@ -650,9 +652,11 @@ private fun PlayerProgressRingCanvas(
                     )
                 }
 
-                val playedSweepDeg = (sweep - gapDeg).coerceAtLeast(0f)
-                val effectiveAmpPx = WAVE_RING_AMPLITUDE_DP.dp.toPx() * waveAmpAnimatable.value
-                if (playedSweepDeg > 0.5f) {
+                val playedSweepDeg = waveLayout.playedSweepDeg
+                val effectiveAmpPx = WAVE_RING_AMPLITUDE_DP.dp.toPx() *
+                    waveAmpAnimatable.value *
+                    waveLayout.waveAmplitudeScale
+                if (displayProgress > 0f && playedSweepDeg > 0f) {
                     if (effectiveAmpPx < 0.08f) {
                         drawArc(
                             color = primaryColor,
@@ -664,28 +668,18 @@ private fun PlayerProgressRingCanvas(
                             style = Stroke(width = waveStroke, cap = StrokeCap.Round)
                         )
                     } else {
-                        val taperSpan = minOf(WAVE_RING_TAPER_DEG, playedSweepDeg * 0.45f)
                         wavePath.reset()
                         var deg = 0f
                         var firstPoint = true
                         while (true) {
                             val clampedDeg = deg.coerceAtMost(playedSweepDeg)
                             val theta = (-90.0 + clampedDeg) * PI / 180.0
-                            val startEnv = if (taperSpan > 0f) {
-                                val t = (clampedDeg / taperSpan).coerceIn(0f, 1f)
-                                0.5f * (1f - cos(PI * t).toFloat())
-                            } else {
-                                1f
-                            }
-                            val endEnv = if (taperSpan > 0f) {
-                                val t = ((playedSweepDeg - clampedDeg) / taperSpan).coerceIn(0f, 1f)
-                                0.5f * (1f - cos(PI * t).toFloat())
-                            } else {
-                                1f
-                            }
-                            val env = minOf(startEnv, endEnv)
-                            val waveAngle = (clampedDeg / 360.0) * 2.0 * PI * WAVE_RING_CYCLES
-                            val r = ringRadius + (effectiveAmpPx * env * sin(waveAngle)).toFloat()
+                            val radialDelta = WaveRingGeometry.radialOffset(
+                                degFromStart = clampedDeg,
+                                playedSweepDeg = playedSweepDeg,
+                                effectiveAmpPx = effectiveAmpPx
+                            )
+                            val r = ringRadius + radialDelta
                             val px = cx + (r * cos(theta)).toFloat()
                             val py = cy + (r * sin(theta)).toFloat()
                             if (firstPoint) {

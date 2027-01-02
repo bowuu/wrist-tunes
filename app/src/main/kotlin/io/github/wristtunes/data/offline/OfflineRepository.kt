@@ -87,6 +87,12 @@ class OfflineRepository(
     suspend fun getAllOfflineTracks(): List<MediaTrack> =
         dao.getAllTracks().map { it.toMediaTrack() }
 
+    suspend fun getDownloadedPlaylistKeys(): Set<String> =
+        dao.getDownloadedPlaylistCollectionKeys()
+            .map { it.removePrefix("playlist:") }
+            .filter { it.isNotBlank() }
+            .toSet()
+
     suspend fun getTrack(ratingKey: String): OfflineTrackEntity? =
         dao.getTrack(ratingKey)
 

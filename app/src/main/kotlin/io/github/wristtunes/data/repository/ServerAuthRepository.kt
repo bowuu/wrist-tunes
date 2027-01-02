@@ -45,7 +45,8 @@ class ServerAuthRepository(
     private val api: MediaServerApi,
     private val settingsRepository: SettingsRepository,
     private val ensureInitialized: suspend () -> Unit = { settingsRepository.ensureInitialized() },
-    private val isCellularOnly: () -> Boolean = { false }
+    private val isCellularOnly: () -> Boolean = { false },
+    private val downloadedPlaylistKeysProvider: suspend () -> Set<String> = { emptySet() }
 ) {
     suspend fun requestPin(): Result<PinChallenge> = runCatchingCancellable {
         ensureInitialized()
@@ -322,7 +323,14 @@ class ServerAuthRepository(
     }
 
     suspend fun logout() {
-        settingsRepository.clearCredentials()
+        val downloadedPlaylistKeys = try {
+            downloadedPlaylistKeysProvider()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptySet()
+        }
+        settingsRepository.clearCredentials(downloadedPlaylistKeys)
     }
 
     private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {

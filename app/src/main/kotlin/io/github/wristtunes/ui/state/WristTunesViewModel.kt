@@ -609,6 +609,7 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
             downloadCurrentJob?.cancel()
             container.sleepTimerController.cancel()
             authRepository.logout()
+            WristTunesSurfaceUpdater.requestTileUpdate(getApplication(), force = true)
             playlistsCacheKey = null
             recentAlbumsCacheKey = null
             artistsCacheKey = null

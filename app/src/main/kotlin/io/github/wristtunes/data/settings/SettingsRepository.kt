@@ -428,7 +428,7 @@ class SettingsRepository(
         }
     }
 
-    suspend fun clearCredentials() {
+    suspend fun clearCredentials(downloadedPlaylistKeys: Set<String> = emptySet()) {
         val updated = context.settingsDataStore.edit { prefs ->
             prefs.remove(KEY_ACTIVE_BASE_URL)
             prefs.remove(KEY_ACTIVE_TOKEN)
@@ -438,6 +438,7 @@ class SettingsRepository(
             prefs.remove(KEY_ACTIVE_SECTION_ID)
             prefs.remove(KEY_ACTIVE_SECTION_TITLE)
             prefs.remove(KEY_SAVED_SERVERS)
+            prunePinnedPlaylistsForLogout(prefs, downloadedPlaylistKeys, json)
             prefs[KEY_MANUAL_SIGN_OUT] = true
         }
         onAuthChanged(updated[KEY_CLIENT_ID].orEmpty(), "", "", emptySet())
@@ -600,6 +601,45 @@ class SettingsRepository(
             val raw = prefs[KEY_PINNED_PLAYLIST_TITLES] ?: return emptyMap()
             return runCatching { json.decodeFromString<Map<String, String>>(raw) }
                 .getOrDefault(emptyMap())
+        }
+
+        internal fun writePinnedPlaylistTitle(
+            prefs: MutablePreferences,
+            ratingKey: String,
+            title: String,
+            json: kotlinx.serialization.json.Json = MediaServerApi.DefaultJson
+        ) {
+            val normalized = ratingKey.trim()
+            if (normalized.isEmpty() || title.isBlank()) return
+            val titles = readPinnedPlaylistTitles(prefs, json).toMutableMap()
+            titles[normalized] = title.trim()
+            prefs[KEY_PINNED_PLAYLIST_TITLES] = json.encodeToString(titles)
+        }
+
+        internal fun prunePinnedPlaylistsForLogout(
+            prefs: MutablePreferences,
+            downloadedPlaylistKeys: Set<String>,
+            json: kotlinx.serialization.json.Json = MediaServerApi.DefaultJson
+        ) {
+            val normalizedDownloaded = downloadedPlaylistKeys
+                .map { it.trim().removePrefix("playlist:") }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            val retainedKeys = readPinnedPlaylistKeys(prefs)
+                .filterTo(LinkedHashSet()) { it in normalizedDownloaded }
+            if (retainedKeys.isEmpty()) {
+                prefs.remove(KEY_PINNED_PLAYLIST_KEYS)
+                prefs.remove(KEY_PINNED_PLAYLIST_TITLES)
+            } else {
+                prefs[KEY_PINNED_PLAYLIST_KEYS] = retainedKeys
+                val retainedTitles = readPinnedPlaylistTitles(prefs, json)
+                    .filterKeys { it in retainedKeys }
+                if (retainedTitles.isEmpty()) {
+                    prefs.remove(KEY_PINNED_PLAYLIST_TITLES)
+                } else {
+                    prefs[KEY_PINNED_PLAYLIST_TITLES] = json.encodeToString(retainedTitles)
+                }
+            }
         }
 
         internal fun readDownloadOnWifiOnly(prefs: Preferences): Boolean =

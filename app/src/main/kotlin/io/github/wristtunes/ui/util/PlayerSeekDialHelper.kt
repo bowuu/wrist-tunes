@@ -2,8 +2,10 @@ package io.github.wristtunes.ui.util
 
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToLong
+import kotlin.math.sin
 
 /**
  * Pure circular geometry helpers for the draggable circular progress dot on the
@@ -70,5 +72,89 @@ object PlayerSeekDialHelper {
     fun hapticBucket(fraction: Float, buckets: Int = HAPTIC_BUCKETS): Int {
         if (!fraction.isFinite() || buckets <= 0) return 0
         return (fraction.coerceIn(0f, 1f) * buckets).toInt().coerceIn(0, buckets)
+    }
+}
+
+/**
+ * Pure-Kotlin geometry for the static Wave Ring progress indicator.
+ *
+ * Smoothly ramps the trailing gap before the radial playhead pill from `0` up to [fullGapDeg]
+ * across early playback so positive progress values immediately render an orange arc at
+ * 12 o'clock without leaving a blank hole. Wave amplitude stays collapsed to `0` until enough
+ * sweep exists for a clean wave cycle, and the raised-cosine envelope pins both endpoints
+ * strictly to `y = 0` (the base ring radius).
+ */
+object WaveRingGeometry {
+    const val WAVE_CYCLES = 10
+    const val TAPER_DEG = 18f
+    const val MIN_WAVE_SWEEP_DEG = 18f
+    const val FULL_WAVE_SWEEP_DEG = 36f
+    const val GAP_RAMP_MULTIPLIER = 3f
+
+    data class ArcLayout(
+        val sweepDeg: Float,
+        val playedGapDeg: Float,
+        val playedSweepDeg: Float,
+        val unplayedStartDeg: Float,
+        val unplayedSweepDeg: Float,
+        val waveAmplitudeScale: Float
+    )
+
+    fun computeLayout(progress: Float, fullGapDeg: Float): ArcLayout {
+        val safeProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+        val safeGap = if (fullGapDeg.isFinite()) fullGapDeg.coerceIn(0f, 30f) else 0f
+        val sweepDeg = safeProgress * 360f
+        val rampEndDeg = (safeGap * GAP_RAMP_MULTIPLIER).coerceAtLeast(0.001f)
+        val gapT = (sweepDeg / rampEndDeg).coerceIn(0f, 1f)
+        // Smoothstep scaled over 3 * fullGap keeps d(playedSweep)/d(sweep) >= 0.5 everywhere.
+        val smoothGap = gapT * gapT * (3f - 2f * gapT)
+        val playedGapDeg = if (safeProgress <= 0f) 0f else safeGap * smoothGap
+        val playedSweepDeg = if (safeProgress <= 0f) 0f else (sweepDeg - playedGapDeg).coerceAtLeast(0f)
+        val unplayedStartDeg = -90f + sweepDeg + safeGap
+        val unplayedSweepDeg = (360f - sweepDeg - safeGap * 2f).coerceAtLeast(0f)
+        val waveAmplitudeScale = if (playedSweepDeg <= MIN_WAVE_SWEEP_DEG) {
+            0f
+        } else {
+            val t = ((playedSweepDeg - MIN_WAVE_SWEEP_DEG) / (FULL_WAVE_SWEEP_DEG - MIN_WAVE_SWEEP_DEG))
+                .coerceIn(0f, 1f)
+            0.5f * (1f - cos(PI * t).toFloat())
+        }
+        return ArcLayout(
+            sweepDeg = sweepDeg,
+            playedGapDeg = playedGapDeg,
+            playedSweepDeg = playedSweepDeg,
+            unplayedStartDeg = unplayedStartDeg,
+            unplayedSweepDeg = unplayedSweepDeg,
+            waveAmplitudeScale = waveAmplitudeScale
+        )
+    }
+
+    /**
+     * Radial displacement relative to the base ring radius at [degFromStart] degrees clockwise
+     * from 12 o'clock. Strictly returns `0f` at both `0f` and [playedSweepDeg].
+     */
+    fun radialOffset(
+        degFromStart: Float,
+        playedSweepDeg: Float,
+        effectiveAmpPx: Float
+    ): Float {
+        if (playedSweepDeg <= 0f || effectiveAmpPx <= 0f) return 0f
+        val clampedDeg = degFromStart.coerceIn(0f, playedSweepDeg)
+        val taperSpan = minOf(TAPER_DEG, playedSweepDeg * 0.45f)
+        val startEnv = if (taperSpan > 0f) {
+            val t = (clampedDeg / taperSpan).coerceIn(0f, 1f)
+            0.5f * (1f - cos(PI * t).toFloat())
+        } else {
+            1f
+        }
+        val endEnv = if (taperSpan > 0f) {
+            val t = ((playedSweepDeg - clampedDeg) / taperSpan).coerceIn(0f, 1f)
+            0.5f * (1f - cos(PI * t).toFloat())
+        } else {
+            1f
+        }
+        val env = minOf(startEnv, endEnv)
+        val waveAngle = (clampedDeg / 360.0) * 2.0 * PI * WAVE_CYCLES
+        return (effectiveAmpPx * env * sin(waveAngle)).toFloat()
     }
 }

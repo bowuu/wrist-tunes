@@ -23,9 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Watch
@@ -622,7 +622,7 @@ private fun NowPlayingPage(
         }
 
         // Borderless curved bottom bar:
-        // [Audio Output] [⋯ Queue & Controls] [Rating] (or balanced pair when Rating is Hidden)
+        // [Audio Output] [PlaylistPlay Up Next] [Rating] (or balanced pair when Rating is Hidden)
         // overlaid so it never pushes Play upward.
         val showRatingButton = ratingControlMode != RatingControlMode.HIDDEN
         val outputOffsetX = if (showRatingButton) -curveDx else -curveDx * 0.68f
@@ -677,8 +677,8 @@ private fun NowPlayingPage(
                 modifier = Modifier.offset(x = queueOffsetX, y = queueOffsetY)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.MoreHoriz,
-                    contentDescription = "Queue and controls",
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    contentDescription = "Up Next",
                     tint = if (isAmbient) ambientDimIconTint else Color.White.copy(alpha = 0.88f),
                     modifier = Modifier.size(actionIconSize)
                 )

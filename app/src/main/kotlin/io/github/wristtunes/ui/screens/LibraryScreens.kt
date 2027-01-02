@@ -2,7 +2,8 @@ package io.github.wristtunes.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
@@ -34,10 +36,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,12 +51,9 @@ import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.ButtonGroup
 import androidx.wear.compose.material3.CompactButton
 import androidx.wear.compose.material3.Dialog
-import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.FilledTonalButton
-import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ListHeaderDefaults
@@ -242,57 +243,50 @@ fun AlbumsScreen(
                         if (hasActionRow) {
                             item(key = "album_actions") {
                                 val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
-                                val shuffleInteraction = remember { MutableInteractionSource() }
-                                val playInteraction = remember { MutableInteractionSource() }
-                                ButtonGroup(
-                                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
+                                val circleSize = if (isCompactRound) 36.dp else 40.dp
+                                val buttonGap = if (isCompactRound) 8.dp else 10.dp
+                                Row(
+                                    modifier = Modifier
+                                        .m3ContentModifier(this, transformationSpec, 2.dp)
                                         .padding(vertical = 2.dp),
-                                    spacing = if (isCompactRound) 6.dp else 8.dp,
-                                    expansionWidth = if (isCompactRound) 8.dp else 10.dp,
-                                    contentPadding = PaddingValues(horizontal = if (isCompactRound) 4.dp else 8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(buttonGap, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (onShuffleCollection != null) {
-                                        FilledIconButton(
-                                            onClick = { onShuffleCollection(state.data) },
-                                            interactionSource = shuffleInteraction,
+                                        Box(
                                             modifier = Modifier
-                                                .weight(1.35f)
-                                                .minWidth(72.dp)
-                                                .animateWidth(shuffleInteraction)
-                                                .height(44.dp)
+                                                .size(circleSize)
+                                                .clip(CircleShape)
+                                                .background(WristTunesPalette.Primary)
+                                                .clickable(role = Role.Button) {
+                                                    onShuffleCollection(state.data)
+                                                },
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = PlayerIcons.Shuffle,
-                                                    contentDescription = "Shuffle",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Text(
-                                                    text = "Shuffle",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = PlayerIcons.Shuffle,
+                                                contentDescription = "Shuffle",
+                                                tint = WristTunesPalette.OnPrimary,
+                                                modifier = Modifier.size(19.dp)
+                                            )
                                         }
                                     }
                                     if (onPlayCollection != null) {
-                                        FilledTonalIconButton(
-                                            onClick = { onPlayCollection(state.data) },
-                                            interactionSource = playInteraction,
+                                        Box(
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .minWidth(42.dp)
-                                                .animateWidth(playInteraction)
-                                                .height(44.dp)
+                                                .size(circleSize)
+                                                .clip(CircleShape)
+                                                .background(WristTunesPalette.SurfaceElevated)
+                                                .clickable(role = Role.Button) {
+                                                    onPlayCollection(state.data)
+                                                },
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.PlayArrow,
                                                 contentDescription = "Play All",
-                                                modifier = Modifier.size(22.dp)
+                                                tint = WristTunesPalette.OnSurface,
+                                                modifier = Modifier.size(21.dp)
                                             )
                                         }
                                     }
@@ -608,14 +602,19 @@ fun TrackListScreen(
         TransformingLazyColumn(
             state = listState,
             contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             item(key = "hdr") {
                 ListHeader(
                     transformation = SurfaceTransformation(transformationSpec),
-                    modifier = Modifier.m3ItemModifier(this, transformationSpec, ListHeaderDefaults.minimumTopListContentPadding)
+                    modifier = Modifier.m3ItemModifier(this, transformationSpec, 2.dp)
                 ) {
-                    Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Text(
+                        text = title,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
 
@@ -629,94 +628,85 @@ fun TrackListScreen(
                     } else {
                         item(key = "track_actions") {
                             val isCompactRound = LocalConfiguration.current.screenWidthDp < 200
-                            val buttonSize = if (isCompactRound) 46.dp else 52.dp
+                            val circleSize = if (isCompactRound) 36.dp else 40.dp
+                            val buttonGap = if (isCompactRound) 6.dp else 8.dp
                             val showDownloadAction = !isOfflineMode && onDownloadAll != null
                             val allLoadedDownloaded = isCollectionSynced ||
                                 (tracks.isNotEmpty() && tracks.all { it.ratingKey in downloadedKeys || it.isOfflineAvailable })
-                            val shuffleInteraction = remember { MutableInteractionSource() }
-                            val playInteraction = remember { MutableInteractionSource() }
-                            val downloadInteraction = remember { MutableInteractionSource() }
-                            val horizontalPadding = if (showDownloadAction) {
-                                if (isCompactRound) 6.dp else 12.dp
-                            } else {
-                                if (isCompactRound) 20.dp else 32.dp
-                            }
-                            ButtonGroup(
-                                modifier = Modifier.m3ContentModifier(this, transformationSpec, 4.dp)
+                            Row(
+                                modifier = Modifier
+                                    .m3ContentModifier(this, transformationSpec, 2.dp)
                                     .padding(vertical = 2.dp),
-                                spacing = if (isCompactRound) 8.dp else 10.dp,
-                                expansionWidth = if (isCompactRound) 8.dp else 10.dp,
-                                contentPadding = PaddingValues(horizontal = horizontalPadding)
+                                horizontalArrangement = Arrangement.spacedBy(buttonGap, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                FilledIconButton(
-                                    onClick = { onShufflePlay(tracks) },
-                                    interactionSource = shuffleInteraction,
+                                Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .minWidth(34.dp)
-                                        .animateWidth(shuffleInteraction)
-                                        .height(buttonSize)
+                                        .size(circleSize)
+                                        .clip(CircleShape)
+                                        .background(WristTunesPalette.Primary)
+                                        .clickable(role = Role.Button) {
+                                            onShufflePlay(tracks)
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = PlayerIcons.Shuffle,
                                         contentDescription = "Shuffle",
-                                        modifier = Modifier.size(22.dp)
+                                        tint = WristTunesPalette.OnPrimary,
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
-                                FilledTonalIconButton(
-                                    onClick = { onPlayTrack(tracks, 0) },
-                                    interactionSource = playInteraction,
+                                Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .minWidth(34.dp)
-                                        .animateWidth(playInteraction)
-                                        .height(buttonSize)
+                                        .size(circleSize)
+                                        .clip(CircleShape)
+                                        .background(WristTunesPalette.SurfaceElevated)
+                                        .clickable(role = Role.Button) {
+                                            onPlayTrack(tracks, 0)
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = "Play All",
-                                        modifier = Modifier.size(22.dp)
+                                        tint = WristTunesPalette.OnSurface,
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                                 if (showDownloadAction) {
                                     Box(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .minWidth(34.dp)
-                                            .animateWidth(downloadInteraction)
-                                            .height(buttonSize),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        FilledTonalIconButton(
-                                            onClick = {
+                                            .size(circleSize)
+                                            .clip(CircleShape)
+                                            .background(WristTunesPalette.SurfaceElevated)
+                                            .clickable(role = Role.Button) {
                                                 if (allLoadedDownloaded && onSyncChanges != null) {
                                                     onSyncChanges(tracks)
                                                 } else {
                                                     onDownloadAll(tracks)
                                                 }
                                             },
-                                            interactionSource = downloadInteraction,
-                                            modifier = Modifier.fillMaxSize()
-                                        ) {
-                                            Icon(
-                                                imageVector = if (allLoadedDownloaded) {
-                                                    Icons.Rounded.CheckCircle
-                                                } else {
-                                                    Icons.Rounded.Download
-                                                },
-                                                contentDescription = if (allLoadedDownloaded) {
-                                                    "Synced, tap to sync changes"
-                                                } else {
-                                                    "Download All"
-                                                },
-                                                tint = if (allLoadedDownloaded) {
-                                                    WristTunesPalette.Primary
-                                                } else {
-                                                    WristTunesPalette.OnSurface
-                                                },
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (allLoadedDownloaded) {
+                                                Icons.Rounded.CheckCircle
+                                            } else {
+                                                Icons.Rounded.Download
+                                            },
+                                            contentDescription = if (allLoadedDownloaded) {
+                                                "Synced, tap to sync changes"
+                                            } else {
+                                                "Download All"
+                                            },
+                                            tint = if (allLoadedDownloaded) {
+                                                WristTunesPalette.Primary
+                                            } else {
+                                                WristTunesPalette.OnSurface
+                                            },
+                                            modifier = Modifier.size(19.dp)
+                                        )
                                         if (downloadState.isDownloading) {
                                             SmallCircularProgress(
                                                 progress = downloadState.activeProgress,
@@ -725,34 +715,43 @@ fun TrackListScreen(
                                         }
                                     }
                                 }
-                            }
-                        }
-
-                        if (onTogglePin != null) {
-                            item(key = "pin_toggle") {
-                                Box(
-                                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CompactButton(
-                                        onClick = onTogglePin,
-                                        colors = ButtonDefaults.filledTonalButtonColors(),
-                                        label = {
-                                            Text(
-                                                text = if (isPinned) "Pinned" else "Pin to top",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                if (onTogglePin != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(circleSize)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isPinned) {
+                                                    WristTunesPalette.PrimaryContainer
+                                                } else {
+                                                    WristTunesPalette.SurfaceElevated
+                                                }
                                             )
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PushPin,
-                                                contentDescription = if (isPinned) "Unpin playlist" else "Pin playlist",
-                                                tint = if (isPinned) WristTunesPalette.Primary else WristTunesPalette.OnSurfaceMuted,
-                                                modifier = Modifier.size(16.dp)
+                                            .then(
+                                                if (isPinned) {
+                                                    Modifier.border(
+                                                        width = 1.5.dp,
+                                                        color = WristTunesPalette.Primary,
+                                                        shape = CircleShape
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                }
                                             )
-                                        }
-                                    )
+                                            .clickable(role = Role.Button, onClick = onTogglePin),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PushPin,
+                                            contentDescription = if (isPinned) "Unpin playlist" else "Pin playlist",
+                                            tint = if (isPinned) {
+                                                WristTunesPalette.Primary
+                                            } else {
+                                                WristTunesPalette.OnSurface
+                                            },
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -766,8 +765,9 @@ fun TrackListScreen(
                                     textAlign = TextAlign.Center,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.m3ContentModifier(this, transformationSpec, 2.dp)
-                                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                                    modifier = Modifier
+                                        .m3ContentModifier(this, transformationSpec, 0.dp)
+                                        .padding(horizontal = 12.dp, vertical = 1.dp)
                                 )
                             }
                         }

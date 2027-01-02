@@ -290,6 +290,15 @@ class AppSelfUpdater(
             return
         }
 
+        try {
+            requireSha256Url(release.sha256Url)
+        } catch (error: SecurityException) {
+            isBusy.set(false)
+            onDiagnosticEvent("DL missing checksum")
+            _state.value = UpdateState.Error(error.message ?: MISSING_CHECKSUM_MESSAGE)
+            return
+        }
+
         scope.launch {
             val packageInstaller = appContext.packageManager.packageInstaller
             var session: PackageInstaller.Session? = null
@@ -430,9 +439,8 @@ class AppSelfUpdater(
         release: AvailableUpdate,
         transportLabel: String?
     ): Pair<Int, PackageInstaller.Session> {
-        val expectedSha256 = release.sha256Url?.let { shaUrl ->
-            fetchExpectedSha256(client, shaUrl)
-        }
+        val shaUrl = requireSha256Url(release.sha256Url)
+        val expectedSha256 = fetchExpectedSha256(client, shaUrl)
 
         val params = PackageInstaller.SessionParams(
             PackageInstaller.SessionParams.MODE_FULL_INSTALL
@@ -508,13 +516,7 @@ class AppSelfUpdater(
                 digest.digest().toHexStringLower()
             }
 
-            if (expectedSha256 != null) {
-                val expectedBytes = hexToBytes(expectedSha256)
-                val actualBytes = hexToBytes(computedSha256)
-                if (!MessageDigest.isEqual(expectedBytes, actualBytes)) {
-                    throw SecurityException("SHA-256 checksum mismatch. Update aborted.")
-                }
-            }
+            verifySha256OrThrow(expectedSha256, computedSha256)
 
             return sessionId to session
         } catch (error: Throwable) {
@@ -608,6 +610,24 @@ class AppSelfUpdater(
         private const val SESSION_APK_NAME = "wristtunes_ota.apk"
         private const val MAX_SHA256_BYTES = 64 * 1024
         private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
+        internal const val MISSING_CHECKSUM_MESSAGE =
+            "Release is missing SHA-256 checksum. Update aborted."
+        internal const val CHECKSUM_MISMATCH_MESSAGE =
+            "SHA-256 checksum mismatch. Update aborted."
+
+        internal fun requireSha256Url(sha256Url: String?): String =
+            sha256Url?.trim()?.takeIf { it.isNotEmpty() }
+                ?: throw SecurityException(MISSING_CHECKSUM_MESSAGE)
+
+        internal fun verifySha256OrThrow(expectedSha256: String, actualSha256: String) {
+            val expectedNormalized = parseSha256Checksum(expectedSha256)
+                ?: throw SecurityException(CHECKSUM_MISMATCH_MESSAGE)
+            val actualNormalized = parseSha256Checksum(actualSha256)
+                ?: throw SecurityException(CHECKSUM_MISMATCH_MESSAGE)
+            if (!MessageDigest.isEqual(hexToBytes(expectedNormalized), hexToBytes(actualNormalized))) {
+                throw SecurityException(CHECKSUM_MISMATCH_MESSAGE)
+            }
+        }
 
         internal fun parseSha256Checksum(raw: String): String? {
             val token = raw.trim()

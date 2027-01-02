@@ -57,4 +57,70 @@ class PlayerSeekDialHelperTest {
         assertEquals(10, PlayerSeekDialHelper.hapticBucket(0.5f))
         assertEquals(20, PlayerSeekDialHelper.hapticBucket(1f))
     }
+
+    @Test
+    fun `wave ring renders non-empty played sweep immediately at early progress values`() {
+        val fullGapDeg = 9.4f
+        val zero = WaveRingGeometry.computeLayout(progress = 0f, fullGapDeg = fullGapDeg)
+        assertEquals(0f, zero.playedSweepDeg, 0.0001f)
+        assertEquals(0f, zero.playedGapDeg, 0.0001f)
+        assertEquals(0f, zero.waveAmplitudeScale, 0.0001f)
+
+        val tiny = WaveRingGeometry.computeLayout(progress = 0.005f, fullGapDeg = fullGapDeg)
+        val onePct = WaveRingGeometry.computeLayout(progress = 0.01f, fullGapDeg = fullGapDeg)
+        val twoPct = WaveRingGeometry.computeLayout(progress = 0.02f, fullGapDeg = fullGapDeg)
+        val full = WaveRingGeometry.computeLayout(progress = 0.5f, fullGapDeg = fullGapDeg)
+
+        assertTrue("Expected positive sweep at 0.5%, got ${tiny.playedSweepDeg}", tiny.playedSweepDeg > 1.5f)
+        assertTrue("Expected positive sweep at 1%, got ${onePct.playedSweepDeg}", onePct.playedSweepDeg > 3.0f)
+        assertTrue("Expected positive sweep at 2%, got ${twoPct.playedSweepDeg}", twoPct.playedSweepDeg > 5.0f)
+        assertEquals(0f, tiny.waveAmplitudeScale, 0.0001f)
+        assertEquals(0f, onePct.waveAmplitudeScale, 0.0001f)
+        assertEquals(0f, twoPct.waveAmplitudeScale, 0.0001f)
+        assertEquals(fullGapDeg, full.playedGapDeg, 0.0001f)
+        assertEquals(1f, full.waveAmplitudeScale, 0.0001f)
+
+        var prevSweep = -1f
+        for (i in 0..200) {
+            val p = i / 200f
+            val layout = WaveRingGeometry.computeLayout(progress = p, fullGapDeg = fullGapDeg)
+            assertTrue(
+                "Expected monotonic playedSweepDeg at p=$p: ${layout.playedSweepDeg} < $prevSweep",
+                layout.playedSweepDeg >= prevSweep
+            )
+            prevSweep = layout.playedSweepDeg
+        }
+    }
+
+    @Test
+    fun `wave ring tapers smoothly to exact zero at 12 o clock and ticker across full track`() {
+        val fullGapDeg = 9.4f
+        val samples = listOf(0f, 0.005f, 0.01f, 0.02f, 0.05f, 0.08f, 0.12f, 0.25f, 0.5f, 0.75f, 0.98f, 1f)
+        for (progress in samples) {
+            val layout = WaveRingGeometry.computeLayout(progress = progress, fullGapDeg = fullGapDeg)
+            val amp = 3.2f * layout.waveAmplitudeScale
+            assertEquals(
+                "Expected y=0 at 12 o'clock for p=$progress",
+                0f,
+                WaveRingGeometry.radialOffset(0f, layout.playedSweepDeg, amp),
+                0.0001f
+            )
+            assertEquals(
+                "Expected y=0 at ticker end for p=$progress",
+                0f,
+                WaveRingGeometry.radialOffset(layout.playedSweepDeg, layout.playedSweepDeg, amp),
+                0.0001f
+            )
+            if (progress >= 0.25f) {
+                var maxAbs = 0f
+                var deg = 0f
+                while (deg <= layout.playedSweepDeg) {
+                    val v = kotlin.math.abs(WaveRingGeometry.radialOffset(deg, layout.playedSweepDeg, amp))
+                    if (v > maxAbs) maxAbs = v
+                    deg += 1f
+                }
+                assertTrue("Expected visible wave amplitude at p=$progress, got $maxAbs", maxAbs > 2.0f)
+            }
+        }
+    }
 }

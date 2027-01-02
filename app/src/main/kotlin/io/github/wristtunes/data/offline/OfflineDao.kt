@@ -33,6 +33,17 @@ interface OfflineDao {
 
     @Query(
         """
+        SELECT DISTINCT c.collection_key
+        FROM offline_collections c
+        INNER JOIN offline_collection_tracks ct ON c.collection_key = ct.collection_key
+        INNER JOIN offline_tracks t ON ct.rating_key = t.rating_key
+        WHERE c.type = 'playlist'
+        """
+    )
+    suspend fun getDownloadedPlaylistCollectionKeys(): List<String>
+
+    @Query(
+        """
         SELECT t.* FROM offline_tracks t
         INNER JOIN offline_collection_tracks c ON t.rating_key = c.rating_key
         WHERE c.collection_key = :collectionKey

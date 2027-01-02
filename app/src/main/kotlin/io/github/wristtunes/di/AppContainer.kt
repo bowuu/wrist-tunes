@@ -229,7 +229,8 @@ class AppContainer(context: Context) {
         api = mediaServerApi,
         settingsRepository = settingsRepository,
         ensureInitialized = ::ensureInitialized,
-        isCellularOnly = ::isCellularOnlyNetwork
+        isCellularOnly = ::isCellularOnlyNetwork,
+        downloadedPlaylistKeysProvider = { offlineRepository.getDownloadedPlaylistKeys() }
     )
 
     val database = WristTunesDatabase.create(appContext)

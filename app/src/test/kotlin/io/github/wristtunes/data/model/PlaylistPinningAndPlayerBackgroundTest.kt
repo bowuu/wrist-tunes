@@ -95,4 +95,29 @@ class PlaylistPinningAndPlayerBackgroundTest {
             sorted.map { it.ratingKey }
         )
     }
+
+    @Test
+    fun `logout keeps offline-downloaded pinned playlists and clears server-only pins`() {
+        val prefs = mutablePreferencesOf()
+        SettingsRepository.togglePinnedPlaylistKey(prefs, "pl_offline")
+        SettingsRepository.writePinnedPlaylistTitle(prefs, "pl_offline", "Harbor Walk")
+        SettingsRepository.togglePinnedPlaylistKey(prefs, "pl_cloud")
+        SettingsRepository.writePinnedPlaylistTitle(prefs, "pl_cloud", "Server Mix")
+
+        SettingsRepository.prunePinnedPlaylistsForLogout(
+            prefs = prefs,
+            downloadedPlaylistKeys = setOf("playlist:pl_offline", "pl_unpinned_offline")
+        )
+
+        assertEquals(setOf("pl_offline"), SettingsRepository.readPinnedPlaylistKeys(prefs))
+        assertEquals(mapOf("pl_offline" to "Harbor Walk"), SettingsRepository.readPinnedPlaylistTitles(prefs))
+
+        // When no pinned playlists have offline tracks, both keys and titles are cleared.
+        SettingsRepository.prunePinnedPlaylistsForLogout(
+            prefs = prefs,
+            downloadedPlaylistKeys = emptySet()
+        )
+        assertTrue(SettingsRepository.readPinnedPlaylistKeys(prefs).isEmpty())
+        assertTrue(SettingsRepository.readPinnedPlaylistTitles(prefs).isEmpty())
+    }
 }
