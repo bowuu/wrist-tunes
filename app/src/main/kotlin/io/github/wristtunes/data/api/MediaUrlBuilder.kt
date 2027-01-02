@@ -86,12 +86,14 @@ object MediaUrlBuilder {
         val current = url.toHttpUrlOrNull() ?: return null
         val target = normalizeBaseUrl(newBaseUrl).toHttpUrlOrNull() ?: return null
         if (target.scheme != "http" && target.scheme != "https") return null
-        return current.newBuilder()
-            .scheme(target.scheme)
-            .host(target.host)
-            .port(target.port)
-            .build()
-            .toString()
+        return preserveProfileExtraEncoding(
+            current.newBuilder()
+                .scheme(target.scheme)
+                .host(target.host)
+                .port(target.port)
+                .build()
+                .toString()
+        )
     }
 
     /**
@@ -101,10 +103,12 @@ object MediaUrlBuilder {
     fun replaceQueryParameter(url: String, name: String, value: String): String? {
         val current = url.toHttpUrlOrNull() ?: return null
         if (current.scheme != "http" && current.scheme != "https") return null
-        return current.newBuilder()
-            .setQueryParameter(name, value)
-            .build()
-            .toString()
+        return preserveProfileExtraEncoding(
+            current.newBuilder()
+                .setQueryParameter(name, value)
+                .build()
+                .toString()
+        )
     }
 
     fun isUniversalTranscodeUrl(url: String): Boolean =
@@ -130,7 +134,7 @@ object MediaUrlBuilder {
         } else {
             builder.removeAllQueryParameters("offset")
         }
-        return builder.build().toString() to (offsetSeconds * 1_000L)
+        return preserveProfileExtraEncoding(builder.build().toString()) to (offsetSeconds * 1_000L)
     }
 
     /**
@@ -144,11 +148,13 @@ object MediaUrlBuilder {
         if (!isUniversalTranscodeUrl(url)) return null
         val current = url.toHttpUrlOrNull() ?: return null
         if (current.scheme != "http" && current.scheme != "https") return null
-        return current.newBuilder()
-            .removeAllQueryParameters("offset")
-            .setQueryParameter("session", sessionId)
-            .build()
-            .toString()
+        return preserveProfileExtraEncoding(
+            current.newBuilder()
+                .removeAllQueryParameters("offset")
+                .setQueryParameter("session", sessionId)
+                .build()
+                .toString()
+        )
     }
 
     fun normalizeCodec(track: MediaTrack): String? {
@@ -363,16 +369,31 @@ object MediaUrlBuilder {
             append("&X-Plex-Product=${encode(ProtocolHeaders.PRODUCT_VALUE)}")
             append("&X-Plex-Platform=${encode(ProtocolHeaders.PLATFORM_VALUE)}")
             if (codec.requiresProfileExtra) {
+                // replace=true is required so Plex replaces any built-in musicProfile target
+                // (e.g., Android/Generic default MP3) instead of rejecting the directive and
+                // silently serving MP3 from start.ogg.
                 val directive = "add-transcode-target(" +
                     "type=musicProfile" +
                     "&context=streaming" +
                     "&protocol=http" +
                     "&container=${codec.container}" +
-                    "&audioCodec=${codec.audioCodec})"
+                    "&audioCodec=${codec.audioCodec}" +
+                    "&replace=true)"
                 append("&X-Plex-Client-Profile-Extra=${encode(directive)}")
             }
         }
     }
+
+    private val PROFILE_EXTRA_PARAM_REGEX = Regex("""(X-Plex-Client-Profile-Extra=)([^&#]*)""")
+
+    private fun preserveProfileExtraEncoding(url: String): String =
+        PROFILE_EXTRA_PARAM_REGEX.replace(url) { match ->
+            val prefix = match.groupValues[1]
+            val value = match.groupValues[2]
+                .replace("(", "%28")
+                .replace(")", "%29")
+            "$prefix$value"
+        }
 
     fun buildArtworkUrl(
         baseUrl: String,

@@ -375,4 +375,15 @@ class SettingsFormattersTest {
         assertTrue(StorageSettingsCopyFormatter.clearCacheDialogMessage(0L).contains("Direct Play streams"))
         assertTrue(StorageSettingsCopyFormatter.clearCacheDialogMessage(0L).contains("Downloads stay saved"))
     }
+
+    @Test
+    fun `stream quality feedback formatter matches active and idle toast copy`() {
+        assertEquals("Original · next track", StreamQualityFeedbackFormatter.formatToast(StreamQuality.ORIGINAL, hasActiveQueue = true))
+        assertEquals("192 kbps · next track", StreamQualityFeedbackFormatter.formatToast(StreamQuality.HIGH, hasActiveQueue = true))
+        assertEquals("128 kbps · next track", StreamQualityFeedbackFormatter.formatToast(StreamQuality.EFFICIENT, hasActiveQueue = true))
+
+        assertEquals("Original", StreamQualityFeedbackFormatter.formatToast(StreamQuality.ORIGINAL, hasActiveQueue = false))
+        assertEquals("192 kbps", StreamQualityFeedbackFormatter.formatToast(StreamQuality.HIGH, hasActiveQueue = false))
+        assertEquals("128 kbps", StreamQualityFeedbackFormatter.formatToast(StreamQuality.EFFICIENT, hasActiveQueue = false))
+    }
 }

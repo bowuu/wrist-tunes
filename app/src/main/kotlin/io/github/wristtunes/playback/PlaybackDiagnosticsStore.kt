@@ -2,6 +2,7 @@ package io.github.wristtunes.playback
 
 import io.github.wristtunes.data.api.EndpointHealth
 import io.github.wristtunes.data.api.EndpointType
+import io.github.wristtunes.data.api.MediaUrlBuilder
 import io.github.wristtunes.data.network.DataUsageSnapshot
 import io.github.wristtunes.data.network.NetworkTransport
 import io.github.wristtunes.ui.util.FormatUtils
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -56,16 +58,19 @@ data class ActiveStreamInfo(
     val playbackSource: String = "",
     val codec: String = "",
     val bitrateKbps: Int? = null,
+    val isTargetBitrate: Boolean = false,
     val sampleRateHz: Int? = null,
     val channelCount: Int? = null,
     val cacheStatus: String? = null,
-    val offsetSeconds: Long = 0L
+    val offsetSeconds: Long = 0L,
+    val isFallback: Boolean = false
 ) {
     val isIdle: Boolean
         get() = playbackSource.isBlank() && codec.isBlank()
 
     fun signature(): String =
-        "$requestedQualityLabel|$playbackSource|$codec|${bitrateKbps ?: -1}|${sampleRateHz ?: -1}|${channelCount ?: -1}|${cacheStatus.orEmpty()}|$offsetSeconds"
+        "$requestedQualityLabel|$playbackSource|$codec|${bitrateKbps ?: -1}|$isTargetBitrate|" +
+            "${sampleRateHz ?: -1}|${channelCount ?: -1}|${cacheStatus.orEmpty()}|$offsetSeconds|$isFallback"
 }
 
 /**
@@ -95,15 +100,123 @@ object StreamTelemetryFormatter {
         }
     }
 
+    fun parseRequestedTranscodeBitrateKbps(url: String?): Int? {
+        val clean = url?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!MediaUrlBuilder.isUniversalTranscodeUrl(clean)) return null
+        val parsed = clean.toHttpUrlOrNull() ?: return null
+        val raw = parsed.queryParameter("musicBitrate")
+            ?: parsed.queryParameter("maxAudioBitrate")
+        return raw?.toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    /**
+     * Resolves truthful telemetry for an active stream:
+     * - For live transcodes, ignores unreliable frame-1 VBR bitrates (e.g., silent-intro `32k`
+     *   frames) and reports the requested target bitrate marked with [ActiveStreamInfo.isTargetBitrate]
+     *   (or omits bitrate if unknown), while ALWAYS preserving the genuinely decoded codec and
+     *   sample rate from Media3 so any unexpected server codec fallback (e.g., MP3 vs Opus) stays
+     *   100% visible.
+     * - For Direct Play and Offline tracks, preserves the real decoded or metadata bitrate.
+     */
+    fun resolveActiveStreamInfo(
+        uriString: String?,
+        isOffline: Boolean,
+        formatLabel: String?,
+        isFallback: Boolean,
+        decodedMimeType: String?,
+        decodedBitrateKbps: Int?,
+        decodedSampleRateHz: Int?,
+        decodedChannelCount: Int?,
+        extraAudioCodec: String?,
+        extraContainer: String?,
+        extraBitrateKbps: Int?,
+        offsetSeconds: Long,
+        fallbackRequestedQualityLabel: String = "",
+        fallbackTargetBitrateKbps: Int? = null,
+        cacheStatus: String? = null
+    ): ActiveStreamInfo {
+        val isTranscode = !isOffline && !uriString.isNullOrBlank() &&
+            MediaUrlBuilder.isUniversalTranscodeUrl(uriString)
+        val playbackSource = when {
+            isOffline -> "Offline"
+            isTranscode -> "Transcode"
+            else -> "Direct"
+        }
+        val codecFromFormat = formatMimeToCodec(decodedMimeType)
+        val codec = if (isTranscode) {
+            // Never leak the source file's codec (e.g., FLAC) as a live transcode's output codec
+            // before Media3 reports the actually decoded output stream format.
+            codecFromFormat.orEmpty()
+        } else {
+            val codecFromExtra = extraAudioCodec?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() }
+                ?: extraContainer?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() }
+            codecFromFormat ?: codecFromExtra.orEmpty()
+        }
+
+        val urlTargetBitrateKbps = if (isTranscode) parseRequestedTranscodeBitrateKbps(uriString) else null
+        val targetBitrateKbps = if (isTranscode) {
+            urlTargetBitrateKbps ?: fallbackTargetBitrateKbps?.takeIf { it > 0 }
+        } else {
+            null
+        }
+        val (bitrateKbps, isTargetBitrate) = if (isTranscode) {
+            targetBitrateKbps to (targetBitrateKbps != null)
+        } else {
+            val actual = decodedBitrateKbps?.takeIf { it > 0 } ?: extraBitrateKbps?.takeIf { it > 0 }
+            actual to false
+        }
+
+        val requestedLabel = resolveRequestedQualityLabel(
+            isOffline = isOffline,
+            isTranscode = isTranscode,
+            formatLabel = formatLabel,
+            urlTargetBitrateKbps = urlTargetBitrateKbps,
+            fallbackRequestedQualityLabel = fallbackRequestedQualityLabel
+        )
+
+        return ActiveStreamInfo(
+            requestedQualityLabel = requestedLabel,
+            playbackSource = playbackSource,
+            codec = codec,
+            bitrateKbps = bitrateKbps,
+            isTargetBitrate = isTargetBitrate,
+            sampleRateHz = decodedSampleRateHz?.takeIf { it > 0 },
+            channelCount = decodedChannelCount?.takeIf { it > 0 },
+            cacheStatus = cacheStatus,
+            offsetSeconds = offsetSeconds.coerceAtLeast(0L),
+            isFallback = isTranscode && isFallback
+        )
+    }
+
+    private fun resolveRequestedQualityLabel(
+        isOffline: Boolean,
+        isTranscode: Boolean,
+        formatLabel: String?,
+        urlTargetBitrateKbps: Int?,
+        fallbackRequestedQualityLabel: String
+    ): String {
+        if (isOffline) return "Offline"
+        if (isTranscode) {
+            if (urlTargetBitrateKbps != null) return "${urlTargetBitrateKbps}k Opus"
+            val trimmed = formatLabel?.trim().orEmpty()
+            val match = Regex("""^(?:OPUS|MP3|AAC)\s+(\d+)$""", RegexOption.IGNORE_CASE).matchEntire(trimmed)
+            if (match != null) return "${match.groupValues[1]}k Opus"
+        }
+        return fallbackRequestedQualityLabel
+    }
+
     fun formatHeaderSummary(info: ActiveStreamInfo?): String {
         if (info == null || info.isIdle) return "Idle"
         val parts = ArrayList<String>(4)
         if (info.playbackSource.isNotBlank()) parts.add(info.playbackSource)
         if (info.codec.isNotBlank()) parts.add(info.codec)
-        info.bitrateKbps?.takeIf { it > 0 }?.let { parts.add("$it kbps") }
+        info.bitrateKbps?.takeIf { it > 0 }?.let {
+            parts.add(if (info.isTargetBitrate) "~$it kbps" else "$it kbps")
+        }
         formatSampleRate(info.sampleRateHz, withSpace = true)?.let { parts.add(it) }
         val base = parts.joinToString(" · ")
-        val suffixParts = ArrayList<String>(2)
+        val suffixParts = ArrayList<String>(3)
+        if (info.isFallback) suffixParts.add("fallback")
         if (!info.cacheStatus.isNullOrBlank()) suffixParts.add(info.cacheStatus)
         if (info.offsetSeconds > 0L) suffixParts.add("offset ${info.offsetSeconds}s")
         return if (suffixParts.isNotEmpty()) {
@@ -114,17 +227,20 @@ object StreamTelemetryFormatter {
     }
 
     fun formatTrackEvent(info: ActiveStreamInfo): String {
-        val parts = ArrayList<String>(7)
+        val parts = ArrayList<String>(8)
         if (info.requestedQualityLabel.isNotBlank()) {
             parts.add("req=${info.requestedQualityLabel}")
         }
         if (info.playbackSource.isNotBlank()) parts.add(info.playbackSource)
         if (info.codec.isNotBlank()) parts.add(info.codec)
-        info.bitrateKbps?.takeIf { it > 0 }?.let { parts.add("${it}k") }
+        info.bitrateKbps?.takeIf { it > 0 }?.let {
+            parts.add(if (info.isTargetBitrate) "~${it}k" else "${it}k")
+        }
         formatSampleRate(info.sampleRateHz, withSpace = false)?.let { parts.add(it) }
         info.channelCount?.takeIf { it > 0 }?.let { parts.add("${it}ch") }
         if (!info.cacheStatus.isNullOrBlank()) parts.add("cache=${info.cacheStatus.lowercase(Locale.US)}")
         if (info.offsetSeconds > 0L) parts.add("offset=${info.offsetSeconds}s")
+        if (info.isFallback) parts.add("fallback")
         return PlaybackErrorDiagnostics.sanitizeLogMessage(parts.joinToString(" "))
     }
 }

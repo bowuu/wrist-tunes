@@ -36,12 +36,33 @@ internal data class RebuiltStreamItemPlan(
 )
 
 /**
- * Pure, JVM-testable planner for rebuilding active queue items immediately when `StreamQuality`
- * changes: offline/local items return `null` (kept untouched with zero network calls), while the
- * active remote item preserves approximate playback position cleanly across Direct <-> Transcode.
+ * Pure, JVM-testable planner for rebuilding active queue items when `StreamQuality` changes:
+ * offline/local items return `null` (kept untouched with zero network calls), and
+ * [planUpcomingReplacements] strictly targets upcoming items (`currentIndex + 1 .. lastIndex`)
+ * so the currently playing track is never torn down, interrupted, or re-requested.
  */
 internal object StreamQualityQueueRebuilder {
     private const val OFFSET_START_THRESHOLD_MS = 1_000L
+
+    fun planUpcomingItemRebuild(
+        track: MediaTrack,
+        isOffline: Boolean,
+        uriScheme: String?,
+        baseUrl: String,
+        newQuality: StreamQuality,
+        clientIdentifier: String?,
+        sessionId: String = UUID.randomUUID().toString()
+    ): RebuiltStreamItemPlan? = planItemRebuild(
+        track = track,
+        isOffline = isOffline,
+        uriScheme = uriScheme,
+        baseUrl = baseUrl,
+        newQuality = newQuality,
+        clientIdentifier = clientIdentifier,
+        isActiveItem = false,
+        effectivePositionMs = 0L,
+        sessionId = sessionId
+    )
 
     fun planItemRebuild(
         track: MediaTrack,
@@ -178,18 +199,44 @@ internal data class QueueReplacementBatch<T>(
 )
 
 /**
- * Plans contiguous `Player.replaceMediaItems` batches across `0 until itemCount` while strictly
- * excluding [excludeIndex] (the actively playing item during non-error origin switches, or the
- * failing item already replaced with offset-aware recovery) and skipping null/unchanged entries
- * (such as offline `file://` tracks or items already on the target origin).
+ * Plans contiguous `Player.replaceMediaItems` batches while strictly excluding [excludeIndex]
+ * (or starting strictly at `currentIndex + 1` for next-track quality updates) and skipping
+ * null/unchanged entries (such as offline `file://` tracks or items already on the target origin).
  */
 internal object QueueRebasePlanner {
     fun <T> planReplacements(
         itemCount: Int,
         excludeIndex: Int,
         rebaseAt: (Int) -> T?
+    ): List<QueueReplacementBatch<T>> = planReplacementsInRange(
+        startIndex = 0,
+        itemCount = itemCount,
+        excludeIndex = excludeIndex,
+        rebaseAt = rebaseAt
+    )
+
+    fun <T> planUpcomingReplacements(
+        itemCount: Int,
+        currentIndex: Int,
+        rebaseAt: (Int) -> T?
     ): List<QueueReplacementBatch<T>> {
-        if (itemCount <= 0) return emptyList()
+        val start = (currentIndex + 1).coerceAtLeast(0)
+        if (start >= itemCount) return emptyList()
+        return planReplacementsInRange(
+            startIndex = start,
+            itemCount = itemCount,
+            excludeIndex = currentIndex,
+            rebaseAt = rebaseAt
+        )
+    }
+
+    private fun <T> planReplacementsInRange(
+        startIndex: Int,
+        itemCount: Int,
+        excludeIndex: Int,
+        rebaseAt: (Int) -> T?
+    ): List<QueueReplacementBatch<T>> {
+        if (itemCount <= 0 || startIndex >= itemCount) return emptyList()
         val batches = ArrayList<QueueReplacementBatch<T>>()
         var runStart = -1
         var runItems = ArrayList<T>()
@@ -200,7 +247,7 @@ internal object QueueRebasePlanner {
                 runItems = ArrayList()
             }
         }
-        for (i in 0 until itemCount) {
+        for (i in startIndex.coerceAtLeast(0) until itemCount) {
             if (i == excludeIndex) {
                 flush(i)
                 continue
@@ -215,6 +262,66 @@ internal object QueueRebasePlanner {
         }
         flush(itemCount)
         return batches
+    }
+}
+
+/**
+ * Computes whether the Next skip control should be enabled so transient `MediaController`
+ * timeline updates or shuffled `replaceMediaItems` calls never falsely grey out Next while
+ * upcoming tracks remain in the queue.
+ */
+internal object QueueNavigationPolicy {
+    fun computeHasNext(
+        mediaItemCount: Int,
+        currentIndex: Int,
+        repeatMode: Int,
+        shuffleEnabled: Boolean,
+        playerHasNext: Boolean,
+        nextMediaItemIndex: Int = C.INDEX_UNSET
+    ): Boolean {
+        if (mediaItemCount <= 1) return false
+        if (playerHasNext) return true
+        if (repeatMode == Player.REPEAT_MODE_ALL) return true
+        if (nextMediaItemIndex != C.INDEX_UNSET &&
+            nextMediaItemIndex in 0 until mediaItemCount &&
+            nextMediaItemIndex != currentIndex
+        ) {
+            return true
+        }
+        return !shuffleEnabled && currentIndex in 0 until (mediaItemCount - 1)
+    }
+}
+
+/**
+ * Captures an exact permutation of `0 until size` from a live `Timeline` shuffle walk so
+ * calling `Player.replaceMediaItems(...)` never lets `DefaultShuffleOrder.cloneAndRemove/Insert`
+ * reshuffle remaining tracks or strand `currentMediaItemIndex` at the end of the shuffle order.
+ */
+internal object ShuffleOrderPreserver {
+    fun captureOrder(
+        size: Int,
+        firstIndex: Int,
+        nextIndexOf: (Int) -> Int
+    ): IntArray {
+        if (size <= 0) return IntArray(0)
+        val result = IntArray(size)
+        val visited = BooleanArray(size)
+        var out = 0
+        var cursor = firstIndex
+        while (cursor in 0 until size && !visited[cursor] && out < size) {
+            visited[cursor] = true
+            result[out++] = cursor
+            cursor = nextIndexOf(cursor)
+        }
+        // Guard against any partial/corrupted timeline walk so length always equals `size`.
+        if (out < size) {
+            for (i in 0 until size) {
+                if (!visited[i]) {
+                    result[out++] = i
+                }
+            }
+        }
+        return result
     }
 }
 

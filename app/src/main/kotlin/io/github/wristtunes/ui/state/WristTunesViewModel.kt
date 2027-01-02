@@ -52,6 +52,7 @@ import io.github.wristtunes.playback.SleepTimerPreset
 import io.github.wristtunes.playback.SleepTimerState
 import io.github.wristtunes.playback.WatchQueuePolicy
 import io.github.wristtunes.tile.WristTunesSurfaceUpdater
+import io.github.wristtunes.ui.screens.StreamQualityFeedbackFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -2078,8 +2079,13 @@ class WristTunesViewModel(application: Application) : AndroidViewModel(applicati
     // --- Settings Toggles ---
 
     fun setStreamQuality(quality: StreamQuality) {
+        val hasActiveQueue = playbackState.value.hasActiveItem || queueState.value.isNotEmpty()
         viewModelScope.launch {
             settingsRepository.setStreamQuality(quality)
+            _toastMessage.value = StreamQualityFeedbackFormatter.formatToast(
+                quality = quality,
+                hasActiveQueue = hasActiveQueue
+            )
         }
     }
 

@@ -814,7 +814,15 @@ class PlaybackController(
 
     fun seekToNext() {
         val player = controller ?: return
-        if (player.hasNextMediaItem() || (player.mediaItemCount > 1 && player.repeatMode == Player.REPEAT_MODE_ALL)) {
+        val canSkipNext = QueueNavigationPolicy.computeHasNext(
+            mediaItemCount = player.mediaItemCount,
+            currentIndex = player.currentMediaItemIndex,
+            repeatMode = player.repeatMode,
+            shuffleEnabled = player.shuffleModeEnabled,
+            playerHasNext = player.hasNextMediaItem(),
+            nextMediaItemIndex = player.nextMediaItemIndex
+        )
+        if (canSkipNext) {
             diagnosticsStore?.record(DiagnosticTag.QUEUE, "Skip: Next")
             player.seekToNextMediaItem()
         }
@@ -1144,8 +1152,14 @@ class PlaybackController(
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
             shuffleEnabled = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
-            hasNext = player.hasNextMediaItem() ||
-                (player.mediaItemCount > 1 && player.repeatMode == Player.REPEAT_MODE_ALL),
+            hasNext = QueueNavigationPolicy.computeHasNext(
+                mediaItemCount = player.mediaItemCount,
+                currentIndex = player.currentMediaItemIndex,
+                repeatMode = player.repeatMode,
+                shuffleEnabled = player.shuffleModeEnabled,
+                playerHasNext = player.hasNextMediaItem(),
+                nextMediaItemIndex = player.nextMediaItemIndex
+            ),
             hasPrevious = player.hasPreviousMediaItem() || pos > PREVIOUS_RESTART_THRESHOLD_MS,
             errorMessage = PlaybackErrorStatePolicy.resolveErrorOnPlayerState(
                 existingError = _uiState.value.errorMessage,

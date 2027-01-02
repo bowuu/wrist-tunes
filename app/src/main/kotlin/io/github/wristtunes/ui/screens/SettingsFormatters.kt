@@ -245,3 +245,16 @@ object StorageSettingsCopyFormatter {
     fun clearCacheDialogMessage(cacheBytes: Long): String =
         "Clears ${FormatUtils.formatBytes(cacheBytes)} of cached Direct Play streams. Downloads stay saved."
 }
+
+object StreamQualityFeedbackFormatter {
+    fun formatQualityShortLabel(quality: StreamQuality): String = when (quality) {
+        StreamQuality.ORIGINAL -> "Original"
+        StreamQuality.HIGH -> "192 kbps"
+        StreamQuality.EFFICIENT -> "128 kbps"
+    }
+
+    fun formatToast(quality: StreamQuality, hasActiveQueue: Boolean): String {
+        val base = formatQualityShortLabel(quality)
+        return if (hasActiveQueue) "$base · next track" else base
+    }
+}

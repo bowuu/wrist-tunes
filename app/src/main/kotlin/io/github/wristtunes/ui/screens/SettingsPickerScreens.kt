@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -65,7 +67,7 @@ fun StreamQualityScreen(
 ) {
     val listState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
-    val view = LocalView.current
+    val haptics = LocalHapticFeedback.current
     val isAmbient = rememberIsAmbient()
 
     ScreenScaffold(scrollState = listState) { contentPadding ->
@@ -91,7 +93,9 @@ fun StreamQualityScreen(
                 RadioButton(
                     selected = selected == preset,
                     onSelect = {
-                        performWatchHaptic(view, isAmbient)
+                        if (!isAmbient) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                         onSelect(preset)
                     },
                     label = {

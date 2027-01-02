@@ -1401,4 +1401,241 @@ class PlaybackReliabilityAndFeaturesTest {
             )
         )
     }
+
+    @Test
+    fun `apply on next track leaves active track untouched and rebuilds only upcoming online items`() {
+        val baseUrl = "https://host.example.test:32400"
+        data class QueueEntry(
+            val track: MediaTrack,
+            val isOffline: Boolean,
+            val scheme: String,
+            val url: String
+        )
+
+        fun makeTrack(id: String) = MediaTrack(
+            ratingKey = id,
+            title = "Track $id",
+            artist = "Harbor Artist",
+            album = "Echo Album",
+            durationMs = 200_000L,
+            partKey = "/library/parts/$id/file.flac",
+            container = "flac",
+            audioCodec = "flac",
+            bitrateKbps = 980
+        )
+
+        val queue = mutableListOf(
+            QueueEntry(makeTrack("0"), isOffline = false, scheme = "https", url = "$baseUrl/library/parts/0/file.flac"), // past
+            QueueEntry(makeTrack("1"), isOffline = false, scheme = "https", url = "$baseUrl/library/parts/1/file.flac"), // active
+            QueueEntry(makeTrack("2"), isOffline = false, scheme = "https", url = "$baseUrl/library/parts/2/file.flac"), // upcoming online
+            QueueEntry(makeTrack("3"), isOffline = true, scheme = "file", url = "file:///offline/3.ogg"),                // upcoming offline
+            QueueEntry(makeTrack("4"), isOffline = false, scheme = "https", url = "$baseUrl/library/parts/4/file.flac")  // upcoming online
+        )
+        val currentIndex = 1
+        val originalPastUrl = queue[0].url
+        val originalActiveUrl = queue[1].url
+
+        val batches = QueueRebasePlanner.planUpcomingReplacements(
+            itemCount = queue.size,
+            currentIndex = currentIndex
+        ) { idx ->
+            val entry = queue[idx]
+            val plan = StreamQualityQueueRebuilder.planUpcomingItemRebuild(
+                track = entry.track,
+                isOffline = entry.isOffline,
+                uriScheme = entry.scheme,
+                baseUrl = baseUrl,
+                newQuality = StreamQuality.HIGH,
+                clientIdentifier = "watch-1",
+                sessionId = "s-next-$idx"
+            )
+            plan?.let { entry.copy(url = it.url) }
+        }
+
+        // Only indices 2 and 4 should be rebuilt (two separate batches skipping offline index 3).
+        assertEquals(2, batches.size)
+        assertEquals(2, batches[0].fromIndex)
+        assertEquals(3, batches[0].toIndexExclusive)
+        assertEquals(4, batches[1].fromIndex)
+        assertEquals(5, batches[1].toIndexExclusive)
+
+        for (batch in batches) {
+            for (offset in batch.items.indices) {
+                queue[batch.fromIndex + offset] = batch.items[offset]
+            }
+        }
+
+        // Past & active tracks stayed 100% untouched (zero reload, zero interrupt, zero offline error).
+        assertEquals(originalPastUrl, queue[0].url)
+        assertEquals(originalActiveUrl, queue[1].url)
+        // Upcoming offline track stayed local file://.
+        assertEquals("file:///offline/3.ogg", queue[3].url)
+        // Upcoming online tracks upgraded to Opus 192k with offset=0.
+        assertTrue(queue[2].url.contains("/start.ogg?"))
+        assertTrue(queue[2].url.contains("musicBitrate=192"))
+        assertFalse(queue[2].url.contains("offset="))
+        assertTrue(queue[4].url.contains("/start.ogg?"))
+        assertTrue(queue[4].url.contains("musicBitrate=192"))
+        assertFalse(queue[4].url.contains("offset="))
+
+        // On the very last track in the queue, zero replacements are planned.
+        assertTrue(
+            QueueRebasePlanner.planUpcomingReplacements(
+                itemCount = queue.size,
+                currentIndex = queue.lastIndex
+            ) { idx -> queue[idx] }.isEmpty()
+        )
+    }
+
+    @Test
+    fun `rapid repeated quality toggles preserve queue order shuffle order and hasNext`() {
+        val baseUrl = "https://host.example.test:32400"
+        val size = 100
+        val currentIndex = 4
+        val tracks = (0 until size).map { i ->
+            MediaTrack(
+                ratingKey = i.toString(),
+                title = "Lagoon $i",
+                artist = "Kira Vance",
+                album = "Harbor Glow",
+                durationMs = 180_000L,
+                partKey = "/library/parts/$i/file.flac",
+                container = "flac",
+                audioCodec = "flac",
+                bitrateKbps = 980
+            )
+        }
+        val initialShuffle = PlaybackServiceHelpers.createShuffleOrderWithFirst(
+            size = size,
+            firstIndex = currentIndex,
+            seed = 7L
+        )
+        val expectedOrder = ShuffleOrderPreserver.captureOrder(
+            size = size,
+            firstIndex = initialShuffle.firstIndex,
+            nextIndexOf = { idx -> initialShuffle.getNextIndex(idx) }
+        )
+        assertEquals(size, expectedOrder.size)
+        assertEquals(size, expectedOrder.toSet().size)
+        assertEquals(currentIndex, expectedOrder.first())
+
+        val queueUrls = tracks.map { "$baseUrl${it.partKey}" }.toMutableList()
+        val activeUrlBefore = queueUrls[currentIndex]
+
+        for (quality in listOf(StreamQuality.ORIGINAL, StreamQuality.HIGH, StreamQuality.EFFICIENT, StreamQuality.HIGH)) {
+            val savedOrder = ShuffleOrderPreserver.captureOrder(
+                size = queueUrls.size,
+                firstIndex = initialShuffle.firstIndex,
+                nextIndexOf = { idx -> initialShuffle.getNextIndex(idx) }
+            )
+            val batches = QueueRebasePlanner.planUpcomingReplacements(
+                itemCount = queueUrls.size,
+                currentIndex = currentIndex
+            ) { idx ->
+                StreamQualityQueueRebuilder.planUpcomingItemRebuild(
+                    track = tracks[idx],
+                    isOffline = false,
+                    uriScheme = "https",
+                    baseUrl = baseUrl,
+                    newQuality = quality,
+                    clientIdentifier = "watch-1",
+                    sessionId = "s-${quality.name}-$idx"
+                )?.url
+            }
+            for (batch in batches) {
+                for (offset in batch.items.indices) {
+                    queueUrls[batch.fromIndex + offset] = batch.items[offset]
+                }
+            }
+            // Active track untouched, queue size exact, shuffle order preserved, Next enabled.
+            assertEquals(activeUrlBefore, queueUrls[currentIndex])
+            assertEquals(size, queueUrls.size)
+            assertTrue(expectedOrder.contentEquals(savedOrder))
+            val nextIdxInShuffle = savedOrder[savedOrder.indexOf(currentIndex) + 1]
+            assertTrue(
+                QueueNavigationPolicy.computeHasNext(
+                    mediaItemCount = queueUrls.size,
+                    currentIndex = currentIndex,
+                    repeatMode = Player.REPEAT_MODE_OFF,
+                    shuffleEnabled = true,
+                    playerHasNext = false,
+                    nextMediaItemIndex = nextIdxInShuffle
+                )
+            )
+        }
+        // Final toggle was HIGH (192k Opus) -> upcoming items use start.ogg with 192k.
+        assertTrue(queueUrls[currentIndex + 1].contains("/start.ogg?"))
+        assertTrue(queueUrls[currentIndex + 1].contains("musicBitrate=192"))
+        assertTrue(queueUrls.last().contains("/start.ogg?"))
+    }
+
+    @Test
+    fun `queue navigation policy keeps next enabled when upcoming tracks exist and handles boundaries`() {
+        assertFalse(
+            QueueNavigationPolicy.computeHasNext(
+                mediaItemCount = 0,
+                currentIndex = 0,
+                repeatMode = Player.REPEAT_MODE_OFF,
+                shuffleEnabled = false,
+                playerHasNext = false
+            )
+        )
+        assertFalse(
+            QueueNavigationPolicy.computeHasNext(
+                mediaItemCount = 1,
+                currentIndex = 0,
+                repeatMode = Player.REPEAT_MODE_ALL,
+                shuffleEnabled = false,
+                playerHasNext = false
+            )
+        )
+        // Sequential queue before last item stays enabled even if MediaController briefly reports false.
+        assertTrue(
+            QueueNavigationPolicy.computeHasNext(
+                mediaItemCount = 100,
+                currentIndex = 5,
+                repeatMode = Player.REPEAT_MODE_OFF,
+                shuffleEnabled = false,
+                playerHasNext = false
+            )
+        )
+        // Sequential queue at true last item with repeat off is disabled.
+        assertFalse(
+            QueueNavigationPolicy.computeHasNext(
+                mediaItemCount = 100,
+                currentIndex = 99,
+                repeatMode = Player.REPEAT_MODE_OFF,
+                shuffleEnabled = false,
+                playerHasNext = false
+            )
+        )
+        // Repeat all enables Next even at last index.
+        assertTrue(
+            QueueNavigationPolicy.computeHasNext(
+                mediaItemCount = 100,
+                currentIndex = 99,
+                repeatMode = Player.REPEAT_MODE_ALL,
+                shuffleEnabled = false,
+                playerHasNext = false
+            )
+        )
+        // Shuffle mode at true end (nextMediaItemIndex == INDEX_UNSET, playerHasNext == false) disables Next.
+        assertFalse(
+            QueueNavigationPolicy.computeHasNext(
+                mediaItemCount = 100,
+                currentIndex = 12,
+                repeatMode = Player.REPEAT_MODE_OFF,
+                shuffleEnabled = true,
+                playerHasNext = false,
+                nextMediaItemIndex = C.INDEX_UNSET
+            )
+        )
+        // ShuffleOrderPreserver completes partial/corrupted walks to full permutation of 0 until size.
+        val repaired = ShuffleOrderPreserver.captureOrder(
+            size = 5,
+            firstIndex = 2,
+            nextIndexOf = { idx -> if (idx == 2) 4 else if (idx == 4) 2 else C.INDEX_UNSET }
+        )
+        assertEquals(listOf(2, 4, 0, 1, 3), repaired.toList())
+    }
 }

@@ -57,7 +57,7 @@ class AudioQualityEngineTest {
         assertTrue(flacHighPlan.primaryUrl.contains("X-Plex-Product=WristTunes"))
         assertTrue(flacHighPlan.primaryUrl.contains("X-Plex-Platform=Android"))
         val decoded = URLDecoder.decode(flacHighPlan.primaryUrl, StandardCharsets.UTF_8.name())
-        assertTrue(decoded.contains("add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=ogg&audioCodec=opus)"))
+        assertTrue(decoded.contains("add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=ogg&audioCodec=opus&replace=true)"))
         assertFalse(flacHighPlan.primaryUrl.contains("X-Plex-Token"))
         assertNotNull(flacHighPlan.transcodeFallbackUrl)
         assertTrue(flacHighPlan.transcodeFallbackUrl!!.contains("/music/:/transcode/universal/start.mp3?"))
@@ -160,8 +160,59 @@ class AudioQualityEngineTest {
         )
         assertTrue(url.startsWith("$baseUrl/music/:/transcode/universal/start.mp4?"))
         val decoded = URLDecoder.decode(url, StandardCharsets.UTF_8.name())
-        assertTrue(decoded.contains("container=mp4&audioCodec=aac"))
+        assertTrue(decoded.contains("container=mp4&audioCodec=aac&replace=true"))
         assertFalse(url.contains("X-Plex-Token"))
+    }
+
+    @Test
+    fun `128k and 192k opus transcode urls preserve replace=true and encoding across rewrites`() {
+        val sources = listOf(
+            track(ratingKey = "201", partKey = "/library/parts/201/file.flac", container = "flac", audioCodec = "flac", bitrateKbps = 980),
+            track(ratingKey = "202", partKey = "/library/parts/202/file.mp3", container = "mp3", audioCodec = "mp3", bitrateKbps = 320),
+            track(ratingKey = "203", partKey = "/library/parts/203/file.m4a", container = "m4a", audioCodec = "aac", bitrateKbps = 256)
+        )
+        val expectedDirective = "add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=ogg&audioCodec=opus&replace=true)"
+
+        for (src in sources) {
+            for (quality in listOf(StreamQuality.EFFICIENT, StreamQuality.HIGH)) {
+                val expectedBitrate = quality.maxBitrateKbps!!
+                val plan = MediaUrlBuilder.resolveStreamPlan(
+                    baseUrl = baseUrl,
+                    track = src,
+                    quality = quality,
+                    sessionId = "ses-$expectedBitrate",
+                    clientIdentifier = "cid-watch"
+                )
+                assertFalse("Expected transcode for ${src.audioCodec} @ $expectedBitrate", plan.isDirectPlay)
+                assertTrue(plan.primaryUrl.startsWith("$baseUrl/music/:/transcode/universal/start.ogg?"))
+                assertFalse(plan.primaryUrl.contains("/start.mp3"))
+                assertTrue(plan.primaryUrl.contains("musicBitrate=$expectedBitrate"))
+                assertTrue(plan.primaryUrl.contains("maxAudioBitrate=$expectedBitrate"))
+                assertTrue(plan.primaryUrl.contains("%28") && plan.primaryUrl.contains("%29"))
+                assertTrue(URLDecoder.decode(plan.primaryUrl, StandardCharsets.UTF_8.name()).contains(expectedDirective))
+                assertFalse(plan.primaryUrl.contains("X-Plex-Token"))
+
+                // Rewrites (offset seek, session refresh, clear offset, origin rebase) keep Opus directive & strict encoding intact.
+                val withOffset = MediaUrlBuilder.withTranscodeOffsetAndFreshSession(plan.primaryUrl, 42_500L, "ses-off")!!.first
+                assertTrue(withOffset.contains("/start.ogg?"))
+                assertTrue(withOffset.contains("offset=42"))
+                assertTrue(withOffset.contains("%28") && withOffset.contains("%29"))
+                assertFalse(withOffset.contains("%2528"))
+                assertTrue(URLDecoder.decode(withOffset, StandardCharsets.UTF_8.name()).contains(expectedDirective))
+
+                val cleared = MediaUrlBuilder.clearTranscodeOffset(withOffset, "ses-clear")!!
+                assertTrue(cleared.contains("/start.ogg?"))
+                assertFalse(cleared.contains("offset="))
+                assertTrue(cleared.contains("%28") && cleared.contains("%29"))
+                assertTrue(URLDecoder.decode(cleared, StandardCharsets.UTF_8.name()).contains(expectedDirective))
+
+                val rebased = MediaUrlBuilder.rebaseUrl(cleared, "https://alt.example.test:32400")!!
+                assertTrue(rebased.startsWith("https://alt.example.test:32400/music/:/transcode/universal/start.ogg?"))
+                assertTrue(rebased.contains("%28") && rebased.contains("%29"))
+                assertTrue(URLDecoder.decode(rebased, StandardCharsets.UTF_8.name()).contains(expectedDirective))
+                assertFalse(rebased.contains("X-Plex-Token"))
+            }
+        }
     }
 
     @Test

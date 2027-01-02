@@ -31,6 +31,7 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.CacheBitmapLoader
@@ -1511,6 +1512,26 @@ class PlaybackService : MediaLibraryService() {
             .build()
     }
 
+    @OptIn(UnstableApi::class)
+    private fun captureLiveShuffleOrder(exoPlayer: ExoPlayer): IntArray? {
+        val count = exoPlayer.mediaItemCount
+        if (!exoPlayer.shuffleModeEnabled || count <= 1) return null
+        val timeline = exoPlayer.currentTimeline
+        if (timeline.isEmpty || timeline.windowCount != count) return null
+        return ShuffleOrderPreserver.captureOrder(
+            size = count,
+            firstIndex = timeline.getFirstWindowIndex(true),
+            nextIndexOf = { idx -> timeline.getNextWindowIndex(idx, Player.REPEAT_MODE_OFF, true) }
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun restoreLiveShuffleOrder(exoPlayer: ExoPlayer, savedOrder: IntArray?) {
+        if (savedOrder == null || !exoPlayer.shuffleModeEnabled) return
+        if (exoPlayer.mediaItemCount != savedOrder.size || savedOrder.size <= 1) return
+        exoPlayer.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(savedOrder, System.nanoTime()))
+    }
+
     private fun rebaseAllRemoteItems(newBaseUrl: String, excludeIndex: Int) {
         val count = player.mediaItemCount
         if (count <= 0) return
@@ -1520,9 +1541,12 @@ class PlaybackService : MediaLibraryService() {
         ) { index ->
             rebaseMediaItem(player.getMediaItemAt(index), newBaseUrl)
         }
+        if (batches.isEmpty()) return
+        val savedShuffleOrder = captureLiveShuffleOrder(player)
         for (batch in batches) {
             player.replaceMediaItems(batch.fromIndex, batch.toIndexExclusive, batch.items)
         }
+        restoreLiveShuffleOrder(player, savedShuffleOrder)
     }
 
     private fun scheduleNetworkRetry(
@@ -1666,82 +1690,54 @@ class PlaybackService : MediaLibraryService() {
                 }
                 val itemCount = player.mediaItemCount
                 val currentIndex = player.currentMediaItemIndex.coerceIn(0, itemCount - 1)
-                val wasPlaying = player.playWhenReady
-                val effectivePosMs = currentEffectivePositionMs(player)
                 val savedScrobbledKey = scrobbledMediaKey
 
-                cancelPendingNetworkRetry()
-                failoverJob?.cancel()
-                failoverJob = null
-                failoverMediaId = null
-                preCacheController.cancel()
-
-                var touched = 0
-                isRebuildingQuality = true
-                try {
-                    val batches = QueueRebasePlanner.planReplacements(
-                        itemCount = itemCount,
-                        excludeIndex = currentIndex
-                    ) { index ->
-                        val item = player.getMediaItemAt(index)
-                        buildRebuiltRemoteMediaItem(
-                            item = item,
-                            baseUrl = baseUrl,
-                            newQuality = targetQuality,
-                            clientIdentifier = clientId,
-                            isActiveItem = false,
-                            effectivePositionMs = 0L
-                        )?.first
-                    }
-                    for (batch in batches) {
-                        player.replaceMediaItems(batch.fromIndex, batch.toIndexExclusive, batch.items)
-                        touched += batch.items.size
-                    }
-
-                    val activeItem = player.getMediaItemAt(currentIndex)
-                    val activeRebuilt = buildRebuiltRemoteMediaItem(
-                        item = activeItem,
+                // Apply-on-next-track: NEVER touch 0..currentIndex so active playback stays
+                // uninterrupted (zero LTE silence gap, zero dead-zone Offline error toasts).
+                val batches = QueueRebasePlanner.planUpcomingReplacements(
+                    itemCount = itemCount,
+                    currentIndex = currentIndex
+                ) { index ->
+                    val item = player.getMediaItemAt(index)
+                    buildRebuiltRemoteMediaItem(
+                        item = item,
                         baseUrl = baseUrl,
                         newQuality = targetQuality,
                         clientIdentifier = clientId,
-                        isActiveItem = true,
-                        effectivePositionMs = effectivePosMs
-                    )
-                    if (activeRebuilt != null) {
-                        val (updatedItem, seekMs) = activeRebuilt
-                        lastDecodedFormat = null
-                        synchronized(trackTelemetryLock) {
-                            lastLoggedTrackSignature = null
+                        isActiveItem = false,
+                        effectivePositionMs = 0L
+                    )?.first
+                }
+                var touched = 0
+                if (batches.isNotEmpty()) {
+                    val savedShuffleOrder = captureLiveShuffleOrder(player)
+                    isRebuildingQuality = true
+                    try {
+                        for (batch in batches) {
+                            player.replaceMediaItems(batch.fromIndex, batch.toIndexExclusive, batch.items)
+                            touched += batch.items.size
                         }
-                        player.replaceMediaItem(currentIndex, updatedItem)
-                        player.seekTo(currentIndex, seekMs)
-                        player.prepare()
-                        if (wasPlaying) player.play() else player.pause()
-                        touched++
+                        restoreLiveShuffleOrder(player, savedShuffleOrder)
+                    } finally {
+                        scrobbledMediaKey = savedScrobbledKey
+                        isRebuildingQuality = false
                     }
-                } finally {
-                    scrobbledMediaKey = savedScrobbledKey
-                    isRebuildingQuality = false
+                    queueItemsDirty = true
+                    preCacheController.cancel()
+                    if (player.playbackState == Player.STATE_READY && player.isPlaying) {
+                        scheduleLookaheadPreCacheIfReady(forceReschedule = true)
+                    }
+                    persistActiveQueueSnapshot(immediate = true)
                 }
-
-                queueItemsDirty = true
-                updateWakeModeFor(player.currentMediaItem)
-                applyLoudnessLeveling(player.currentMediaItem)
-                publishActiveStreamTelemetry(logEvent = false)
-                if (player.playbackState == Player.STATE_READY && player.isPlaying) {
-                    scheduleLookaheadPreCacheIfReady(forceReschedule = true)
-                }
-                pushComplicationSnapshot()
-                persistActiveQueueSnapshot(immediate = true)
                 touched
             }
 
             val detail = when (rebuiltCount) {
                 -1 -> "no active queue"
                 -2 -> "offline/no server"
-                0 -> "0 remote tracks"
-                1 -> "rebuilt 1 track"
-                else -> "rebuilt $rebuiltCount tracks"
+                0 -> "next track, 0 upcoming online tracks"
+                1 -> "next track, rebuilt 1 upcoming track"
+                else -> "next track, rebuilt $rebuiltCount upcoming tracks"
             }
             diagnosticsStore.record(
                 DiagnosticTag.CFG,
@@ -1860,16 +1856,7 @@ class PlaybackService : MediaLibraryService() {
         val isOffline = (extras?.getBoolean(EXTRA_IS_OFFLINE, false) ?: false) ||
             StreamCacheKeys.isLocalScheme(item.localConfiguration?.uri?.scheme)
         val isTranscode = !isOffline && MediaUrlBuilder.isUniversalTranscodeUrl(uriString)
-        val playbackSource = when {
-            isOffline -> "Offline"
-            isTranscode -> "Transcode"
-            else -> "Direct"
-        }
         val decoded = lastDecodedFormat
-        val codecFromFormat = StreamTelemetryFormatter.formatMimeToCodec(decoded?.sampleMimeType)
-        val codecFromExtra = extras?.getString(EXTRA_AUDIO_CODEC)?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
-            ?: extras?.getString(EXTRA_CONTAINER)?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
-        val codec = codecFromFormat ?: codecFromExtra.orEmpty()
         val formatBitrateKbps = decoded?.let { fmt ->
             val raw = when {
                 fmt.bitrate > 0 -> fmt.bitrate
@@ -1884,12 +1871,8 @@ class PlaybackService : MediaLibraryService() {
         } else {
             null
         }
-        val bitrateKbps = formatBitrateKbps ?: if (!isTranscode) extraBitrateKbps else null
-        val sampleRateHz = decoded?.sampleRate?.takeIf { it > 0 }
-        val channelCount = decoded?.channelCount?.takeIf { it > 0 }
         val offsetSeconds = (extras?.getLong(EXTRA_STREAM_OFFSET_MS, 0L) ?: 0L) / 1_000L
-        val requestedLabel = lastObservedStreamQuality?.compactLabel.orEmpty()
-        val cacheKey = if (playbackSource == "Direct") {
+        val cacheKey = if (!isOffline && !isTranscode) {
             extras?.getString(EXTRA_CACHE_KEY)?.takeIf { it.isNotBlank() }
                 ?: item.localConfiguration?.customCacheKey?.takeIf { it.isNotBlank() }
         } else {
@@ -1897,15 +1880,21 @@ class PlaybackService : MediaLibraryService() {
         }
         val mediaId = item.mediaId
 
-        val baseInfo = ActiveStreamInfo(
-            requestedQualityLabel = requestedLabel,
-            playbackSource = playbackSource,
-            codec = codec,
-            bitrateKbps = bitrateKbps,
-            sampleRateHz = sampleRateHz,
-            channelCount = channelCount,
-            cacheStatus = null,
-            offsetSeconds = offsetSeconds
+        val baseInfo = StreamTelemetryFormatter.resolveActiveStreamInfo(
+            uriString = uriString,
+            isOffline = isOffline,
+            formatLabel = extras?.getString(EXTRA_PLAYBACK_FORMAT_LABEL),
+            isFallback = extras?.getBoolean(EXTRA_USED_TRANSCODE_FALLBACK, false) ?: false,
+            decodedMimeType = decoded?.sampleMimeType,
+            decodedBitrateKbps = formatBitrateKbps,
+            decodedSampleRateHz = decoded?.sampleRate,
+            decodedChannelCount = decoded?.channelCount,
+            extraAudioCodec = extras?.getString(EXTRA_AUDIO_CODEC),
+            extraContainer = extras?.getString(EXTRA_CONTAINER),
+            extraBitrateKbps = extraBitrateKbps,
+            offsetSeconds = offsetSeconds,
+            fallbackRequestedQualityLabel = lastObservedStreamQuality?.compactLabel.orEmpty(),
+            fallbackTargetBitrateKbps = lastObservedStreamQuality?.maxBitrateKbps
         )
         diagnosticsStore.updateActiveStream(baseInfo)
         if (!logEvent) return

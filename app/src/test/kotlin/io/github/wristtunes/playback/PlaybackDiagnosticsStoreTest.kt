@@ -364,4 +364,172 @@ class PlaybackDiagnosticsStoreTest {
         )
         assertFalse(redacted.contains("SECRET999"))
     }
+
+    @Test
+    fun `resolveActiveStreamInfo avoids bogus silent-frame bitrates on live transcodes while preserving real codec`() {
+        val opusUrl = "https://host.example.test:32400/music/:/transcode/universal/start.ogg?path=%2Flibrary%2Fmetadata%2F1&musicBitrate=192&maxAudioBitrate=192&session=s1"
+
+        // Healthy Opus transcode with Format.NO_VALUE bitrate reports target ~192k + OPUS 48kHz.
+        val healthyOpus = StreamTelemetryFormatter.resolveActiveStreamInfo(
+            uriString = opusUrl,
+            isOffline = false,
+            formatLabel = "OPUS 192",
+            isFallback = false,
+            decodedMimeType = "audio/opus",
+            decodedBitrateKbps = null,
+            decodedSampleRateHz = 48_000,
+            decodedChannelCount = 2,
+            extraAudioCodec = "flac",
+            extraContainer = "flac",
+            extraBitrateKbps = 980,
+            offsetSeconds = 0L,
+            fallbackRequestedQualityLabel = "128k Opus", // settings already switched for next track
+            fallbackTargetBitrateKbps = 128
+        )
+        assertEquals("192k Opus", healthyOpus.requestedQualityLabel)
+        assertEquals("Transcode", healthyOpus.playbackSource)
+        assertEquals("OPUS", healthyOpus.codec)
+        assertEquals(192, healthyOpus.bitrateKbps)
+        assertTrue(healthyOpus.isTargetBitrate)
+        assertEquals(48_000, healthyOpus.sampleRateHz)
+        assertFalse(healthyOpus.isFallback)
+        assertEquals("Transcode · OPUS · ~192 kbps · 48 kHz", StreamTelemetryFormatter.formatHeaderSummary(healthyOpus))
+        assertEquals("req=192k Opus Transcode OPUS ~192k 48kHz 2ch", StreamTelemetryFormatter.formatTrackEvent(healthyOpus))
+
+        // Unexpected server MP3 transcode reporting silent-intro 32k frame 1 or mid-track 160k frame:
+        // NEVER emit bogus 32k / 160k; STILL expose genuine MP3 44.1kHz decoded codec!
+        val unexpectedMp3Intro = StreamTelemetryFormatter.resolveActiveStreamInfo(
+            uriString = opusUrl,
+            isOffline = false,
+            formatLabel = "OPUS 192",
+            isFallback = false,
+            decodedMimeType = "audio/mpeg",
+            decodedBitrateKbps = 32,
+            decodedSampleRateHz = 44_100,
+            decodedChannelCount = 2,
+            extraAudioCodec = "mp3",
+            extraContainer = "mp3",
+            extraBitrateKbps = 320,
+            offsetSeconds = 0L
+        )
+        val unexpectedMp3MidResolved = StreamTelemetryFormatter.resolveActiveStreamInfo(
+            uriString = opusUrl,
+            isOffline = false,
+            formatLabel = "OPUS 192",
+            isFallback = false,
+            decodedMimeType = "audio/mpeg",
+            decodedBitrateKbps = 160,
+            decodedSampleRateHz = 44_100,
+            decodedChannelCount = 2,
+            extraAudioCodec = "mp3",
+            extraContainer = "mp3",
+            extraBitrateKbps = 320,
+            offsetSeconds = 0L
+        )
+        assertEquals("MP3", unexpectedMp3Intro.codec)
+        assertEquals(192, unexpectedMp3Intro.bitrateKbps)
+        assertTrue(unexpectedMp3Intro.isTargetBitrate)
+        assertEquals(44_100, unexpectedMp3Intro.sampleRateHz)
+        assertEquals(unexpectedMp3Intro.signature(), unexpectedMp3MidResolved.signature())
+        assertEquals("req=192k Opus Transcode MP3 ~192k 44.1kHz 2ch", StreamTelemetryFormatter.formatTrackEvent(unexpectedMp3Intro))
+        assertFalse(StreamTelemetryFormatter.formatTrackEvent(unexpectedMp3Intro).contains("32k"))
+
+        // Explicit Stage-1 MP3 fallback marks fallback clearly while keeping target bitrate.
+        val mp3FallbackUrl = "https://host.example.test:32400/music/:/transcode/universal/start.mp3?path=%2Flibrary%2Fmetadata%2F1&musicBitrate=128&session=s1-fb"
+        val fallbackInfo = StreamTelemetryFormatter.resolveActiveStreamInfo(
+            uriString = mp3FallbackUrl,
+            isOffline = false,
+            formatLabel = "MP3 128",
+            isFallback = true,
+            decodedMimeType = "audio/mpeg",
+            decodedBitrateKbps = 32,
+            decodedSampleRateHz = 44_100,
+            decodedChannelCount = 2,
+            extraAudioCodec = "flac",
+            extraContainer = "flac",
+            extraBitrateKbps = 980,
+            offsetSeconds = 0L
+        )
+        assertTrue(fallbackInfo.isFallback)
+        assertEquals("Transcode · MP3 · ~128 kbps · 44.1 kHz (fallback)", StreamTelemetryFormatter.formatHeaderSummary(fallbackInfo))
+        assertEquals("req=128k Opus Transcode MP3 ~128k 44.1kHz 2ch fallback", StreamTelemetryFormatter.formatTrackEvent(fallbackInfo))
+
+        // Before Media3 decodes output format on a FLAC->Opus transcode, never claim source FLAC as output codec.
+        val pendingDecode = StreamTelemetryFormatter.resolveActiveStreamInfo(
+            uriString = opusUrl,
+            isOffline = false,
+            formatLabel = "OPUS 192",
+            isFallback = false,
+            decodedMimeType = null,
+            decodedBitrateKbps = null,
+            decodedSampleRateHz = null,
+            decodedChannelCount = null,
+            extraAudioCodec = "flac",
+            extraContainer = "flac",
+            extraBitrateKbps = 980,
+            offsetSeconds = 0L
+        )
+        assertEquals("", pendingDecode.codec)
+        assertEquals(192, pendingDecode.bitrateKbps)
+        assertTrue(pendingDecode.isTargetBitrate)
+
+        // Transcode with no target bitrate in URL or fallback omits bitrate cleanly.
+        val unknownTarget = StreamTelemetryFormatter.resolveActiveStreamInfo(
+            uriString = "https://host.example.test:32400/music/:/transcode/universal/start.ogg?session=s1",
+            isOffline = false,
+            formatLabel = null,
+            isFallback = false,
+            decodedMimeType = "audio/opus",
+            decodedBitrateKbps = 32,
+            decodedSampleRateHz = 48_000,
+            decodedChannelCount = 2,
+            extraAudioCodec = "flac",
+            extraContainer = "flac",
+            extraBitrateKbps = 980,
+            offsetSeconds = 0L
+        )
+        assertEquals(null, unknownTarget.bitrateKbps)
+        assertFalse(unknownTarget.isTargetBitrate)
+        assertEquals("Transcode OPUS 48kHz 2ch", StreamTelemetryFormatter.formatTrackEvent(unknownTarget))
+
+        // Direct Play MP3 & FLAC keep real exact bitrates untouched.
+        val directMp3 = StreamTelemetryFormatter.resolveActiveStreamInfo(
+            uriString = "https://host.example.test:32400/library/parts/1/file.mp3",
+            isOffline = false,
+            formatLabel = "DIRECT MP3",
+            isFallback = false,
+            decodedMimeType = "audio/mpeg",
+            decodedBitrateKbps = 320,
+            decodedSampleRateHz = 44_100,
+            decodedChannelCount = 2,
+            extraAudioCodec = "mp3",
+            extraContainer = "mp3",
+            extraBitrateKbps = 320,
+            offsetSeconds = 0L,
+            fallbackRequestedQualityLabel = "Original",
+            cacheStatus = "Cached"
+        )
+        assertFalse(directMp3.isTargetBitrate)
+        assertEquals(320, directMp3.bitrateKbps)
+        assertEquals("Direct · MP3 · 320 kbps · 44.1 kHz (Cached)", StreamTelemetryFormatter.formatHeaderSummary(directMp3))
+
+        val directFlac = StreamTelemetryFormatter.resolveActiveStreamInfo(
+            uriString = "https://host.example.test:32400/library/parts/2/file.flac",
+            isOffline = false,
+            formatLabel = "FLAC",
+            isFallback = false,
+            decodedMimeType = "audio/flac",
+            decodedBitrateKbps = null,
+            decodedSampleRateHz = 44_100,
+            decodedChannelCount = 2,
+            extraAudioCodec = "flac",
+            extraContainer = "flac",
+            extraBitrateKbps = 980,
+            offsetSeconds = 0L,
+            fallbackRequestedQualityLabel = "Original"
+        )
+        assertFalse(directFlac.isTargetBitrate)
+        assertEquals(980, directFlac.bitrateKbps)
+        assertEquals("FLAC", directFlac.codec)
+    }
 }
